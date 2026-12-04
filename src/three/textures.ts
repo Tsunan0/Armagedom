@@ -1,0 +1,556 @@
+import * as THREE from 'three';
+import { ArenaBiome } from '../game/types';
+
+export type FloorTextureQuad = [
+  THREE.CanvasTexture,
+  THREE.CanvasTexture,
+  THREE.CanvasTexture,
+  THREE.CanvasTexture,
+];
+
+export interface ProceduralTextures {
+  floorLight: THREE.CanvasTexture;
+  floorDark: THREE.CanvasTexture;
+  biomeFloors: Record<ArenaBiome, FloorTextureQuad>;
+  frozenWater: THREE.CanvasTexture;
+  moltenLava: THREE.CanvasTexture;
+  barkWood: THREE.CanvasTexture;
+  mossyStone: THREE.CanvasTexture;
+  stoneWall: THREE.CanvasTexture;
+  barrelWood: THREE.CanvasTexture;
+  barrelHazard: THREE.CanvasTexture;
+  wagonWood: THREE.CanvasTexture;
+  hayStraw: THREE.CanvasTexture;
+  contactShadow: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  return [canvas, ctx];
+}
+
+function createRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function finalizeColorTexture(
+  canvas: HTMLCanvasElement,
+  maxAniso: number,
+  repeatX = 1,
+  repeatY = 1,
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createBiomeFloorTexture(
+  biome: ArenaBiome,
+  variant: number,
+  baseHex: string,
+  seamHex: string,
+  maxAniso: number,
+): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0x9e3779b9 ^ (variant * 2654435761) ^ biome.charCodeAt(0) * 97);
+
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Organic multi-tone blotches so no tile feels like a flat uniform square
+  for (let i = 0; i < 16; i++) {
+    const cx = rng() * 256;
+    const cy = rng() * 256;
+    const rad = 18 + rng() * 44;
+    const alpha = 0.045 + rng() * 0.06;
+    const light = rng() > 0.45;
+    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, rad);
+    grad.addColorStop(
+      0,
+      light ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha * 1.15})`,
+    );
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+
+  if (biome === 'forest') {
+    // Grass tufts, moss speckles, and tiny fallen leaves
+    for (let i = 0; i < 420; i++) {
+      const gx = rng() * 256;
+      const gy = rng() * 256;
+      const alpha = 0.08 + rng() * 0.14;
+      ctx.strokeStyle =
+        rng() > 0.38
+          ? `rgba(134, 239, 172, ${alpha})`
+          : `rgba(20, 45, 22, ${alpha * 1.25})`;
+      ctx.lineWidth = 1.4 + rng() * 1.2;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.lineTo(gx + (rng() - 0.5) * 9, gy - 5 - rng() * 8);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 45; i++) {
+      const lx = rng() * 256;
+      const ly = rng() * 256;
+      ctx.fillStyle =
+        rng() > 0.5 ? 'rgba(163, 132, 68, 0.24)' : 'rgba(74, 124, 62, 0.26)';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, 2.5 + rng() * 3.5, 1.5 + rng() * 2, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (biome === 'snow') {
+    // Wind-swept snowdrift ripples and subtle frost glints
+    for (let i = 0; i < 18; i++) {
+      const sx = rng() * 220;
+      const sy = rng() * 256;
+      const len = 35 + rng() * 75;
+      ctx.strokeStyle =
+        rng() > 0.45 ? 'rgba(255, 255, 255, 0.34)' : 'rgba(148, 178, 206, 0.28)';
+      ctx.lineWidth = 3 + rng() * 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(sx + len * 0.5, sy + (rng() - 0.5) * 14, sx + len, sy + (rng() - 0.5) * 8);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 320; i++) {
+      const x = rng() * 256;
+      const y = rng() * 256;
+      ctx.fillStyle =
+        rng() > 0.4 ? 'rgba(255, 255, 255, 0.26)' : 'rgba(125, 162, 196, 0.16)';
+      ctx.fillRect(x, y, 2 + rng() * 2.5, 2 + rng() * 2.5);
+    }
+  } else if (biome === 'cavern') {
+    // Cavern earth grain, pebbles, and damp mineral flecks
+    for (let i = 0; i < 750; i++) {
+      const x = rng() * 256;
+      const y = rng() * 256;
+      const a = 0.05 + rng() * 0.09;
+      ctx.fillStyle =
+        rng() > 0.45 ? `rgba(214, 178, 140, ${a})` : `rgba(20, 12, 8, ${a * 1.4})`;
+      ctx.fillRect(x, y, 2 + rng() * 3.5, 2 + rng() * 3.5);
+    }
+    for (let i = 0; i < 28; i++) {
+      const px = 12 + rng() * 232;
+      const py = 12 + rng() * 232;
+      ctx.fillStyle =
+        rng() > 0.4 ? 'rgba(120, 92, 68, 0.38)' : 'rgba(46, 32, 22, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(px, py, 3 + rng() * 5, 2 + rng() * 3.5, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (biome === 'volcanic') {
+    // Basalt grain, charred ash, and subtle dark-red ember veins
+    for (let i = 0; i < 720; i++) {
+      const x = rng() * 256;
+      const y = rng() * 256;
+      const a = 0.05 + rng() * 0.09;
+      ctx.fillStyle =
+        rng() > 0.55 ? `rgba(248, 113, 113, ${a * 0.75})` : `rgba(12, 6, 6, ${a * 1.4})`;
+      ctx.fillRect(x, y, 2 + rng() * 3, 2 + rng() * 3);
+    }
+    for (let i = 0; i < 7; i++) {
+      let vx = rng() * 256;
+      let vy = rng() * 256;
+      ctx.strokeStyle =
+        rng() > 0.45 ? 'rgba(220, 68, 38, 0.24)' : 'rgba(20, 10, 10, 0.45)';
+      ctx.lineWidth = 1.6 + rng() * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(vx, vy);
+      for (let s = 0; s < 4; s++) {
+        vx += (rng() - 0.5) * 44;
+        vy += (rng() - 0.5) * 44;
+        ctx.lineTo(vx, vy);
+      }
+      ctx.stroke();
+    }
+  } else {
+    // Default stone slab grain & hairline cracks
+    for (let i = 0; i < 820; i++) {
+      const x = rng() * 256;
+      const y = rng() * 256;
+      const alpha = 0.035 + rng() * 0.06;
+      ctx.fillStyle =
+        rng() > 0.5 ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha * 1.15})`;
+      ctx.fillRect(x, y, 2 + rng() * 3, 2 + rng() * 3);
+    }
+    for (let i = 0; i < 4; i++) {
+      let cx = 20 + rng() * 216;
+      let cy = 20 + rng() * 216;
+      ctx.strokeStyle = 'rgba(10, 15, 24, 0.32)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      for (let s = 0; s < 3; s++) {
+        cx += (rng() - 0.5) * 46;
+        cy += (rng() - 0.5) * 46;
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Soft beveled border seam matching biome
+  ctx.strokeStyle = seamHex;
+  ctx.lineWidth = biome === 'forest' || biome === 'snow' ? 5 : 7;
+  ctx.strokeRect(3, 3, 250, 250);
+
+  ctx.strokeStyle =
+    biome === 'snow' ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.055)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(8, 8, 240, 240);
+
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+function createFrozenWaterTexture(maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0x41a29b11);
+
+  const grad = ctx.createLinearGradient(0, 0, 256, 256);
+  grad.addColorStop(0, '#0c6b8e');
+  grad.addColorStop(0.5, '#1588b3');
+  grad.addColorStop(1, '#095574');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Translucent frozen water depth swells
+  for (let i = 0; i < 18; i++) {
+    const cx = rng() * 256;
+    const cy = rng() * 256;
+    const rad = 24 + rng() * 52;
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rad);
+    g.addColorStop(
+      0,
+      rng() > 0.45 ? 'rgba(186, 230, 253, 0.24)' : 'rgba(7, 45, 70, 0.28)',
+    );
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+
+  // Crisp ice fracture veins over frozen water
+  for (let i = 0; i < 14; i++) {
+    let x = rng() * 256;
+    let y = rng() * 256;
+    ctx.strokeStyle =
+      rng() > 0.35 ? 'rgba(224, 242, 254, 0.62)' : 'rgba(255, 255, 255, 0.78)';
+    ctx.lineWidth = 1.2 + rng() * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let s = 0; s < 4; s++) {
+      x += (rng() - 0.5) * 58;
+      y += (rng() - 0.5) * 58;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // Frosted shoreline rim
+  ctx.strokeStyle = 'rgba(224, 242, 254, 0.65)';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, 246, 246);
+
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+function createMoltenLavaTexture(maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0xf9731619);
+
+  ctx.fillStyle = '#ea580c';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Hot yellow-orange magma currents
+  for (let i = 0; i < 20; i++) {
+    const cx = rng() * 256;
+    const cy = rng() * 256;
+    const rad = 22 + rng() * 48;
+    const g = ctx.createRadialGradient(cx, cy, 3, cx, cy, rad);
+    g.addColorStop(0, 'rgba(254, 240, 138, 0.75)');
+    g.addColorStop(0.5, 'rgba(249, 115, 22, 0.45)');
+    g.addColorStop(1, 'rgba(153, 27, 27, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+
+  // Dark cooled basalt crust islands
+  for (let i = 0; i < 24; i++) {
+    const cx = rng() * 256;
+    const cy = rng() * 256;
+    ctx.fillStyle = 'rgba(41, 16, 14, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 8 + rng() * 18, 5 + rng() * 12, rng() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+function createBarkTexture(maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0x5c3a1e91);
+  ctx.fillStyle = '#4a311e';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 160; i++) {
+    const x = rng() * 256;
+    const y = rng() * 256;
+    const h = 24 + rng() * 64;
+    ctx.fillStyle =
+      rng() > 0.45 ? 'rgba(24, 14, 8, 0.42)' : 'rgba(120, 82, 52, 0.25)';
+    ctx.fillRect(x, y, 2 + rng() * 4, h);
+  }
+
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+function createMossyStoneTexture(maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0x3f621277);
+  ctx.fillStyle = '#57534e';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 480; i++) {
+    const x = rng() * 256;
+    const y = rng() * 256;
+    ctx.fillStyle =
+      rng() > 0.45 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.12)';
+    ctx.fillRect(x, y, 3 + rng() * 4, 3 + rng() * 4);
+  }
+  for (let i = 0; i < 24; i++) {
+    const cx = rng() * 256;
+    const cy = rng() * 256;
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, 18 + rng() * 24);
+    g.addColorStop(0, 'rgba(63, 128, 52, 0.52)');
+    g.addColorStop(1, 'rgba(63, 128, 52, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+function createStoneWallTexture(maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0x4b556301);
+  ctx.fillStyle = '#4b5563';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const rows = 4;
+  const rowH = 256 / rows;
+  for (let r = 0; r < rows; r++) {
+    const offset = r % 2 === 0 ? 0 : 64;
+    const cols = 3;
+    const colW = 256 / cols;
+    for (let c = -1; c <= cols; c++) {
+      const bx = c * colW + offset;
+      const by = r * rowH;
+      const shade = 68 + Math.floor(rng() * 22);
+      ctx.fillStyle = `rgb(${shade}, ${shade + 5}, ${shade + 12})`;
+      ctx.fillRect(bx + 3, by + 3, colW - 6, rowH - 6);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(bx + 2, by + 2, colW - 4, rowH - 4);
+    }
+  }
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+function createBarrelTexture(explosive: boolean, maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = explosive ? '#7f1d1d' : '#6b4423';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 12; i++) {
+    const x = (i * 256) / 12;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.05)';
+    ctx.fillRect(x, 0, 256 / 12, 256);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(x, 0, 2, 256);
+  }
+
+  if (explosive) {
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(0, 102, 256, 52);
+    ctx.fillStyle = '#111827';
+    for (let x = -64; x < 320; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x, 102);
+      ctx.lineTo(x + 16, 102);
+      ctx.lineTo(x + 36, 154);
+      ctx.lineTo(x + 20, 154);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(128, 128);
+  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+  grad.addColorStop(0.6, 'rgba(0, 0, 0, 0.22)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createWagonWoodTexture(maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0x5b3a2211);
+  ctx.fillStyle = '#5b3a22';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const planks = 6;
+  const plankH = 256 / planks;
+  for (let p = 0; p < planks; p++) {
+    const y = p * plankH;
+    const tone = 78 + Math.floor(rng() * 24);
+    ctx.fillStyle = `rgb(${tone + 18}, ${Math.floor(tone * 0.68)}, ${Math.floor(tone * 0.42)})`;
+    ctx.fillRect(0, y + 2, 256, plankH - 4);
+
+    for (let g = 0; g < 18; g++) {
+      const gy = y + 4 + rng() * (plankH - 8);
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(0,0,0,0.14)' : 'rgba(255,220,180,0.06)';
+      ctx.fillRect(0, gy, 256, 1.5);
+    }
+
+    ctx.fillStyle = 'rgba(15, 10, 6, 0.55)';
+    ctx.fillRect(0, y, 256, 2.5);
+  }
+
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+function createHayStrawTexture(maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0xca9a3844);
+  ctx.fillStyle = '#ca9a38';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 650; i++) {
+    const x = rng() * 256;
+    const y = rng() * 256;
+    const len = 10 + rng() * 22;
+    const angle = (rng() - 0.5) * 0.45;
+    ctx.strokeStyle =
+      rng() > 0.45 ? 'rgba(253, 224, 71, 0.35)' : 'rgba(113, 63, 18, 0.32)';
+    ctx.lineWidth = 1.4 + rng() * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
+    ctx.stroke();
+  }
+
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+export function createProceduralTextures(renderer: THREE.WebGLRenderer): ProceduralTextures {
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+  const defaultQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('default', 0, '#323c4e', '#1c232f', maxAniso),
+    createBiomeFloorTexture('default', 1, '#2b3343', '#181e29', maxAniso),
+    createBiomeFloorTexture('default', 2, '#242b38', '#151a24', maxAniso),
+    createBiomeFloorTexture('default', 3, '#374256', '#1e2532', maxAniso),
+  ];
+
+  const forestQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('forest', 0, '#2e542a', '#1d381b', maxAniso),
+    createBiomeFloorTexture('forest', 1, '#365f2f', '#223f1e', maxAniso),
+    createBiomeFloorTexture('forest', 2, '#264624', '#182e17', maxAniso),
+    createBiomeFloorTexture('forest', 3, '#3f6b35', '#274821', maxAniso),
+  ];
+
+  const snowQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('snow', 0, '#dce7f2', '#adc1d6', maxAniso),
+    createBiomeFloorTexture('snow', 1, '#d1dfec', '#a2b7cd', maxAniso),
+    createBiomeFloorTexture('snow', 2, '#e6eff8', '#b8cae0', maxAniso),
+    createBiomeFloorTexture('snow', 3, '#c5d6e6', '#98aec5', maxAniso),
+  ];
+
+  const cavernQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('cavern', 0, '#4f3a29', '#2e2015', maxAniso),
+    createBiomeFloorTexture('cavern', 1, '#443122', '#281c12', maxAniso),
+    createBiomeFloorTexture('cavern', 2, '#5a432f', '#362619', maxAniso),
+    createBiomeFloorTexture('cavern', 3, '#3a291d', '#22170f', maxAniso),
+  ];
+
+  const volcanicQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('volcanic', 0, '#54221d', '#31110e', maxAniso),
+    createBiomeFloorTexture('volcanic', 1, '#461b17', '#290e0c', maxAniso),
+    createBiomeFloorTexture('volcanic', 2, '#602821', '#381410', maxAniso),
+    createBiomeFloorTexture('volcanic', 3, '#3a1614', '#220b0a', maxAniso),
+  ];
+
+  const biomeFloors: Record<ArenaBiome, FloorTextureQuad> = {
+    default: defaultQuad,
+    forest: forestQuad,
+    snow: snowQuad,
+    cavern: cavernQuad,
+    volcanic: volcanicQuad,
+  };
+
+  const frozenWater = createFrozenWaterTexture(maxAniso);
+  const moltenLava = createMoltenLavaTexture(maxAniso);
+  const barkWood = createBarkTexture(maxAniso);
+  const mossyStone = createMossyStoneTexture(maxAniso);
+  const stoneWall = createStoneWallTexture(maxAniso);
+  const barrelWood = createBarrelTexture(false, maxAniso);
+  const barrelHazard = createBarrelTexture(true, maxAniso);
+  const wagonWood = createWagonWoodTexture(maxAniso);
+  const hayStraw = createHayStrawTexture(maxAniso);
+  const contactShadow = createContactShadowTexture();
+
+  return {
+    floorLight: defaultQuad[0],
+    floorDark: defaultQuad[2],
+    biomeFloors,
+    frozenWater,
+    moltenLava,
+    barkWood,
+    mossyStone,
+    stoneWall,
+    barrelWood,
+    barrelHazard,
+    wagonWood,
+    hayStraw,
+    contactShadow,
+    dispose: () => {
+      Object.values(biomeFloors).forEach((quad) => quad.forEach((t) => t.dispose()));
+      frozenWater.dispose();
+      moltenLava.dispose();
+      barkWood.dispose();
+      mossyStone.dispose();
+      stoneWall.dispose();
+      barrelWood.dispose();
+      barrelHazard.dispose();
+      wagonWood.dispose();
+      hayStraw.dispose();
+      contactShadow.dispose();
+    },
+  };
+}

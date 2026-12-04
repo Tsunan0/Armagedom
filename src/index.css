@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0c0b0e;
+    color: #f4efe6;
+    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+}
+
+.font-display {
+  font-family: "Cinzel", Georgia, "Times New Roman", serif;
+}
+
+.font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Rustic bronze-iron scrollbar */
+.tactical-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.tactical-scroll::-webkit-scrollbar-track {
+  background: rgba(20, 17, 15, 0.72);
+}
+
+.tactical-scroll::-webkit-scrollbar-thumb {
+  background: rgba(180, 130, 62, 0.42);
+  border-radius: 3px;
+}
+
+.tactical-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(217, 119, 6, 0.75);
+}
+
+@keyframes floatUpFade {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.85);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -8px) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -44px) scale(0.95);
+  }
+}
+
+.animate-float-damage {
+  animation: floatUpFade 4.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes dicePopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.88) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-dice-pop {
+  animation: dicePopIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes diceTimerShrink {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+.animate-dice-timer {
+  transform-origin: left center;
+  animation-name: diceTimerShrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}

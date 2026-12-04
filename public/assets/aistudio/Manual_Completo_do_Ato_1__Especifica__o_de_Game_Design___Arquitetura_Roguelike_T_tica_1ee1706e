@@ -1,0 +1,138 @@
+﻿Manual Completo do Ato 1: Especificação de Game Design & Arquitetura Roguelike Tática
+1. Arquitetura da Run e Gerenciamento do Esquadrão
+O ciclo de jogo ( gameplay loop ) da  run  foi projetado para combinar a flexibilidade de um RPG tático de esquadrão com a rejogabilidade e a tomada de decisão estratégica características dos roguelikes modernos. O jogador assume o controle de um bando de mercenários em expansão, navegando por territórios hostis divididos em Distritos.
+1.1 Início da Run e Sorteadas Iniciais
+Cada jornada começa na borda do território do Ato 1. O estado inicial da expedição é gerado proceduralmente com as seguintes variáveis:
+* Recrutamento Inicial (2 Heróis) : O esquadrão começa com exatamente dois heróis gerados aleatoriamente. Cada herói é definido por três componentes inatos:
+* Raça : Humano, Elfo, Anão, Orc ou Gnomo (determinando modificadores raciais de atributos e passivas de corpo/movimento).
+* Distribuição de Atributos : Distribuição base de pontos entre os 5 Atributos Primários (FOR, DEX, AGI, INT, VIG).
+* Aptidão Inata : Uma característica passiva de nascença que concede um bônus de  $+30\%$  na taxa de ganho de experiência de proficiência para uma categoria específica de armas ou magia.
+* Baú de Suprimentos Iniciais : O grupo recebe um baú com um lote aleatório de equipamentos básicos (armaduras leves/médias, armas de uma mão, escudos ou catalisadores). O jogador deve equipar seus dois heróis com o que estiver disponível, criando o primeiro dilema tático da  run .
+1.2 Sistema de Reserva Ilimitada vs. Mobilização em Combate (Deployment)
+Em vez de limitar o tamanho total do bando, o jogo separa a  Reserva da Party  da  Força de Mobilização em Combate :
+* Reserva Ilimitada : O jogador pode recrutar novos heróis ao longo do Ato (através de missões de resgate, contratações em acampamentos ou recompensas de chefe), acumulando um elenco extenso de mercenários.
+* Limite de Mobilização (4 Combatentes) : Em cada combate em grid ( $9 \times 9$  ou  $14 \times 14$ ), o jogador pode enviar no máximo  4 heróis  para a batalha.
+1.3 A Fase de Preparação Pré-Combate (Deployment)
+Antes do início de qualquer confronto tático, a interface exibe a  Tela de Preparação Pré-Combate :
+* Análise de Variáveis : Leitura do Nível de Ameaça, tipo de grid, clima ativo (ex:  Nevasca ) e composição exata da tropa inimiga.
+* Seleção de Combatentes : Escolha de até 4 membros da reserva para entrar no grid.
+* Troca de Equipamentos : Ajuste livre de armas, armaduras e acessórios entre a reserva e os mobilizados.
+* Posicionamento Inicial : Alocação dos 4 combatentes nas caselas da Zona de Inserção na borda do mapa.
+2. Estrutura Estratégica e Navegação por Distritos
+Em vez de encontros aleatórios por porcentagem em um mapa livre, o Ato 1 é estruturado em uma matriz de  Distritos e Cartões de Missão de Arena .
+2.1 A Mecânica de Ameaça Crescente (Território Dinâmico)
+O mapa estratégico do Ato 1 apresenta 4 Distritos simultâneos. A ordem em que o jogador decide libertar as regiões altera o nível de dificuldade dos locais restantes:
+* Mecânica de Ameaça : A cada Missão de Arena concluída em um Distrito, o  Nível de Ameaça  dos outros Distritos não visitados aumenta em  $+1$ .
+* Impacto Numérico : Um nível de Ameaça elevado concede aos inimigos daquela região bônus de PV ( $+10\%$  por nível de Ameaça), presença de elites ou adição de armadilhas ambientais no grid.
+* Tomada de Decisão : O jogador deve avaliar se prefere atacar um Distrito difícil logo no início para obter recompensas raras cedo ou deixá-lo para o final quando seu grupo estiver mais fortalecido.
+2.2 Anatomia do Cartão de Missão de Arena
+Antes de confirmar a entrada em um combate, o jogador tem transparência total sobre as condições da batalha:
+Elemento do Cartão,Descrição e Função no Game Design
+Nome e Distrito,Identifica a localização geográfica e o Nível de Ameaça atual da região.
+Objetivo Primário,A condição de vitória obrigatória (ex:  Eliminar todas as unidades inimigas ).
+Desafio Secundário,Condição opcional que concede bônus de Ouro/XP (ex:  Concluir em até 5 rodadas sem baixas ).
+Dimensão do Grid & Clima,"Informa se o grid é  $9 \times 9$  ou  $14 \times 14$ , além das condições ambientais ativas (ex:  Neve / Neblina Densa )."
+Composição de Inimigos,Lista exata e quantidade de monstros presentes no combate.
+Recompensas Explícitas,"Exibe o loot garantido ao vencer a arena (Tomos de Treinamento, Equipamentos Específicos ou Ouro)."
+3. Identidade dos 4 Distritos do Ato 1
+O Ato 1 é composto por quatro regiões com características ambientais, mecânicas e demográficas distintas.
+3.1 Distrito 1: Os Pantanais de Névoa
+* Temática & Visual : Charcos sombrios, vegetação densa e névoa rasteira contínua.
+* Condição de Visibilidade Dominante :  Neblina Densa  (Concede  $+5$  no teste de Esquiva contra ataques à distância e  $+2$  contra ataques corpo a corpo).
+* Demografia de Inimigos : Predominância de  Slimes Gelatinosos  (Elemento Água/Gelo, aplicam status  Lento ) e  Goblins Batedores/Salteadores  (Alta AGI e ataques à distância).
+* Foco do Loot : Recompensas focadas em Lâminas Leves, Adagas, Catalisadores Mágicos e Tomos de Furtividade/Arcanismo.
+3.2 Distrito 2: As Passagens de Gelo
+* Temática & Visual : Desfiladeiros rochosos cobertos por gelo e tempestades de neve constantes.
+* Condição de Terreno Dominante :  Neve Densa  (Terreno difícil: exige 2 caselas de movimento para andar 1 casela; penalidade de  $-3$  na Esquiva para todas as unidades) e caselas de  Piso de Gelo  (exigem teste de AGI ao esquivar para evitar o status  Caído ).
+* Demografia de Inimigos : Predominância de  Esqueletos Guerreiros/Arqueiros  (Tanques com alta RD e imunidade a venenos) e  Harpias Voadoras  (Elemento Vento, sobrevoam obstáculos para atacar pelas costas).
+* Foco do Loot : Recompensas focadas em Armaduras Pesadas, Escudos, Hastes/Contusão e Tomos de Fogo/Proteção.
+3.3 Distrito 3: A Ravina dos Brutos
+* Temática & Visual : Acampamentos militares elevados construídos sobre rochedos e fossos naturais.
+* Condição de Geometria Dominante :  Vantagem de Elevação  (Plataformas com  $+2$  de altura) e  Perigos de Arena  (Fossos de Espinhos nas laterais do grid).
+* Demografia de Inimigos : Predominância de  Orcs Guerreiros Brutais  (FOR alta),  Orcs Berserkers  (Ataques múltiplos) e  Goblin Xamãs  (Suporte elemental de Fogo).
+* Foco do Loot : Recompensas focadas em Montantes (2H), Armas de Disparo (Arcos/Bestas) e Tomos de Força/Cleave.
+3.4 Distrito 4: A Fortificação Profana (Distrito do Chefe)
+* Temática & Visual : O salão do trono em ruínas de um castelo dominado por forças orcs e arcanismo necramântico.
+* Condição de Arena Dominante : Arena expandida em grid  $14 \times 14$  contendo 4 Pilares de Pedra Maciça ( Cobertura Total : bloqueia linha de visão) e o Trono Profano (Regenera PV de unidades sombrias que ocuparem sua área).
+* O Confronto do Chefe :
+* CHEFE : 1x  Chefe Orc da Fúria  (Vida massiva, reações de contra-ataque ao sofrer dano crítico e ataques com empurrão).
+* SUPORTE : 2x  Esqueleto Mago Necrótico  (Elemento Sombrio, conjuram dreno de vida e curam o Chefe).
+* Foco do Loot : Relíquias de Ato, Armas Lendárias e quantidade massiva de Fragmentos de Glória.
+4. Fase de Gestão, Acampamento e Mercado
+Após a conclusão de cada Arena de um Distrito, o grupo retorna à  Fase de Gestão .
+4.1 Gestão de Saúde e Ações de Acampamento
+No acampamento intermitente, o jogador possui um ponto de ação de gestão para alocar:
+* Opção A: Descanso Curto : Recupera  $50\%$  dos PV e PM máximos de todos os heróis do grupo (mobilizados e reserva).
+* Opção B: Treinamento no Acampamento : Em vez de curar, o jogador aloca o tempo para instruir um herói específico, concedendo-lhe  $+1$  combate de XP de Proficiência imediato na categoria de arma que estiver equipada.
+4.2 Ferreiro e Mercado Local
+O mercado permite ajustar a economia e a sinergia do esquadrão:
+* Venda de Espólios : Conversão de armas e armaduras sobressalentes em Ouro.
+* Compra de Consumíveis : Aquisição de Poções de Cura, Antídotos e  Tomos de Treinamento  (itens raros que concedem  $+1$  nível instantâneo em uma proficiência).
+* Encantamento Elemental : Gasto de Ouro para imbuiar armas neutras com propriedades elementais (Fogo, Água, Vento, Terra, Sagrado ou Sombrio).
+4.3 Alocação de Habilidades e Árvores de Escolha (Branching no Nível 3)
+Ao atingir o Nível 3 de Proficiência, o jogador seleciona permanentemente a especialização do herói naquela categoria, abrindo o acesso às habilidades passivas do Nível 4 e às habilidades devastadoras do Nível 5:
+* Lâminas Leves : Escolha entre  Ladrão de Sombras  (Venenos & Furtividade) ou  Esgrimista de Precisão  (Sangramento & Parry).
+* Espadas Médias : Escolha entre  Duelista Versátil  (Uso de Escudo/Mão Livre) ou  Mestre de Lâmina  (Dano Perfurante & Foco).
+* Lâminas Pesadas (2H) : Escolha entre  Berserker Colossal  (Fúria & Dano por PV) ou  Executor Implacável  (Destruição de RD).
+* Hastes & Contusão : Escolha entre  Concussor de Batalha  (Atordoamento & Empurrão) ou  Destruidor de Defesas  (Quebra de Escudo).
+* Disparáveis : Escolha entre  Francotirador  (Arcos 2H / Alcance Extremo) ou  Duelista de Perto  (Pistolas 1H / Queima-Roupa).
+* Arcanismo : Escolha entre  Evocador da Tempestade  (Fogo & Vento - Dano AoE) ou  Manipulador de Marés  (Gelo & Terra - Controle de Grid).
+* Esoterismo : Escolha entre  Teurgo Sagrado  (Cura & Suporte) ou  Taumaturgo Sombrio  (Debuffs & Dreno Vampírico).
+* Proteção & Escudos : Escolha entre  Baluarte Inabalável  (Tanque & Provocação) ou  Vanguarda Ofensiva  (Contra-ataque com Escudo).
+5. Walkthrough Tático da Sequência de Arenas (Do Tutorial ao Chefe)
+A progressão do Ato 1 introduz gradualmente os sistemas táticos do jogo ao longo de cinco encontros representativos.
+5.1 Arena 1: A Entrada da Masmorra (Tutorial de Cobertura e Flanqueamento)
+* Grid :  $9 \times 9$  |  Inimigos : 2x Goblin Batedor, 1x Goblin Salteador.
+* Mecânica Ensinada : Uso de caixotes para Cobertura Parcial ( $+4$  na Esquiva contra tiros) e posicionamento para ataques pelas costas/flanqueamento ( $-5$  na Esquiva do alvo e RD reduzida pela metade).
+5.2 Arena 2: O Salão dos Escombros (Elevação e Perfuração de RD)
+* Grid :  $9 \times 9$  |  Inimigos : 2x Esqueleto Guerreiro, 1x Esqueleto Arqueiro.
+* Mecânica Ensinada : Terreno Elevado ( $+2$  de altura concede  $+3$  de Esquiva para quem defende de cima e  $-2$  de Esquiva/  $+2$  de dano para quem ataca de cima) e o uso de armas de contusão ou habilidades que perfuram a RD dos esqueletos blindados.
+5.3 Arena 3: Caverna Nebulosa & Congelada (Clima e Reação Elemental)
+* Grid :  $9 \times 9$  |  Inimigos : 2x Slime Gelatinoso (Elemento Água), 1x Goblin Xamã (Elemento Fogo).
+* Mecânica Ensinada : Interação de Neve ( $-3$  de Esquiva global), Piso de Gelo (risco do status  Caído ) e o ciclo elemental (ataques do elemento Fogo causam  $150\%$  de dano nos Slimes de Água/Gelo).
+5.4 Arena 4: A Emboscada dos Brutos (Grid Expandido e Perigos de Arena)
+* Grid :  $14 \times 14$  |  Inimigos : 1x Orc Guerreiro Brutal, 1x Orc Berserker, 1x Harpia Voadora.
+* Mecânica Ensinada : Gestão de espaço em mapas amplos, uso de habilidades de empurrão (Hastes/Contusão) para jogar inimigos em Fossos de Espinhos e proteção da retaguarda contra unidades voadoras.
+5.5 Arena 5: O Trono do Chefe Orc da Fúria (Combate de Chefe)
+* Grid :  $14 \times 14$  |  Inimigos : 1x Chefe Orc da Fúria (Chefe), 2x Esqueleto Mago Necrótico (Suporte).
+* Mecânica Ensinada : Quebra de Linha de Visão usando Pilares de Cobertura Total, priorização de alvos (eliminar os magos sombrios antes de focar o Chefe) e posicionamento para remover o Chefe do Trono Profano.
+6. Sistema de Meta-Progresso e Economia entre Runs
+Mesmo em caso de derrota (morte de todo o grupo), o progresso do jogador é preservado através do sistema de  Meta-Progresso .
+6.1 A Moeda Permanente: Fragmentos de Glória
+Ao final de cada  run  (seja por vitória no Ato 1 ou por derrota em qualquer arena), o desempenho da expedição é convertido em  Fragmentos de Glória :
+$$\text{Fragmentos Obtidos} = (\text{Arenas Concluídas} \times 15) + (\text{Chefes Derrotados} \times 100) + (\text{Desafios Secundários} \times 10)$$
+6.2 Desbloqueios da Vila (Menu Principal)
+No hub central entre as  runs , os Fragmentos de Glória podem ser investidos em melhorias permanentes distribuídas por quatro edifícios da Vila:
+* Arsenal dos Ancestrais : Melhora a qualidade e a quantidade de equipamentos sorteados no Baú Inicial da  run .
+* Taverna dos Mercenários : Desbloqueia novas Raças no pool de recrutamento e adiciona Aptidões Inatas Raras ( $+40\%$  de XP de proficiência).
+* Canteiro do Erudito : Aumenta a frequência de surgimento de Tomos de Treinamento nas lojas e concede 1 Tomo aleatório no início da expedição.
+* Santuário das Relíquias : Concede bônus passivos globais permanentes (como  $+1$  PV Máximo base ou  $+1$  de RD Mágica para todos os recrutas).
+7. Apêndice Técnico de Referência Rápida
+7.1 Atributos Primários e Fórmulas Derivadas
+* Força (FOR) : Dano Melee Bruto  $= (\text{FOR} \times 1.5) + \text{Arma}$ .
+* Destreza (DEX) : Gera a DC universal de ataque:  $\text{DC} = 10 + \text{DEX} + \text{Bônus}$ . Dano Ranged  $= (\text{DEX} \times 1.5) + \text{Arma}$ .
+* Agilidade (AGI) : Esquiva  $= 1d20 + \text{AGI} + \text{Equipamento} - \text{Penalidades}$ . Deslocamento  $= 3 + \lfloor \text{AGI}/4 \rfloor$  caselas por 1 PA. Iniciativa  $= (\text{AGI} \times 2) + \text{DEX} + 1d6$ .
+* Inteligência (INT) : PM Máximo  $= \text{Base} + (\text{INT} \times 2)$ . RD Mágica  $= \text{Equipamento} + \lfloor \text{INT}/2 \rfloor$ . Dano Mágico  $= (\text{INT} \times 2.0) + \text{Magia}$ .
+* Vigor (VIG) : PV Máximo  $= \text{Base} + (\text{VIG} \times 2)$ . RD Física  $= \text{Armadura} + \lfloor \text{VIG}/2 \rfloor$ .
+7.2 Tabela Resumo de Modificadores Situacionais e Terreno
+Situação / Terreno,Modificador na Esquiva do Alvo,Impacto na RD / Dano
+Ataque pelas Costas,$-5$  na Esquiva,RD Física reduzida pela metade ( $50\%$ )
+Flanqueamento,$-3$  na Esquiva,$-2$  na RD Física
+Atacante em Elevação,$-2$  na Esquiva,$+2$  no Dano Bruto
+Defensor em Elevação,$+3$  na Esquiva,Nenhum
+Cobertura Parcial (Meia-parede),$+4$  na Esquiva (vs Ranged),Nenhum
+Cobertura Total (Pilar),Bloqueia Visão,Impossibilita declaração de ataque
+Alvo Caído (vs Melee),$-5$  na Esquiva,$-2$  na RD
+Alvo Caído (vs Ranged),$+4$  na Esquiva,Nenhum
+Disparo Colado em Melee,$+4$  na Esquiva do Alvo,Nenhum
+Neblina Densa,$+5$  (Ranged) /  $+2$  (Melee),Nenhum
+Neve / Nevasca,$-3$  na Esquiva (Todos),Terreno difícil (2 caselas por 1 PA)
+7.3 Matriz Global de Multiplicadores Elementais
+Elemento do Ataque,Alvo Fogo,Alvo Água,Alvo Vento,Alvo Terra,Alvo Sagrado,Alvo Sombrio,Alvo Neutro
+Fogo 🔥,50%,75%,$100\%$,150%,$100\%$,$100\%$,$100\%$
+Água 💧,150%,50%,75%,$100\%$,$100\%$,$100\%$,$100\%$
+Vento 🌪️,$100\%$,150%,50%,75%,$100\%$,$100\%$,$100\%$
+Terra 🪨,75%,$100\%$,150%,50%,$100\%$,$100\%$,$100\%$
+Sagrado ✨,$100\%$,$100\%$,$100\%$,$100\%$,50%,150%,$100\%$
+Sombrio 💀,$100\%$,$100\%$,$100\%$,$100\%$,150%,50%,$100\%$
+Neutro ⚖️,$100\%$,$100\%$,$100\%$,$100\%$,$100\%$,$100\%$,$100\%$

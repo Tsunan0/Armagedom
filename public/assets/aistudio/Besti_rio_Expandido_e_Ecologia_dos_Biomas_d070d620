@@ -1,0 +1,84 @@
+﻿Bestiário Expandido e Ecologia dos Biomas
+1. Diretrizes de Ecologia e Distribuição Biômica
+Para garantir que cada  run  apresente desafios táticos e decisões de preparação reais, o bestiário do Ato 1 é distribuído estritamente de acordo com a compatibilidade ecológica e os elementos nativos dos quatro biomas principais. A presença de monstros segue a lógica ambiental de habitat, impedindo incongruências (como goblins adaptados a florestas surgindo em glaciares de neve) e promovendo interações elementais diretas com as proficiências e equipamentos do esquadrão.
+1.1 Matriz de Habitats e Elementos Dominantes
+Bioma / Distrito,Elemento Nativo,Fauna e Ameaças Principais,Efeitos de Clima & Grid,Elemento Recomendado ( $150\%$  Dano)
+Caverna Subterrânea,Terra,"Esqueletos, Goblins Mineiros, Cobras das Rochas, Golens de Granito",Escuridão Total / Piso Instável,Fogo  e  Sagrado
+Picos Nevados,Água / Gelo,"Lobos da Neve, Nômades da Geada, Slimes Gelatinosos, Golens de Geada",Nevasca ( $-3$  Esquiva) / Piso de Gelo,Vento
+Cordilheira Vulcânica,Fogo,"Orcs de Magma, Salamandras de Fogo, Golens Vulcânicos",Calor Extremo / Poços de Lava,Água
+Floresta dos Ventos,Vento,"Goblins Emboscadores, Harpias, Lobos Caçadores, Golens de Madeira",Vento Forte / Neblina Densa,Terra
+2. Exploit Tático e Sinergia Elemental
+A distribuição biômica permite que o jogador antecipe os perigos de cada distrito e adapte os equipamentos e magias do grupo antes de entrar no grid:
+* Inimigos de Terra (Caverna) : A armadura rochosa dos Golens e Cobras é vulnerável ao  Fogo  ( $150\%$  de dano). Os Esqueletos possuem vulnerabilidade total ao dano  Sagrado  ( $150\%$  de dano), permitindo que Sacerdotes purifiquem linhas de frente com facilidade.
+* Inimigos de Água/Gelo (Nevasca) : A fauna glacial é suscetível a correntes de  Vento  ( $150\%$  de dano), fazendo com que Arqueiros e Feiticeiros de Vento cortem as defesas do bioma gelado.
+* Inimigos de Fogo (Vulcão) : Entidades vulcânicas e Orcs de Magma sofrem devastação por  Água/Gelo  ( $150\%$  de dano), paralisando suas auras de combustão.
+* Inimigos de Vento (Floresta) : Criaturas ágeis e Harpias que utilizam as correntes de ar sofrem impacto massivo de  Terra  ( $150\%$  de dano), derrubando-as de suas posições vantajosas.
+3. Fichas de Monstros do Bioma Caverna (Elemento Terra)
+3.1 Esqueleto Guardião (Tanque Linha de Frente)
+* Atributos : FOR 3, DEX 1, AGI 1, INT 0, VIG 4 |  Elemento : Terra / Sombrio
+* Pontos de Vida (PV) : 28 |  Redução de Dano (RD) : 4 (Escudo de Madeira + VIG 2)
+* Deslocamento : 3 caselas |  Iniciativa :  $1d6 + 3$
+* Habilidade Nativa :  Falange Ossea  (Passiva) — Ganha  $+2$  de RD se estiver adjacente a outro Esqueleto. Vulnerável a Dano Sagrado ( $150\%$ ) e Impacto.
+3.2 Goblin Mineiro (Dano de Impacto)
+* Atributos : FOR 2, DEX 3, AGI 3, INT 0, VIG 2 |  Elemento : Terra
+* Pontos de Vida (PV) : 18 |  Redução de Dano (RD) : 1
+* Deslocamento : 3 caselas |  Iniciativa :  $1d6 + 9$
+* Habilidade Nativa :  Picaretagem Perfurante  (1 PA |  $DC = 13$ ) — Ataca ignora 2 pontos de RD física do alvo.
+3.3 Víbora das Rochas (Controle / Veneno)
+* Atributos : FOR 1, DEX 4, AGI 4, INT 0, VIG 1 |  Elemento : Terra
+* Pontos de Vida (PV) : 14 |  Redução de Dano (RD) : 0
+* Deslocamento : 4 caselas |  Iniciativa :  $1d6 + 12$
+* Habilidade Nativa :  Bote Peçonhento  (1 PA |  $DC = 14$ ) — Causa 4 de dano físico e aplica  Envenenado  por 2 turnos.
+3.4 Golem de Granito (Elite Subterrâneo)
+* Atributos : FOR 5, DEX 0, AGI 0, INT 0, VIG 6 |  Elemento : Terra
+* Pontos de Vida (PV) : 45 |  Redução de Dano (RD) : 7
+* Deslocamento : 2 caselas |  Iniciativa :  $1d6 + 0$
+* Habilidade Nativa :  Carapaça Rochosa  (Passiva) — Imune a cortes e sangramento. Vulnerável a Dano de Fogo ( $150\%$ ).
+4. Fichas de Monstros do Bioma Nevado (Elemento Água/Gelo)
+4.1 Lobo de Nevasca (Escaramuçador / Bando)
+* Atributos : FOR 2, DEX 4, AGI 5, INT 0, VIG 2 |  Elemento : Água / Gelo
+* Pontos de Vida (PV) : 22 |  Redução de Dano (RD) : 1
+* Deslocamento : 4 caselas |  Iniciativa :  $1d6 + 14$
+* Habilidade Nativa :  Mordida Congelante  (1 PA |  $DC = 14$ ) — Causa 6 de dano e força teste de VIG; se falhar, aplica o status  Lento .
+4.2 Slime Gelatinoso (Obstáculo / Controle)
+* Atributos : FOR 1, DEX 2, AGI 1, INT 0, VIG 5 |  Elemento : Água / Gelo
+* Pontos de Vida (PV) : 30 |  Redução de Dano (RD) : 2
+* Deslocamento : 2 caselas |  Iniciativa :  $1d6 + 4$
+* Habilidade Nativa :  Núcleo Viscoso  (Passiva) — Atacantes melee que atingirem o Slime sofrem  $-2$  na Esquiva até o fim da rodada.
+4.3 Nômade da Geada (Ranged de Precisão)
+* Atributos : FOR 1, DEX 5, AGI 3, INT 1, VIG 2 |  Elemento : Neutro / Gelo
+* Pontos de Vida (PV) : 20 |  Redução de Dano (RD) : 1
+* Deslocamento : 3 caselas |  Iniciativa :  $1d6 + 11$
+* Habilidade Nativa :  Tiro de Gelo  (1 PA |  $DC = 15$ ) — Disparo à distância que ignora penumbra e aplica o elemento Gelo.
+5. Fichas de Monstros do Bioma Vulcânico (Elemento Fogo)
+5.1 Orc Brutal de Magma (Linha de Frente Pesada)
+* Atributos : FOR 5, DEX 2, AGI 1, INT 0, VIG 4 |  Elemento : Fogo
+* Pontos de Vida (PV) : 38 |  Redução de Dano (RD) : 3
+* Deslocamento : 3 caselas |  Iniciativa :  $1d6 + 4$
+* Habilidade Nativa :  Machadada Incendiária  (1 PA |  $DC = 12$ ) — Causa 14 de dano físico e 3 de dano adicional de Fogo.
+5.2 Salamandra de Fogo (Especialista em Combustão)
+* Atributos : FOR 2, DEX 4, AGI 4, INT 1, VIG 2 |  Elemento : Fogo
+* Pontos de Vida (PV) : 24 |  Redução de Dano (RD) : 1
+* Deslocamento : 4 caselas |  Iniciativa :  $1d6 + 12$
+* Habilidade Nativa :  Sopro de Chamas  (2 PA |  $DC = 14$ ) — Dispara um cone de 3 caselas causando dano de Fogo e aplicando  Combustão .
+5.3 Golem Vulcânico (Elite Explosivo)
+* Atributos : FOR 4, DEX 1, AGI 1, INT 0, VIG 6 |  Elemento : Fogo
+* Pontos de Vida (PV) : 50 |  Redução de Dano (RD) : 5
+* Deslocamento : 2 caselas |  Iniciativa :  $1d6 + 3$
+* Habilidade Nativa :  Detonação Final  (Passiva) — Ao chegar a 0 PV, explode em uma área 2x2 causando 10 de dano de Fogo a todas as unidades adjacentes.
+6. Fichas de Monstros do Bioma Floresta (Elemento Vento)
+6.1 Goblin Emboscador (Furtivo / Veneno)
+* Atributos : FOR 1, DEX 4, AGI 4, INT 0, VIG 1 |  Elemento : Vento
+* Pontos de Vida (PV) : 16 |  Redução de Dano (RD) : 1
+* Deslocamento : 4 caselas |  Iniciativa :  $1d6 + 12$
+* Habilidade Nativa :  Ataque das Sombras  (1 PA |  $DC = 14$ ) — Causa  $+4$  de dano se o ataque for realizado pelas costas do alvo.
+6.2 Harpia do Vento (Mobilidade / Aéreo)
+* Atributos : FOR 2, DEX 4, AGI 5, INT 1, VIG 2 |  Elemento : Vento
+* Pontos de Vida (PV) : 22 |  Redução de Dano (RD) : 0
+* Deslocamento : 5 caselas (Voo) |  Iniciativa :  $1d6 + 14$
+* Habilidade Nativa :  Rasante Aéreo  (1 PA |  $DC = 14$ ) — Ignora obstáculos e terreno difícil no grid durante o movimento.
+6.3 Golem de Madeira / Ent (Tanque de Vento)
+* Atributos : FOR 4, DEX 1, AGI 2, INT 0, VIG 5 |  Elemento : Vento / Terra
+* Pontos de Vida (PV) : 42 |  Redução de Dano (RD) : 4
+* Deslocamento : 3 caselas |  Iniciativa :  $1d6 + 5$
+* Habilidade Nativa :  Enraizar  (1 PA |  $DC = 11$ ) — Ataca e aplica o status  Enraizado  no alvo por 1 turno.

@@ -1,0 +1,70 @@
+﻿Catálogo de Equipamentos e Itens Iniciais
+1. Visão Geral do Sistema de Equipamentos
+Para garantir flexibilidade tática sem sobrecarregar a interface ou o gerenciamento de inventário no protótipo inicial, o sistema de equipamentos é dividido estritamente em  4 Slots de Equipamento :
+1. Armadura (Peitoral / Traje) : Define a defesa primária (RD Física e RD Mágica) e pode impor penalidades na Esquiva (FLEE) ou no Deslocamento em troca de proteção pesada.
+2. Itens das Mãos : Podem ser configurados como  Uma Arma de 2 Mãos ,  Arma de 1 Mão + Equipamento Secundário (Escudo/Foco)  ou  Arma de 1 Mão em Par .
+3. Anel (Acessório 1) : Concede bônus diretos em atributos derivados (PV, PM, Esquiva, Precisão ou Dano).
+4. Colar / Amuleto (Acessório 2) : Concede utilidade defensiva, iniciativa ou modificadores elementais específicos.
+2. Armaduras (Slot de Corpo)
+A escolha da armadura define a postura defensiva do personagem: alta absorção bruta com perda de mobilidade ou alta esquiva com menor proteção física.
+Armadura,Categoria,RD Física,RD Mágica,Modificador de FLEE,Efeito Especial
+Túnica do Aprendiz,Tecido,0,+2,0,+2 PM Máximos
+Traje do Batedor,Couro Leve,+1,+1,+2,Nivelado para alta mobilidade
+Gibão de Couro Batido,Couro Médio,+3,0,0,Proteção física equilibrada sem penalidades
+Cota de Malha,Média,+5,0,-2,Absorção sólida contra lâminas e impacto
+Placas de Bronze,Pesada,+7,0,-4,-1 Casela de Deslocamento por PA
+3. Itens das Mãos (Slot de Armas e Secundários)
+As armas e equipamentos de mão determinam o alcance, o Dano Bruto e o Bônus de Precisão que compõe a Dificuldade de Esquiva ( $DC$ ) gerada pelo atacante.
+3.1 Armas Principais e de Duas Mãos
+Item,Tipo,Mãos,Dano Bruto,Bônus de Precisão ( $DC$ ),Alcance
+Espada Curta,Físico Neutro,1 Mão,6,+1 na  $DC$,Melee (1 casela)
+Montante de Aço,Físico Neutro,2 Mãos,12,+0 na  $DC$,Melee (1 casela)
+Arco Recurvo,Físico Neutro,2 Mãos,8,+2 na  $DC$,6 caselas
+Adagas Gêmeas,Físico Neutro,2 Mãos (Par),5,+2 na  $DC$,Melee (+2 na FLEE do usuário)
+Cajado Arcano,Mágico / Melee,2 Mãos,4 (Melee),+1 na  $DC$,Melee (+3 Dano Mágico / +3 PM)
+3.2 Equipamentos Secundários (Mão Secundária / Off-Hand)
+Equipamento Secundário,Tipo,Efeito Mecânico,Modificador de FLEE
+Escudo de Madeira,Defensivo Físico,+2 de RD Física,-1 na FLEE
+Tomo de Foco Místico,Suporte Arcano,+2 no Dano Mágico e +2 PM Máximos,0
+Adaga de Parar (Main Gauche),Defensivo Ágil,+2 no teste de Esquiva (FLEE) contra Melee,+2 na FLEE
+4. Anéis (Acessórios de Atributos)
+Os anéis permitem ajustar os pontos fracos da ficha do personagem ou potencializar a sua especialidade principal.
+Anel,Efeito Mecânico,Função Recomendada
+Anel da Vitalidade,Concede  +5 Pontos de Vida Máximos (PV),Sobrevivência para qualquer classe
+Anel do Foco,Concede  +4 Pontos de Mana Máximos (PM),Ampliação de reserva para conjuradores
+Anel dos Reflexos,Concede  +3 no teste de Esquiva (FLEE),Fortalecimento de builds de AGI
+Anel da Precisão,Concede  +2 na Dificuldade do Ataque (  $DC$  ),Garantia de acerto para atacantes brutos
+Anel da Força Bruta,Concede  +2 de Dano Físico Melee,Maximização de dano em combate direto
+5. Colares e Amuletos (Acessórios Utilitários)
+Os colares oferecem proteção contra tipos específicos de dano, melhoram o tempo de reação no turno ou reforçam capacidades elementais.
+Colar / Amuleto,Efeito Mecânico,Função Recomendada
+Amuleto de Proteção Arcana,Concede  +3 de RD Mágica,Mitigação contra magias e projéteis elementais
+Pingente da Prontidão,Concede  +4 no teste de Iniciativa,Garantia de agir primeiro no combate
+Colar da Firmeza,-2 nas penalidades de Esquiva  causadas por status,Redução do impacto de debuffs
+Amuleto Elemental (Fogo / Água / Vento / Terra),+2 de Dano  no elemento correspondente e  -25% de Dano sofrido  do elemento,Sinergia com magias e ataques elementais
+6. Sugestões de Kits Iniciais para Composições de Personagem
+A combinação desses 4 slots permite criar estilos de jogo muito distintos logo no Nível 1:
+Kit 1: Guerreiro Baluarte (Tanque de Absorção)
+* Armadura : Placas de Bronze (+7 RD Física, -4 FLEE, -1 Deslocamento).
+* Mãos : Espada Curta + Escudo de Madeira (+2 RD Física).
+* Anel : Anel da Vitalidade (+5 PV).
+* Colar : Colar da Firmeza (-2 em penalidades de status).
+* Resultado :  RD Física total de +10 a +12 , transformando o guerreiro em uma fortaleza capaz de absorver grande quantidade de golpes físicos no grid.
+Kit 2: Arqueiro Francotirador (Precisão à Distância)
+* Armadura : Traje do Batedor (+1 RD Física, +1 RD Mágica, +2 FLEE).
+* Mãos : Arco Recurvo (Dano 8, +2  $DC$ , Alcance 6).
+* Anel : Anel da Precisão (+2 na  $DC$ ).
+* Colar : Pingente da Prontidão (+4 na Iniciativa).
+* Resultado :  $DC$  de Ataque elevada (+4 bônus total)  e alta iniciativa, permitindo agir antes dos inimigos e atingir alvos ágeis a longa distância.
+Kit 3: Mago da Tempestade (Dano Mágico Elemental)
+* Armadura : Túnica do Aprendiz (+2 RD Mágica, +2 PM).
+* Mãos : Cajado Arcano (+3 Dano Mágico, +3 PM).
+* Anel : Anel do Foco (+4 PM).
+* Colar : Amuleto Elemental de Vento (+2 Dano no Elemento Vento).
+* Resultado :  +9 PM Máximos adicionais  e  +5 no Dano Mágico de Vento , ideal para conjurar magias em área logo na abertura do combate.
+Kit 4: Ladino Esgrimista (Foco em Esquiva e Crítico)
+* Armadura : Traje do Batedor (+2 FLEE).
+* Mãos : Adagas Gêmeas (+2  $DC$ , +2 FLEE).
+* Anel : Anel dos Reflexos (+3 FLEE).
+* Colar : Pingente da Prontidão (+4 Iniciativa).
+* Resultado :  Bônus de Esquiva (FLEE) total de +7 , tornando o personagem extremamente difícil de atingir sem o uso de flanqueamento ou atordoamento.

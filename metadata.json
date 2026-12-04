@@ -1,0 +1,8 @@
+{
+  "name": "Bastion Grid: D&D Tactical Arena",
+  "description": "3D isometric turn-based tactical combat test arena with D&D classes, synergies, procedural maps, Web Audio combat SFX, and detailed damage logging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

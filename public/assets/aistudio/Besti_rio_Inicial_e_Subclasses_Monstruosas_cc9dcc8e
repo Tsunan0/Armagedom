@@ -1,0 +1,234 @@
+﻿Bestiário Inicial e Subclasses Monstruosas
+1. Diretrizes de Design do Bestiário Monstruoso
+No sistema de combate tático roguelike, os monstros operam sob regras paralelas às dos personagens dos jogadores, porém simplificadas na gestão de inventário. As criaturas  não utilizam equipamentos modulares trocáveis  (armaduras, anéis ou armas soltas). Em vez disso, cada variação mecânica, visual ou tática é estruturada como uma  Subclasse Nativa .
+1.1 Princípios de Design das Subclasses
+* Estatísticas Embutidas : Todas as armas, armaduras naturais, bônus de precisão e elementos são integrados diretamente na matriz de atributos e habilidades da subclasse.
+* Economia de 2 PA por Turno : Cada monstro respeita a mesma economia de 2 Pontos de Ação (PA) por turno, garantindo consistência no ritmo tático.
+* Disputa de Precisão vs. Esquiva : A Dificuldade de Esquiva ( $DC$ ) gerada pelos ataques dos monstros é calculada estritamente com base no seu atributo de Destreza ( $DEX$ ). O jogador defensor realiza a rolagem ativa de Esquiva ( $1d20 + AGI$ ).
+* Afiliação Elemental Integrada : Cada subclasse possui um elemento associado nativo (Neutro, Fogo, Água, Vento, Terra, Sagrado ou Sombrio), determinando suas fraquezas e resistências conforme a matriz elementar rotativa.
+2. Família dos Goblins (Escaramuçadores de Alta Mobilidade)
+Os Goblins destacam-se pela elevada Agilidade ( $AGI$ ) e Destreza ( $DEX$ ), apresentando alta capacidade de esquiva ( $FLEE$ ), movimento expandido no grid e táticas de atração e recuo.
+2.1 Goblin Salteador (Melee Ágil)
+* Papel Tático : Escaramuçador de Caos Corpo a Corpo.
+* Atributos : FOR 1, DEX 4, AGI 5, INT 0, VIG 1.
+* Estatísticas Derivadas :
+* PV : 16 |  PM : 4.
+* RD Física : 0 |  RD Mágica : 0.
+* Deslocamento : 4 caselas por 1 PA |  Iniciativa :  $1d20 + 14$ .
+* Elemento Nativo : Neutro ⚖️.
+* Habilidades Nativas :
+* Golpe Rápido de Adaga  (1 PA): Ataca 1 alvo adjacente.  $DC = 10 + 4 = 14$ . Causa  $7.5 \approx 7$  de Dano Físico Neutro.
+* Recuo Evasivo  (1 PA): Permite mover 4 caselas sem provocar penalidades de aproximação e concede  $+3$  de Esquiva até o início do seu próximo turno.
+* Comportamento de IA : Aproxima-se, ataca com Golpe Rápido (1 PA) e usa Recuo Evasivo (1 PA) para se afastar.
+2.2 Goblin Furtivo (Disparador Venenoso)
+* Papel Tático : Atacante à Distância com Dano Sustentado.
+* Atributos : FOR 0, DEX 5, AGI 4, INT 1, VIG 1.
+* Estatísticas Derivadas :
+* PV : 14 |  PM : 6.
+* RD Física : 0 |  RD Mágica : 0.
+* Deslocamento : 4 caselas por 1 PA |  Iniciativa :  $1d20 + 13$ .
+* Elemento Nativo : Terra 🪨.
+* Habilidades Nativas :
+* Zarabatana Peçonhenta  (1 PA): Alcance 5 caselas.  $DC = 10 + 5 = 15$ . Causa 4 de Dano Físico e aplica o status  Envenenado  (3 de dano de Terra por turno por 2 rodadas).
+* Esconder-se nas Sombras  (1 PA): Concede ao Goblin  $+4$  de Esquiva e estado de Camuflagem caso esteja a mais de 3 caselas de qualquer inimigo.
+2.3 Goblin Piromaníaco (Conjurador Incendiário)
+* Papel Tático : Dano Elemental em Área e Controle de Zona.
+* Atributos : FOR 0, DEX 3, AGI 3, INT 4, VIG 1.
+* Estatísticas Derivadas :
+* PV : 15 |  PM : 14.
+* RD Física : 0 |  RD Mágica : 2.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 9$ .
+* Elemento Nativo : Fogo 🔥.
+* Habilidades Nativas :
+* Frasco de Fogo Selvagem  (2 PA | 3 PM): Alcance 4 caselas. Área  $2 \times 2$ .  $DC = 10 + 3 = 13$ . Causa 14 de Dano Mágico de Fogo (150% contra alvos de Terra) e deixa o terreno afetado em  Combustão  por 1 rodada.
+3. Família dos Orcs (Combatentes Brutais de Linha de Frente)
+Os Orcs priorizam Força ( $FOR$ ) e Vigor ( $VIG$ ). Possuem elevado valor de PV, alto dano físico e excelente absorção por RD.
+3.1 Orc Devastador (Atacante de Duas Mãos)
+* Papel Tático : Destruidor de Linha de Frente.
+* Atributos : FOR 5, DEX 2, AGI 1, INT 0, VIG 4.
+* Estatísticas Derivadas :
+* PV : 38 |  PM : 4.
+* RD Física : 4 (Armadura de Couro Rígido 2 + VIG 2) |  RD Mágica : 0.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 4$ .
+* Elemento Nativo : Neutro ⚖️.
+* Habilidades Nativas :
+* Golpe de Machado Grande  (2 PA): Ataca 1 alvo adjacente.  $DC = 10 + 2 = 12$ . Causa 16 de Dano Físico Neutro. Se o alvo falhar na Esquiva por mais de 5 pontos, fica  Caído .
+3.2 Orc Berserker de Lâminas Duplas (Combate Duplo)
+* Papel Tático : Dano Físico Rápido e Agressivo.
+* Atributos : FOR 4, DEX 4, AGI 3, INT 0, VIG 2.
+* Estatísticas Derivadas :
+* PV : 28 |  PM : 4.
+* RD Física : 2 |  RD Mágica : 0.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 10$ .
+* Elemento Nativo : Neutro ⚖️.
+* Habilidades Nativas :
+* Ataque Duplo de Empunhadura  (1 PA): Realiza 2 golpes rápidos no mesmo alvo.  $DC = 10 + 4 = 14$ . Cada golpe causa 8 de Dano Físico Neutro.
+* Fúria Berserker  (Passiva): Quando seus PV caem abaixo de 50%, ganha  $+2$  em FOR e sofre  $-2$  na Esquiva.
+3.3 Orc Guardião de Escudo (Baluarte Defensivo)
+* Papel Tático : Tanque com Controle de Acesso e Provocação.
+* Atributos : FOR 3, DEX 2, AGI 0, INT 0, VIG 5.
+* Estatísticas Derivadas :
+* PV : 42 |  PM : 4.
+* RD Física : 6 (Escudo Pesado e Couro Grosso) |  RD Mágica : 0.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 2$ .
+* Elemento Nativo : Terra 🪨.
+* Habilidades Nativas :
+* Pancada de Escudo  (1 PA): Ataca 1 alvo adjacente.  $DC = 10 + 2 = 12$ . Causa 6 de Dano Físico de Terra e  Empurra  o alvo 1 casela para trás.
+* Postura Inabalável  (1 PA): Concede  $+4$  de RD Física extra a si mesmo e aos aliados adjacentes até seu próximo turno.
+4. Família dos Esqueletos (Mortos-Vivos Incorpóreos e Imunes)
+Os Esqueletos são regidos pelo elemento Sombrio. Possuem imunidade natural a status metabólicos (Sangramento e Veneno) e causam dano focado na enfraquecimento do alvo.
+4.1 Esqueleto Combatente (Infantaria Morta-Viva)
+* Papel Tático : Linha de Frente Implacável.
+* Atributos : FOR 3, DEX 3, AGI 2, INT 0, VIG 2.
+* Estatísticas Derivadas :
+* PV : 22 |  PM : 4.
+* RD Física : 2 (Estrutura Óssea) |  RD Mágica : 1.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 7$ .
+* Elemento Nativo : Sombrio 💀.
+* Habilidades Nativas :
+* Garra Óssea Traçoeira  (1 PA): Ataca 1 alvo adjacente.  $DC = 10 + 3 = 13$ . Causa 9 de Dano Sombrio (150% contra Sagrado/Vivos).
+* Resistência Óssea  (Passiva): Imune aos status  Envenenado  e  Sangrando . Sofre 150% de dano do elemento Sagrado.
+4.2 Esqueleto Arqueiro de Ossos (Atacante de Longo Alcance)
+* Papel Tático : Suporte à Distância Sombrio.
+* Atributos : FOR 1, DEX 5, AGI 3, INT 0, VIG 1.
+* Estatísticas Derivadas :
+* PV : 18 |  PM : 4.
+* RD Física : 1 |  RD Mágica : 1.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 11$ .
+* Elemento Nativo : Sombrio 💀.
+* Habilidades Nativas :
+* Disparo Sombrio  (1 PA): Alcance 6 caselas.  $DC = 10 + 5 = 15$ . Causa 10 de Dano Sombrio à distância.
+* Tiro Debilitante  (2 PA): Alcance 5 caselas.  $DC = 10 + 5 = 15$ . Causa 12 de Dano Sombrio e impõe o status  Lento  por 1 rodada.
+4.3 Necromante Esquelético (Conjurador de Sombra)
+* Papel Tático : Conjurador de Debuffs e Dreno.
+* Atributos : FOR 0, DEX 3, AGI 2, INT 5, VIG 1.
+* Estatísticas Derivadas :
+* PV : 20 |  PM : 18.
+* RD Física : 0 |  RD Mágica : 4.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 7$ .
+* Elemento Nativo : Sombrio 💀.
+* Habilidades Nativas :
+* Toque Necrótico  (1 PA | 2 PM): Alcance 4 caselas.  $DC = 10 + 3 = 13$ . Causa 12 de Dano Sombrio e recupera PV do Necromante em valor igual a 50% do dano causado.
+* Névoa da Profanação  (2 PA | 4 PM): Área  $2 \times 2$ .  $DC = 10 + 3 = 13$ . Causa 10 de Dano Sombrio e aplica  Amedrontado  a alvos afetados.
+5. Família dos Golems (Tanques Territoriais Elementais)
+Os Golems são constructos maciços com baixa Agilidade, porém dotados de altíssima Redução de Dano e fortes afiliações elementais puras.
+5.1 Golem de Basalto (Tanque de Terra)
+* Papel Tático : Imobilizador e Bloqueador Supremo.
+* Atributos : FOR 5, DEX 1, AGI 0, INT 0, VIG 6.
+* Estatísticas Derivadas :
+* PV : 46 |  PM : 4.
+* RD Física : 7 (Corpo de Pedra 4 + VIG 3) |  RD Mágica : 2.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 1$ .
+* Elemento Nativo : Terra 🪨.
+* Habilidades Nativas :
+* Pancada Sísmica  (2 PA): Área adjacente.  $DC = 10 + 1 = 11$ . Causa 15 de Dano de Terra (150% contra Vento) e aplica  Atordoado  por 1 turno.
+* Inamovível  (Passiva): Imune a habilidades que tentem empurrar ou puxar a unidade no grid.
+5.2 Golem de Magma (Elementar Incendiário)
+* Papel Tático : Danos de Retaliação por Contato.
+* Atributos : FOR 4, DEX 2, AGI 1, INT 3, VIG 4.
+* Estatísticas Derivadas :
+* PV : 36 |  PM : 10.
+* RD Física : 4 |  RD Mágica : 3.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 4$ .
+* Elemento Nativo : Fogo 🔥.
+* Habilidades Nativas :
+* Punho Flamejante  (1 PA): Ataca 1 alvo adjacente.  $DC = 10 + 2 = 12$ . Causa 11 de Dano de Fogo (150% contra Terra).
+* Aura Cauterizante  (Passiva): Inimigos que atacam o Golem de Magma corpo a corpo sofrem 4 de Dano de Fogo automático por retaliação.
+5.3 Golem de Gelo (Elementar Criogênico)
+* Papel Tático : Controle de Zona e Restrição de Movimento.
+* Atributos : FOR 3, DEX 2, AGI 1, INT 4, VIG 4.
+* Estatísticas Derivadas :
+* PV : 38 |  PM : 12.
+* RD Física : 4 |  RD Mágica : 4.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 4$ .
+* Elemento Nativo : Água 💧.
+* Habilidades Nativas :
+* Impacto Congelante  (1 PA | 2 PM): Alcance 3 caselas.  $DC = 10 + 2 = 12$ . Causa 10 de Dano de Água/Gelo (150% contra Fogo) e reduz o Deslocamento do alvo em  $-2$  caselas.
+* Giro Geada  (2 PA | 4 PM): Área de  $3 \times 3$  centrada no Golem.  $DC = 10 + 2 = 12$ . Causa 12 de Dano de Água/Gelo e aplica  Congelado  (Falha Automática em Esquiva) a alvos que falharem no teste.
+6. Família das Harpias e Espectros (Unidades Aéreas e Incorpóreas)
+Estas criaturas dominam o espaço aéreo ou plano astral, ignorando obstáculos de terreno e surpreendendo alvos no grid com ataques verticais.
+6.1 Harpia Caçadora (Voadora de Ataque Rápido)
+* Papel Tático : Escaramuçadora Aérea Melee.
+* Atributos : FOR 2, DEX 4, AGI 5, INT 0, VIG 2.
+* Estatísticas Derivadas :
+* PV : 22 |  PM : 4.
+* RD Física : 1 |  RD Mágica : 1.
+* Deslocamento : 4 caselas por 1 PA (Vôo) |  Iniciativa :  $1d20 + 14$ .
+* Elemento Nativo : Vento 🌪️.
+* Habilidades Nativas :
+* Rasante de Garras  (1 PA): Ataca 1 alvo enquanto sobrevoa.  $DC = 10 + 4 = 14$ . Causa 9 de Dano de Vento (150% contra Água) e ignora coberturas parciais do alvo.
+* Vôo Livre  (Passiva): Ignora penalidades de movimento de terrenos difíceis (lama, neve, gelo).
+6.2 Harpia Vento-Gélido (Suporte Aéreo Elemental)
+* Papel Tático : Disparadora de Rajadas Distantes.
+* Atributos : FOR 1, DEX 5, AGI 4, INT 3, VIG 1.
+* Estatísticas Derivadas :
+* PV : 18 |  PM : 10.
+* RD Física : 0 |  RD Mágica : 2.
+* Deslocamento : 4 caselas por 1 PA (Vôo) |  Iniciativa :  $1d20 + 13$ .
+* Elemento Nativo : Vento 🌪️.
+* Habilidades Nativas :
+* Vendaval Cortante  (1 PA): Alcance 5 caselas em linha reta.  $DC = 10 + 5 = 15$ . Causa 11 de Dano de Vento e empurra o alvo 2 caselas para trás.
+6.3 Espectro Sombrio (Entidade Incorpórea)
+* Papel Tático : Perfurador de Armaduras.
+* Atributos : FOR 0, DEX 4, AGI 4, INT 4, VIG 1.
+* Estatísticas Derivadas :
+* PV : 16 |  PM : 12.
+* RD Física : 0 |  RD Mágica : 3.
+* Deslocamento : 4 caselas por 1 PA |  Iniciativa :  $1d20 + 12$ .
+* Elemento Nativo : Sombrio 💀.
+* Habilidades Nativas :
+* Toque Intangível  (1 PA): Ataca 1 alvo adjacente.  $DC = 10 + 4 = 14$ . Causa 10 de Dano Sombrio  ignorando completamente a RD Física  da armadura do alvo.
+* Incorpóreo  (Passiva): Pode atravessar unidades e obstáculos de mapa. Sofre 150% de Dano de magias do elemento Sagrado.
+7. Família dos Slimes (Massa Gelatinosa Reativa)
+Os Slimes apresentam mecânicas únicas de alteração de terreno ao serem destruídos e aplicação constante de efeitos de estado ao toque.
+7.1 Slime Cauterizante (Fogo / Ácido Térmico)
+* Papel Tático : Disruptor de Linha de Frente.
+* Atributos : FOR 2, DEX 2, AGI 2, INT 2, VIG 4.
+* Estatísticas Derivadas :
+* PV : 30 |  PM : 8.
+* RD Física : 2 |  RD Mágica : 2.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 6$ .
+* Elemento Nativo : Fogo 🔥.
+* Habilidades Nativas :
+* Engolfar Flamejante  (1 PA): Ataca 1 alvo adjacente.  $DC = 10 + 2 = 12$ . Causa 7 de Dano de Fogo e impõe  Combustão .
+* Poça Incendiária  (Passiva): Ao morrer, o Slime deixa um rastro de Fogo em uma área  $2 \times 2$  por 2 rodadas.
+7.2 Slime Cáustico (Terra / Ácido Corrosivo)
+* Papel Tático : Destruidor de Armadura.
+* Atributos : FOR 2, DEX 3, AGI 2, INT 1, VIG 4.
+* Estatísticas Derivadas :
+* PV : 32 |  PM : 6.
+* RD Física : 3 |  RD Mágica : 1.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 7$ .
+* Elemento Nativo : Terra 🪨.
+* Habilidades Nativas :
+* Jorro Cáustico  (1 PA): Alcance 3 caselas.  $DC = 10 + 3 = 13$ . Causa 8 de Dano de Terra e reduz a RD Física do alvo em  $-2$  durante todo o combate (acumulável até um limite de  $-6$ ).
+7.3 Slime Criogênico (Água / Gelo Viscoso)
+* Papel Tático : Confinador de Movimento.
+* Atributos : FOR 1, DEX 3, AGI 2, INT 3, VIG 3.
+* Estatísticas Derivadas :
+* PV : 26 |  PM : 10.
+* RD Física : 2 |  RD Mágica : 3.
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 7$ .
+* Elemento Nativo : Água 💧.
+* Habilidades Nativas :
+* Disparo Viscoso  (1 PA): Alcance 4 caselas.  $DC = 10 + 3 = 13$ . Causa 7 de Dano de Água e impõe o status  Enraizado  (Deslocamento zerado por 1 turno).
+8. Tabela Matriz Global de Balanceamento dos Monstros
+Monstro e Subclasse,Papel Tático,PV,RD Fís/Mág,DC Ataque,FLEE (AGI),Elemento
+Goblin Salteador,Escaramuçador,16,0 / 0,14,5,Neutro ⚖️
+Goblin Furtivo,Atacante Ranged,14,0 / 0,15,4,Terra 🪨
+Goblin Piromaníaco,Conjurador AoE,15,0 / 2,13,3,Fogo 🔥
+Orc Devastador,Destruidor Melee,38,4 / 0,12,1,Neutro ⚖️
+Orc Berserker,Atacante Duplo,28,2 / 0,14,3,Neutro ⚖️
+Orc Guardião,Tanque Provocador,42,6 / 0,12,0,Terra 🪨
+Esqueleto Combatente,Infantaria,22,2 / 1,13,2,Sombrio 💀
+Esqueleto Arqueiro,Atacante Ranged,18,1 / 1,15,3,Sombrio 💀
+Necromante Esquelético,Conjurador Dreno,20,0 / 4,13,2,Sombrio 💀
+Golem de Basalto,Tanque Imóvel,46,7 / 2,11,0,Terra 🪨
+Golem de Magma,Retaliação Fogo,36,4 / 3,12,1,Fogo 🔥
+Golem de Gelo,Controle Água/Gelo,38,4 / 4,12,1,Água 💧
+Harpia Caçadora,Escaramuçadora Voadora,22,1 / 1,14,5,Vento 🌪️
+Harpia Vento-Gélido,Conjuradora Voadora,18,0 / 2,15,4,Vento 🌪️
+Espectro Sombrio,Perfurador Incorpóreo,16,0 / 3,14,4,Sombrio 💀
+Slime Cauterizante,Fogo Térmico,30,2 / 2,12,2,Fogo 🔥
+Slime Cáustico,Destruidor de RD,32,3 / 1,13,2,Terra 🪨
+Slime Criogênico,Confinador de Pés,26,2 / 3,13,2,Água 💧

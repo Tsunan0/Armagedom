@@ -1,0 +1,148 @@
+﻿Sistema de Proficiências e Árvores de Habilidades
+1. Arquitetura da Progressão Dinâmica sem Classes
+O sistema de progressão do jogo substitui as classes rígidas de RPG tradicional por uma estrutura orgânica fundamentada no  Uso de Equipamentos e Aumentos de Proficiência . Esta escolha de design resolve o problema da previsibilidade em  runs  de jogos roguelike táticos, promovendo o improviso tático e permitindo que a identidade de cada personagem se transforme ao longo da aventura com base nos itens obtidos e nas escolhas do jogador.
+1.1 Filosofia do Aprendizado Orgânico
+Cada personagem sorteado no início da  run  possui apenas seus Atributos Primários e uma Aptidão Inata (passiva racial ou de origem). Ao equipar e utilizar armas, escudos ou catalisadores em combate, a unidade acumula experiência direta na categoria correspondente.
+* Aptidão Inata : Define o afinamento natural do personagem (por exemplo,  $+30\%$  de XP de proficiência com Arcos/Disparáveis), mas não impede a utilização ou o domínio de qualquer outra categoria.
+* Flexibilidade de Pivotagem : Caso uma arma de alta raridade (como um Arco Lendário ou Espadão Mágico) seja encontrada em salas avançadas ou lojas, o jogador pode mudar o equipamento de um personagem e desenvolver a nova proficiência sem perder o progresso anterior.
+2. Mecânica de Experiência, Curva de Catch-Up e Tomos
+Para garantir que a troca de armamento (pivotagem) seja viável e vantajosa no meio de uma  run , a progressão de proficiência adota uma curva logarítmica acelerada nos níveis iniciais, suplementada por consumíveis de treino.
+2.1 A Curva de Progressão Acelerada (Catch-Up)
+A experiência de proficiência é contabilizada por  combates concluídos  em que a categoria de arma foi utilizada ativamente em pelo menos uma ação.
+\text{Combates Necessários para Nível } N = \begin{cases} 1 & \text{se } N = 1 \ 2 & \text{se } N = 2 \ 4 & \text{se } N = 3 \ 7 & \text{se } N = 4 \ 10 & \text{se } N = 5 \text{ (Mestre)} \end{cases}
+* Níveis 1 ao 3 (Progressão Rápida) : Exige apenas 1 a 4 combates para desbloquear o ataque básico, a primeira habilidade ativa e a bifurcação da árvore. Isso elimina a frustração de equipar uma arma nova e ficar indefeso.
+* Níveis 4 e 5 (Especialização Avançada) : Exige consistência de uso para alcançar a maestria e a habilidade devastadora de  $2\text{ PA}$ .
+2.2 Tomos de Treinamento
+Os  Tomos de Treinamento  são itens consumíveis raros encontrados em baús de tesouro, recompensas de chefes ou à venda com ferreiros e mercadores.
+* Funcionamento : Ao ser consumido por um personagem, o Tomo concede  $+1$  Nível imediato na proficiência correspondente (por exemplo,  Tomo de Arqueria ,  Tomo de Lâminas Pesadas ).
+* Função Tática : Permite que um personagem que receba uma arma Lendária no meio da  run  alcance instantaneamente o Nível 3 ou superior, liberando a árvore de habilidades necessária para combater em salas de alto nível.
+3. Empunhadura e Estrutura de Escolhas (Branching)
+A física das armas e a limitação de mãos do personagem afetam diretamente a economia de Pontos de Ação (PA) e o equilíbrio entre ataque e defesa.
+3.1 Regras de Empunhadura ( $1\text{H}$  vs.  $2\text{H}$ )
+Tipo de Empunhadura,Ocupação de Slots,Impacto Defensivo,Impacto Ofensivo
+Uma Mão (  $1\text{H}$  ),1 Mão,"Permite equipar Escudo ( $+RD$ ), Catalisador Místico, Segunda Arma ( $1\text{H}$ ) ou manter mão livre para consumíveis.",Dano base padrão; permite ataques duplos com duas armas ( $1\text{H}$ ) usando  $1\text{PA}$  por ataque.
+Duas Mãos (  $2\text{H}$  ),2 Mãos,Impede o uso de Escudo ou itens na mão secundária; reduz a Esquiva em  $-1$ .,Concede de  $+50\%$  a  $+100\%$  de Dano Bruto ou afeta Área de Efeito ( $AoE$ ) no grid (varredura/cleave).
+3.2 A Árvore de Escolhas no Nível 3 (Branching)
+O Nível 3 representa a decisão estratégica permanente daquela categoria para o personagem durante a  run .
+* Nível 1 (Básico) : Libera o  Ataque / Ação Básico  da categoria ( $1\text{ PA}$ ).
+* Nível 2 (Ativa Inicial) : Libera a  Primeira Habilidade Ativa  ( $1\text{ PA}$ , custo baixo de PM).
+* Nível 3 (Bifurcação) : O jogador escolhe obrigatoriamente entre a  Especialização A  ou a  Especialização B . A escolha bloqueia o outro ramo para aquele personagem nessa categoria.
+* Nível 4 (Passiva) : Libera a  Habilidade Passiva  exclusiva do caminho escolhido no Nível 3.
+* Nível 5 (Devastadora) : Libera a  Habilidade Devastadora  ( $2\text{ PA}$ , custo elevado de PM) da especialização escolhida.
+4. Árvores de Habilidades das 8 Categorias
+Abaixo estão detalhadas as 8 categorias de proficiência com suas respectivas habilidades, custos de  $PA$  e  $PM$ , alcances no grid e mecânicas de efeito.
+4.1 Lâminas Leves & Adagas ( $1\text{H}$ )
+Foco em Agilidade ( $AGI$ ), Precisão ( $DEX$ ), Ataques pelas Costas e Sangramento/Veneno.
+* Nível 1 — Ataque Básico :  Estocada Rápida  ( $1\text{ PA} \mid 0\text{ PM}$ ) — Ataque melee em 1 casela com  $+2$  de bônus na  $DC$  de ataque. Causa dano físico cortante/perfurante.
+* Nível 2 — Habilidade Ativa :  Corte Flanqueador  ( $1\text{ PA} \mid 2\text{ PM}$ ) — Causa dano físico neutro. Se o ataque for desferido de lado ou pelas costas, ignora  $+50\%$  da Redução de Dano ( $RD$ ) do alvo.
+* Nível 3 — Ponto de Escolha (Branching) :
+* 🐍  Caminho A: Ladrão de Sombras (Venenos & Furtividade)
+* Nível 3 (Ativa) :  Lâmina Peçonhenta  ( $1\text{ PA} \mid 3\text{ PM}$ ) — Causa dano base e aplica o status  Envenenado  (causa  $4$  de dano cáustico por turno durante 3 rodadas).
+* Nível 4 (Passiva) :  Passos Silenciosos  — Aumenta o deslocamento em  $+1$  casela por  $PA$  e impõe  $-2$  na Esquiva de alvos atacados pelas costas.
+* Nível 5 (Devastadora) :  Assassinar  ( $2\text{ PA} \mid 6\text{ PM}$ ) — Ataca um alvo pelas costas causando  $+100\%$  de dano bruto. Caso elimine o alvo, restaura  $2\text{ PA}$  imediatamente.
+* ⚔️  Caminho B: Esgrimista de Precisão (Sangramento & Parry)
+* Nível 3 (Ativa) :  Aparar & Ripostar  ( $1\text{ PA} \mid 3\text{ PM}$ ) — Adota postura defensiva. Se esquivar de um ataque melee no próximo turno, desfere um contra-ataque automático causando  $100\%$  do dano da arma.
+* Nível 4 (Passiva) :  Ponto Cego  — Concede  $+15\%$  de chance de Acerto Crítico contra alvos flanqueados ou caídos.
+* Nível 5 (Devastadora) :  Dança das Lâminas  ( $2\text{ PA} \mid 5\text{ PM}$ ) — Desfere 3 ataques rápidos consecutivos em alvos adjacentes, dividindo o dano total mas aplicando sangramento cumulativo.
+4.2 Lâminas Médias / Espadas ( $1\text{H}$  ou Bastardas)
+Equilíbrio entre ataque e defesa, manobras táticas e versatilidade em combate corpo a corpo.
+* Nível 1 — Ataque Básico :  Golpe de Espada  ( $1\text{ PA} \mid 0\text{ PM}$ ) — Ataque físico melee padrão em 1 casela.
+* Nível 2 — Habilidade Ativa :  Postura Guardiã  ( $1\text{ PA} \mid 1\text{ PM}$ ) — Adota guarda alta, concedendo  $+2$  no teste de Esquiva e  $+2$  de  $RD$  até o início do próximo turno.
+* Nível 3 — Ponto de Escolha (Branching) :
+* 🛡️  Caminho A: Duelista Versátil (Mão Livre ou Escudo)
+* Nível 3 (Ativa) :  Estocada Desarmante  ( $1\text{ PA} \mid 3\text{ PM}$ ) — Causa dano físico e reduz a  $DC$  de ataque do alvo em  $-3$  por 2 turnos.
+* Nível 4 (Passiva) :  Equilíbrio Perfeito  — Concede  $+2$  de  $RD$  se estiver portando escudo ou  $+2$  na Esquiva se a mão secundária estiver vazia.
+* Nível 5 (Devastadora) :  Corte Tático  ( $2\text{ PA} \mid 5\text{ PM}$ ) — Ataca causando dano pesado e empurra o alvo 1 casela para trás, ocupando a casela vaga em seguida.
+* 🗡️  Caminho B: Mestre de Lâmina (Precisão & Perfuração)
+* Nível 3 (Ativa) :  Golpe Perfurante  ( $1\text{ PA} \mid 3\text{ PM}$ ) — Ataque focado nas articulações da armadura, subtraindo  $4$  da  $RD$  do alvo durante o cálculo de dano.
+* Nível 4 (Passiva) :  Foco Afiado  — Adiciona  $+2$  de dano fixo a todos os ataques realizados com espadas.
+* Nível 5 (Devastadora) :  Corte Decisivo  ( $2\text{ PA} \mid 6\text{ PM}$ ) — Golpes com  $+4$  na  $DC$  de ataque que causam dano duplo contra alvos com menos de  $50\%$  de PV.
+4.3 Lâminas Pesadas & Montantes ( $2\text{H}$ )
+Altíssimo dano físico, ataques em área de varredura (cleave) e destruição de postura.
+* Nível 1 — Ataque Básico :  Golpe Pesado  ( $1\text{ PA} \mid 0\text{ PM}$ ) — Ataque melee com montante de 2H que causa dano elevado baseado em  $1.5 \times \text{FOR}$ .
+* Nível 2 — Habilidade Ativa :  Varredura Largo Alcance  ( $1\text{ PA} \mid 2\text{ PM}$ ) — Ataca 2 caselas adjacentes à sua frente simultaneamente no grid.
+* Nível 3 — Ponto de Escolha (Branching) :
+* 🩸  Caminho A: Berserker Colossal (Fúria & Sacrifício de PV)
+* Nível 3 (Ativa) :  Fúria Descontrolada  ( $1\text{ PA} \mid 2\text{ PM}$ ) — Sacrifica  $4$  de PV para adicionar  $+6$  de dano ao próximo ataque realizado neste turno.
+* Nível 4 (Passiva) :  Sangue Fervente  — Concede  $+1$  de Dano Físico para cada  $20\%$  de PV perdidos pelo personagem.
+* Nível 5 (Devastadora) :  Impacto Sísmico  ( $2\text{ PA} \mid 6\text{ PM}$ ) — Golpeia o solo, causando dano contundente em área  $2 \times 2$  e aplicando o status  Caído  a todos os afetados.
+* 🔨  Caminho B: Executor Implacável (Quebra de Armadura)
+* Nível 3 (Ativa) :  Partir Armadura  ( $1\text{ PA} \mid 4\text{ PM}$ ) — Causa dano e reduz permanentemente a  $RD$  do alvo em  $-3$  durante o combate.
+* Nível 4 (Passiva) :  Força Inexorável  — Seus ataques com armas de 2H ignoram  $50\%$  dos bônus de cobertura do alvo.
+* Nível 5 (Devastadora) :  Execução  ( $2\text{ PA} \mid 6\text{ PM}$ ) — Golpe devastador que dobra o bônus de Força ( $\text{FOR} \times 3.0$ ) no cálculo de dano bruto.
+4.4 Hastes & Contusão (Machados, Martelos, Manguais -  $1\text{H}/2\text{H}$ )
+Controle de posição no grid, atordoamento (Stun) e mitigação de alvos blindados.
+* Nível 1 — Ataque Básico :  Pancada Contundente  ( $1\text{ PA} \mid 0\text{ PM}$ ) — Ataque melee físico focado em impacto.
+* Nível 2 — Habilidade Ativa :  Empurrão de Impacto  ( $1\text{ PA} \mid 2\text{ PM}$ ) — Causa dano físico leve e empurra o alvo  $2$  caselas para trás no grid.
+* Nível 3 — Ponto de Escolha (Branching) :
+* 💫  Caminho A: Concussor de Batalha (Atordoamento & Controle)
+* Nível 3 (Ativa) :  Golpe na Cabeça  ( $1\text{ PA} \mid 4\text{ PM}$ ) — Atinge a cabeça do alvo; o defensor deve passar num teste de VIG ou fica  Atordoado (Stun)  por 1 turno.
+* Nível 4 (Passiva) :  Impacto Pesado  — Aumenta em  $+1$  casela a distância de repulsão provocada por qualquer habilidade de empurrão.
+* Nível 5 (Devastadora) :  Onda de Choque Terrestre  ( $2\text{ PA} \mid 6\text{ PM}$ ) — Dispara uma onda de choque em linha reta de 4 caselas, causando dano e desestabilizando os inimigos.
+* 🛡️  Caminho B: Destruidor de Defesas (Fragilização)
+* Nível 3 (Ativa) :  Quebra-Escudo  ( $1\text{ PA} \mid 3\text{ PM}$ ) — Cancela todos os bônus de escudo e posturas defensivas do alvo até o próximo turno dele.
+* Nível 4 (Passiva) :  Massa Esmagadora  — Causa  $+3$  de dano adicional contra inimigos portando armaduras pesadas ou escudos.
+* Nível 5 (Devastadora) :  Esmagar a Resistência  ( $2\text{ PA} \mid 5\text{ PM}$ ) — Golpe contundente que zera completamente a  $RD$  do alvo durante a resolução do ataque.
+4.5 Disparáveis à Distância (Arcos  $2\text{H}$ , Bestas  $1\text{H}/2\text{H}$ , Pistolas  $1\text{H}$ )
+Precisão baseada em Destreza ( $DEX$ ), controle de distância e ataque Ranged.
+* Nível 1 — Ataque Básico :  Disparo Ranged  ( $1\text{ PA} \mid 0\text{ PM}$ ) — Ataque à distância padrão. A  $DC$  é calculada com  $10 + \text{DEX}$ .
+* Nível 2 — Habilidade Ativa :  Tiro Rápido  ( $1\text{ PA} \mid 2\text{ PM}$ ) — Disparo de menor alcance (  $-2$  caselas), mas com custo eficiente para reposicionamento.
+* Nível 3 — Ponto de Escolha (Branching) :
+* 🏹  Caminho A: Francotirador (Arcos 2H / Bestas - Alcance Extremo)
+* Nível 3 (Ativa) :  Disparo Parabólico  ( $1\text{ PA} \mid 3\text{ PM}$ ) — Disparo elevado que ignora obstáculos e alvos intermediários na linha de visão.
+* Nível 4 (Passiva) :  Olho de Águia  — Aumenta o alcance máximo de disparos em  $+2$  caselas e concede  $+2$  na  $DC$  contra alvos a mais de 6 caselas.
+* Nível 5 (Devastadora) :  Tiro Perfurante de Elite  ( $2\text{ PA} \mid 6\text{ PM}$ ) — Dispara um projetil pesado que atravessa até 3 alvos em linha reta no grid.
+* 🔫  Caminho B: Duelista de Perto (Pistolas 1H / Armas Curtas)
+* Nível 3 (Ativa) :  Disparo à Queima-Roupa  ( $1\text{ PA} \mid 3\text{ PM}$ ) — Pode ser disparado adjacente a um inimigo sem sofrer a penalidade de  $+4$  na Esquiva do alvo.
+* Nível 4 (Passiva) :  Recuo Ágil  — Concede  $+2$  no teste de Esquiva durante a rodada em que disparar a 3 ou menos caselas do alvo.
+* Nível 5 (Devastadora) :  Fogo Cruzado  ( $2\text{ PA} \mid 5\text{ PM}$ ) — Desfere 2 disparos rápidos em sequência utilizando uma ou duas armas curtas ( $1\text{H}$ ).
+4.6 Arcanismo Elemental (Cajados  $2\text{H}$ , Varinhas  $1\text{H}$ )
+Dano mágico em Área de Efeito ( $AoE$ ) e manipulação dos 4 elementos primários.
+* Nível 1 — Ataque Básico :  Dardo Arcano  ( $1\text{ PA} \mid 1\text{ PM}$ ) — Disparo mágico neutro de 1 alvo que ignora a  $RD$  física.
+* Nível 2 — Habilidade Ativa :  Explosão Elemental  ( $1\text{ PA} \mid 3\text{ PM}$ ) — Causa dano mágico de Fogo ou Vento em uma área de grid  $2 \times 2$ .
+* Nível 3 — Ponto de Escolha (Branching) :
+* 🔥  Caminho A: Evocador da Tempestade (Fogo & Vento - Dano Explosivo)
+* Nível 3 (Ativa) :  Bola de Fogo  ( $2\text{ PA} \mid 5\text{ PM}$ ) — Causa dano de Fogo ( $150\%$  contra Terra) em área  $2 \times 2$  e pode aplicar Combustão.
+* Nível 4 (Passiva) :  Ressonância Voltaica  — Magias dos elementos Fogo e Vento recebem  $+15\%$  de dano e ignoram 2 pontos de  $RD\text{ Mágica}$ .
+* Nível 5 (Devastadora) :  Vendaval Incendiário  ( $2\text{ PA} \mid 8\text{ PM}$ ) — Conjura uma tempestade em área  $3 \times 3$ , empurrando alvos e incendiando o solo.
+* 🧊  Caminho B: Manipulador de Marés (Água/Gelo & Terra - Controle)
+* Nível 3 (Ativa) :  Geada Paralisante  ( $1\text{ PA} \mid 4\text{ PM}$ ) — Causa dano de Água/Gelo ( $150\%$  contra Fogo) e aplica o status  Lento  por 2 turnos.
+* Nível 4 (Passiva) :  Armadura de Rocha  — Concede  $+2$  de  $RD$  Física natural enquanto a reserva de PM do conjurador estiver acima de  $50\%$ .
+* Nível 5 (Devastadora) :  Prisão Terrestre  ( $2\text{ PA} \mid 7\text{ PM}$ ) — Ergue pilares de pedra no grid que bloqueiam a passagem e a linha de visão de inimigos por 2 rodadas.
+4.7 Esoterismo & Canalização (Relíquias  $1\text{H}$ , Símbolos  $1\text{H}$ )
+Suporte Sagrado (cura/buffs) e manipulação Sombria (debuffs/dreno).
+* Nível 1 — Ataque Básico :  Faísca Espiritual  ( $1\text{ PA} \mid 1\text{ PM}$ ) — Disparo místico de 1 alvo no alcance de 4 caselas.
+* Nível 2 — Habilidade Ativa :  Bênção de Proteção  ( $1\text{ PA} \mid 2\text{ PM}$ ) — Concede  $+2$  de  $RD\text{ Mágica}$  e  $+2$  na Esquiva a um aliado por 2 turnos.
+* Nível 3 — Ponto de Escolha (Branching) :
+* ☀️  Caminho A: Teurgo Sagrado (Cura & Suporte Divino)
+* Nível 3 (Ativa) :  Luz Curativa  ( $1\text{ PA} \mid 4\text{ PM}$ ) — Restaura PV de um aliado a até 4 caselas. Causa dano Sagrado se usado contra alvos Sombrios.
+* Nível 4 (Passiva) :  Aura de Graça  — Aliados situados em caselas adjacentes ao Teurgo recebem  $+2$  no teste de Esquiva.
+* Nível 5 (Devastadora) :  Santuário Divino  ( $2\text{ PA} \mid 7\text{ PM}$ ) — Cura todos os aliados em área  $3 \times 3$  e remove 1 status negativo de cada um.
+* 💀  Caminho B: Taumaturgo Sombrio (Debuffs & Dreno de Vida)
+* Nível 3 (Ativa) :  Toque Vampírico  ( $1\text{ PA} \mid 4\text{ PM}$ ) — Causa dano Sombrio em 1 alvo e recupera  $50\%$  do dano infligido em forma de PV para o conjurador.
+* Nível 4 (Passiva) :  Afligir a Mente  — Inimigos afetados por status negativos sofrem  $-2$  adicional em todos os testes de Esquiva.
+* Nível 5 (Devastadora) :  Praga Profana  ( $2\text{ PA} \mid 8\text{ PM}$ ) — Infesta uma área  $2 \times 2$  com nuvem sombria que reduz a  $\text{FOR}$  e  $\text{DEX}$  dos alvos em  $-2$  por 3 turnos.
+4.8 Proteção & Escudos (Escudos  $1\text{H}$ , Armaduras Pesadas)
+Absorção de impacto, mitigação defensiva, provocação de ameaças e controle da linha de frente.
+* Nível 1 — Ação Básica :  Bloquear com Escudo  ( $1\text{ PA} \mid 0\text{ PM}$ ) — Adota postura de bloqueio, aumentando a  $RD$  em  $+3$  contra o próximo ataque sofrido.
+* Nível 2 — Habilidade Ativa :  Golpe de Escudo  ( $1\text{ PA} \mid 2\text{ PM}$ ) — Ataque físico contundente melee cujo dano escala com o Vigor ( $\text{VIG}$ ) e a  $RD$  do escudo.
+* Nível 3 — Ponto de Escolha (Branching) :
+* 🏰  Caminho A: Baluarte Inabalável (Tanque Puro & Provocação)
+* Nível 3 (Ativa) :  Grito de Provocação  ( $1\text{ PA} \mid 3\text{ PM}$ ) — Força os inimigos em uma área de 3 caselas a focar seus ataques no Baluarte durante a próxima rodada.
+* Nível 4 (Passiva) :  Muralha Humana  — Aliados em caselas adjacentes ao Baluarte recebem  $+50\%$  de bônus de cobertura contra ataques à distância.
+* Nível 5 (Devastadora) :  Fortaleza Inexpugnável  ( $2\text{ PA} \mid 6\text{ PM}$ ) — Entra em baluarte total: ganha  $+8$  de  $RD$  e imunidade a empurrões e atordoamentos por 1 rodada.
+* ⚔️  Caminho B: Vanguarda Ofensiva (Contra-Ataque com Escudo)
+* Nível 3 (Ativa) :  Investida com Broquel  ( $1\text{ PA} \mid 3\text{ PM}$ ) — Avança 2 caselas em linha reta e atinge um inimigo, empurrando-o 1 casela e causando dano.
+* Nível 4 (Passiva) :  Retaliação Blindada  — Ao esquivar ou bloquear com sucesso um ataque melee, causa 2 de dano físico de impacto automático no atacante.
+* Nível 5 (Devastadora) :  Esmagamento de Vanguarda  ( $2\text{ PA} \mid 5\text{ PM}$ ) — Golpe pesado de escudo que causa dano elevado e aplica  Atordoado (Stun)  se o alvo estiver colado em um pilar ou parede.
+5. Matriz de Síntese das Proficiências
+A tabela a seguir consolida os atributos primários recomendados, tipos de dano e focos táticos de cada categoria de proficiência:
+Categoria de Proficiência,Atributo Chave,Empunhadura,Tipo de Dano Principal,Foco Tático no Grid
+Lâminas Leves & Adagas,$\text{AGI} / \text{DEX}$,$1\text{H}$,Físico Cortante / Cáustico,"Flanqueamento, Costas, Veneno e Parry"
+Lâminas Médias / Espadas,$\text{FOR} / \text{DEX}$,$1\text{H} \text{ / Bastarda}$,Físico Cortante / Perfurante,"Versatilidade, Desarme e Controle de  $DC$"
+Lâminas Pesadas & Montantes,$\text{FOR}$,$2\text{H}$,Físico Cortante / Contundente,"Cleave em área, Fúria e Quebra de  $RD$"
+Hastes & Contusão,$\text{FOR} / \text{VIG}$,$1\text{H} / 2\text{H}$,Físico Contundente,"Stun, Empurrão e Anulação de Escudos"
+Disparáveis à Distância,$\text{DEX} / \text{AGI}$,$1\text{H} / 2\text{H}$,Físico Perfurante / Impacto,"Alcance Extremo, Disparo Parabólico e Queima-Roupa"
+Arcanismo Elemental,$\text{INT} / \text{DEX}$,$1\text{H} / 2\text{H}$,Mágico (Fogo/Vento/Água/Terra),"Dano  $AoE$  em área, Combustão e Lento"
+Esoterismo & Canalização,$\text{INT} / \text{VIG}$,$1\text{H}$,Mágico (Sagrado / Sombrio),"Cura, Buffs de  $RD$ , Dreno de PV e Debuffs"
+Proteção & Escudos,$\text{VIG} / \text{FOR}$,$1\text{H}$,Físico Contundente,"Provocação, Bloqueio, Retaliação e Absorção"

@@ -1,0 +1,170 @@
+﻿Especificação Técnica do Sistema de Combate Tático Roguelike (v2)
+1. Arquitetura de Combate e Lógica Mecânica
+O sistema de combate foi projetado para oferecer uma dinâmica tática previsível, fluida e estratégica em arenas bidimensionais organizadas em grade (grids de  $9 \times 9$  e  $14 \times 14$ ). A mecânica principal elimina a dependência de licenças proprietárias de RPG e estabelece um fluxo centrado no gerenciamento rigoroso de Pontos de Ação (PA) e na absorção direta de impacto através de Redução de Dano (RD).
+1.1 O Sistema de Esquiva Invertida
+Em contraste com os sistemas de combate tradicionais em que o atacante executa a rolagem de acerto contra uma defesa passiva, este sistema adota a  Esquiva Invertida :
+1. Dificuldade da Esquiva (  $DC$  ) : O atacante estabelece uma Dificuldade estática baseada na sua Destreza ( $DEX$ ) e nos bônus da habilidade ou arma utilizada. O valor de ataque do atacante é determinístico.
+2. Rolagem Ativa do Defensor : O defensor executa a rolagem de reação contra a  $DC$  do ataque, rolando  $1d20 + \text{Esquiva (FLEE)} - \text{Penalidades Situacionais}$ .
+3. Absorção por Redução de Dano (RD) : Caso a rolagem de Esquiva do defensor seja menor que a  $DC$ , o ataque conecta. O dano bruto é rolado e imediatamente amortecido pela Redução de Dano ( $RD$ ) física ou mágica do alvo.
+1.2 Economia de Pontos de Ação (PA)
+A rodada de combate é dividida em turnos individuais ordenados pela Iniciativa. Cada unidade recebe  2 Pontos de Ação (PA)  por turno, restaurados no início de sua rodada.
+* Movimento (1 PA) : Permite deslocar a unidade pelo grid. O número de caselas percorridas por PA depende da Agilidade ( $AGI$ ) da unidade e de modificadores raciais ou de terreno.
+* Ação Rápida / Ataque Leve (1 PA) : Permite realizar um ataque básico, utilizar um item consumível, conjurar um feitiço menor ou adotar uma postura defensiva.
+* Ação Pesada / Habilidade Devastadora (2 PA) : Consome a totalidade do turno da unidade para desferir golpes massivos, conjurar magias em área de efeito ( $AoE$ ) ou aplicar efeitos de controle de grupo.
+2. Matriz de Atributos e Estatísticas Derivadas
+O desempenho das unidades é fundamentado em 5 Atributos Primários. A evolução e distribuição desses pontos ditam as variáveis numéricas utilizadas durante os confrontos no mapa.
+2.1 Os 5 Atributos Primários
+* Força (FOR) : Mede o poder físico bruto e a massa muscular. Determina o dano de ataques corpo a corpo (melee), a capacidade de carga e a constituição física.
+* Destreza (DEX) : Mede a precisão universal e a coordenação motora. É o atributo responsável por gerar a Dificuldade de Esquiva ( $DC$ ) de  todos  os tipos de ataque (corpo a corpo, à distância e mágicos).
+* Agilidade (AGI) : Mede a velocidade de reação e mobilidade. Determina a Esquiva (FLEE), a taxa de deslocamento em caselas por PA e a Iniciativa.
+* Inteligência (INT) : Mede o poder arcano e a capacidade analítica. Determina a potência do dano mágico, os Pontos de Mana (PM) e a Redução de Dano Mágica (RD Mágica).
+* Vigor (VIG) : Mede a tenacidade e resistência metabólica. Determina os Pontos de Vida (PV), a Redução de Dano Física natural (RD) e a resistência contra venenos e debuffs físicos.
+2.2 Fórmulas de Estatísticas Derivadas
+Todas as métricas de combate são derivadas dos atributos primários por meio das seguintes equações:
+$$\text{Pontos de Vida Máximos (PV)} = \text{Base da Classe} + (\text{VIG} \times 2)$$
+$$\text{Pontos de Mana Máximos (PM)} = \text{Base da Classe} + (\text{INT} \times 2)$$
+$$\text{Deslocamento (Caselas por 1 PA)} = 3 + \left\lfloor \frac{\text{AGI}}{4} \right\rfloor + \text{Bônus Racial}$$
+$$\text{Iniciativa} = (\text{AGI} \times 2) + \text{DEX} + 1d6$$
+$$\text{Redução de Dano Física (RD)} = \text{Armadura} + \left\lfloor \frac{\text{VIG}}{2} \right\rfloor + \text{RD Racial}$$
+$$\text{Redução de Dano Mágica (RD Mágica)} = \text{Equipamento Místico} + \left\lfloor \frac{\text{INT}}{2} \right\rfloor$$
+3. Fórmulas de Resolução de Ataque e Dano
+A resolução do combate cruza a precisão do atacante com os reflexos e a armadura do defensor.
+3.1 Dificuldade de Esquiva ( $DC$ )
+A Destreza atua como o atributo universal de mira para todas as formas de ataque:
+$$DC = 10 + \text{DEX do Atacante} + \text{Bônus de Precisão da Habilidade/Arma}$$
+3.2 Teste de Esquiva do Defensor
+O defensor tenta desviar do ataque executando o seguinte teste:
+$$\text{Resultado da Esquiva} = 1d20 + \text{AGI} + \text{Bônus Racial} + \text{FLEE de Equipamentos} - \text{Penalidades Situacionais}$$
+* Esquivado  ( $\text{Resultado} \ge DC$ ): O alvo desvia completamente. Zero de dano e nenhum efeito secundário é aplicado.
+* Atingido  ( $\text{Resultado} < DC$ ): O golpe conecta. Calcula-se o dano bruto e a absorção por RD.
+3.3 Cálculo do Dano Bruto e Efetivo
+O Dano Bruto é determinado pela natureza da ação realizada:
+* Ataque Melee Bruto :  $(\text{FOR} \times 1.5) + \text{Dano da Arma} + \text{Bônus Racial}$
+* Ataque Ranged Bruto :  $(\text{DEX} \times 1.5) + \text{Dano do Disparo}$
+* Ataque Mágico Bruto :  $(\text{INT} \times 2.0) + \text{Poder da Magia}$
+O Dano Efetivo representa o valor real deduzido dos PV do alvo após a mitigação por RD:
+$$\text{Dano Físico Efetivo} = \max\left(0, \text{Dano Físico Bruto} - (\text{RD do Alvo} - \text{Penalidades de RD})\right)$$
+$$\text{Dano Mágico Efetivo} = \max\left(0, \text{Dano Mágico Bruto} - \text{RD Mágica do Alvo}\right)$$
+4. Modificadores Situacionais e Geometria do Grid
+O posicionamento tático dentro da grade bidimensional altera significativamente as probabilidades de Esquiva e a eficiência das armaduras.
+4.1 Regras de Posicionamento e Cobertura
+* Ataque pelas Costas : Atingir um alvo em seu quadrante traseiro reduz drasticamente sua capacidade de resposta. O alvo sofre  -5 no teste de Esquiva  e sua  RD Física é reduzida pela metade  (arredondada para baixo).
+* Flanqueamento : Definido quando dois aliados ocupam caselas em lados opostos de um mesmo inimigo. A divisão de atenção impõe  -3 no teste de Esquiva  ao alvo e  -2 na sua RD Física .
+* Vantagem de Elevação (Terreno Elevado) :
+* Atacando de Cima para Baixo : Impõe  -2 na Esquiva do alvo  e concede  +2 de Dano Físico/Ranged  ao atacante.
+* Defendendo de Baixo para Cima : Concede  +3 no teste de Esquiva  ao defensor situado na elevação.
+* Sistema de Cobertura (Cover) :
+* Cobertura Parcial : Obstáculos de meia-altura (caixas, muretas) concedem  +4 no teste de Esquiva  contra ataques à distância.
+* Cobertura Total : Bloqueia completamente a linha de visão e impede a declaração de ataques diretos à distância.
+* Alvo Caído :
+* Contra Ataques Corpo a Corpo : Alvos no solo sofrem  -5 na Esquiva  e  -2 na RD .
+* Contra Ataques à Distância : Alvos no solo oferecem menor perfil de impacto, recebendo  +4 no teste de Esquiva  contra projéteis.
+* Disparo em Corpo a Corpo : Disparar um arco ou arma de projétil adjacente a um inimigo concede  +4 no teste de Esquiva  ao alvo devido à proximidade física.
+4.2 Tabela de Modificadores Situacionais
+Situação Tática,Modificador na Esquiva do Alvo,Impacto na RD / Dano
+Ataque pelas Costas,$-5$  na Esquiva,RD reduzida pela metade ( $50\%$ )
+Flanqueamento,$-3$  na Esquiva,$-2$  na RD
+Atacante em Terreno Elevado,$-2$  na Esquiva,$+2$  no Dano Bruto
+Defensor em Terreno Elevado,$+3$  na Esquiva,Nenhum
+Cobertura Parcial (vs. Ranged),$+4$  na Esquiva,Nenhum
+Alvo Caído (vs. Melee),$-5$  na Esquiva,$-2$  na RD
+Alvo Caído (vs. Ranged),$+4$  na Esquiva,Nenhum
+Disparo Colado em Melee,$+4$  na Esquiva do Alvo,Nenhum
+5. Matriz de Status e Condições Táticas
+Os status alteram as capacidades físicas ou mentais dos combatentes, modificando diretamente os testes de Esquiva e a eficácia defensiva.
+Status / Condição,Pode Esquivar?,Modificador na Esquiva,Impacto na RD / Efeito Especial
+Paralisado / Congelado,NÃO,Falha Automática,RD de AGI/Escudo = 0. Ataques Melee colados são Críticos Automáticos.
+Petrificado,NÃO,Falha Automática,RD Física  $+15$ . Perde todas as ações e fica completamente imóvel.
+Atordoado (Stun),SIM,$-8$  na Esquiva,RD reduzida em  $50\%$ . Perde a capacidade de agir no turno afetado.
+Cego,SIM,$-6$  na Esquiva,Atacante cego sofre  $-6$  na  $DEX$  para gerar  $DC$ .
+Enraizado / Imobilizado,SIM,$-5$  na Esquiva,Deslocamento reduzido a 0 caselas.
+Lento,SIM,$-3$  na Esquiva,Deslocamento por PA reduzido à metade.
+Envenenado / Sangrando,SIM,$-3$  na Esquiva,Sofre dano de veneno ou sangramento no início de cada turno.
+Amedrontado / Confuso,SIM,$-3$  na Esquiva,Impossibilitado de utilizar Habilidades Pesadas (2 PA).
+6. Clima, Visibilidade e Riscos Ambientais
+Os cenários de combate contêm variáveis ambientais que alteram o campo de visão e a tração das unidades no grid.
+6.1 Condições de Visibilidade
+* Neblina Densa / Fumaça : Dificulta a mira à distância. Concede  +5 no teste de Esquiva  contra ataques Ranged e  +2 no teste de Esquiva  contra ataques Melee.
+* Escuridão Total : Reduz a precisão de atacantes sem visão noturna em  $-5$  na  $DC$  (concedendo  $+5$  de Esquiva aos defensores).
+6.2 Terrenos Instáveis e Neve
+* Piso de Gelo ou Óleo : Exige teste de AGI ao transitar. Se um defensor esquivar com sucesso enquanto estiver sobre o gelo, deve passar em um teste de AGI ou ficará  Caído .
+* Neve / Nevasca :
+* Movimentação : Transforma todo o mapa em terreno difícil (exige 2 caselas de deslocamento para andar 1 casela).
+* Esquiva : Aplica uma penalidade de  -3 no teste de Esquiva  a todas as unidades no mapa devido à tração reduzida.
+* Interação Elemental : Magias do elemento Fogo sofrem  -4 de Dano . Magias do elemento Água/Gelo recebem  +3 de Dano  e aumentam a chance de aplicar Lento.
+7. Matriz dos 7 Elementos e Multiplicadores de Dano
+O sistema elementar é regido por um ciclo rotativo de quatro elementos primários, uma dinâmica de dualidade mútua entre Sagrado e Sombrio, e a neutralidade.
+7.1 O Ciclo Rotativo Elementar
+O ciclo de dominância dos elementos primários estabelece a seguinte cadeia de vantagens:
+$$\text{Fogo} \xrightarrow{\text{Forte}} \text{Terra} \xrightarrow{\text{Forte}} \text{Vento} \xrightarrow{\text{Forte}} \text{Água} \xrightarrow{\text{Forte}} \text{Fogo}$$
+* Fogo 🔥 : Forte contra Terra ( 150% do dano ), Fraco contra Água ( 75% do dano ).
+* Água 💧 : Forte contra Fogo ( 150% do dano ), Fraca contra Vento ( 75% do dano ).
+* Vento 🌪️ : Forte contra Água ( 150% do dano ), Fraco contra Terra ( 75% do dano ).
+* Terra 🪨 : Forte contra Vento ( 150% do dano ), Fraca contra Fogo ( 75% do dano ).
+7.2 Interações de Mesmo Elemento, Sagrado, Sombrio e Neutro
+* Confronto do Mesmo Elemento : Ataques direcionados a alvos do mesmo elemento (ex.: Fogo contra Fogo) são considerados  Fraquíssimos , causando apenas  50% do dano .
+* Sagrado ✨ vs. Sombrio 💀 : Elementos opostos com bônus mútuo de devastação. Sagrado causa  150% do dano  contra Sombrio e Mortos-Vivos. Sombrio causa  150% do dano  contra Sagrado e seres vivos. Interações do mesmo elemento (Sagrado vs. Sagrado ou Sombrio vs. Sombrio) causam  50% do dano .
+* Neutro ⚖️ : Isento de vantagens ou desvantagens elementais, infligindo  100% do dano  contra qualquer alvo.
+7.3 Tabela Matriz de Multiplicadores Elementais
+Elemento do Ataque,Alvo Fogo,Alvo Água,Alvo Vento,Alvo Terra,Alvo Sagrado,Alvo Sombrio,Alvo Neutro
+Fogo 🔥,50%,75%,$100\%$,150%,$100\%$,$100\%$,$100\%$
+Água 💧,150%,50%,75%,$100\%$,$100\%$,$100\%$,$100\%$
+Vento 🌪️,$100\%$,150%,50%,75%,$100\%$,$100\%$,$100\%$
+Terra 🪨,75%,$100\%$,150%,50%,$100\%$,$100\%$,$100\%$
+Sagrado ✨,$100\%$,$100\%$,$100\%$,$100\%$,50%,150%,$100\%$
+Sombrio 💀,$100\%$,$100\%$,$100\%$,$100\%$,150%,50%,$100\%$
+Neutro ⚖️,$100\%$,$100\%$,$100\%$,$100\%$,$100\%$,$100\%$,$100\%$
+8. Sistema de Raças Iniciais e Modificadores Raciais
+As raças introduzem modificadores de atributos base e habilidades passivas mecânicas que definem o estilo de jogo e a sinergia de cada unidade no mapa tático.
+8.1 Matriz Comparativa de Atributos e Habilidades Raciais
+Raça,Modificadores de Atributos,Habilidade Passiva Racial,Efeito Mecânico Principal
+Humano,$+1$  em 2 Atributos à escolha,Adaptação Tática,Ganha  $+1$  PA adicional na 1ª rodada de cada combate.
+Elfo,"$+2$  AGI,  $+1$  DEX,  $-1$  VIG",Passos Eflúvios,$+1$  casela de Deslocamento/PA; ignora penalidade de Penumbra.
+Anão,"$+2$  VIG,  $+1$  FOR,  $-1$  AGI",Firmeza de Rocha,$+2$  de RD Física natural; imune a empurrões e quedas involuntárias.
+Orc,"$+2$  FOR,  $+1$  VIG,  $-1$  INT",Fúria Berserker,Se PV  $< 50\%$ :  $+3$  Dano Melee Bruto e  $+1$  RD Física.
+Gnomo,"$+2$  INT,  $+1$  DEX,  $-1$  FOR",Perfil Esquivo,$+3$  no teste de Esquiva base; atravessa caselas de inimigos.
+8.2 Detalhamento Técnico das 5 Raças Iniciais
+8.2.1 Humano 👤
+* Conceito Tático : A raça mais adaptável do jogo. Permite customizar ativamente a distribuição inicial de atributos para encaixar em qualquer arquétipo.
+* Ajuste de Atributos :  $+1$  livre em dois atributos distintos (ex.:  $+1$  DEX e  $+1$  VIG para um arqueiro resistente, ou  $+1$  INT e  $+1$  AGI para um mago ágil).
+* Habilidade Passiva: Adaptação Tática : No primeiro turno de qualquer confronto no grid, o Humano inicia com  3 PA  (em vez de 2 PA). Isso permite movimentar-se e usar uma habilidade pesada ou realizar uma combinação rápida de posicionamento e ataque no início da batalha.
+8.2.2 Elfo 🧝
+* Conceito Tático : Especialista em velocidade, escaramuça e alta precisão.
+* Ajuste de Atributos :  $+2$  AGI,  $+1$  DEX,  $-1$  VIG.
+* Habilidade Passiva: Passos Eflúvios : A taxa de deslocamento base aumenta em  $+1$  casela por PA (com AGI 4, o Elfo anda 5 caselas por 1 PA). Além disso, o Elfo possui visão na penumbra nativa, ignorando a redução de  $DC$  ou bônus de esquiva concedidos pela escuridão parcial ou névoa leve. Sua baixa constituição ( $-1$  VIG) o torna mais vulnerável a ataques diretos se for encurralado.
+8.2.3 Anão 🧔
+* Conceito Tático : O tanque de linha de frente inabalável. Projetado para absorver impacto e manter o controle de posição.
+* Ajuste de Atributos :  $+2$  VIG,  $+1$  FOR,  $-1$  AGI.
+* Habilidade Passiva: Firmeza de Rocha : Concede um bônus permanente de  +2 de Redução de Dano Física (RD)  acumulável com armaduras. O Anão é completamente imune a efeitos de movimentação forçada (como a magia  Onda de Choque  ou empurrões) e possui vantagem contra o status  Caído . Devido à sua baixa Agilidade ( $-1$  AGI), possui menor taxa de Esquiva inicial e menor deslocamento.
+8.2.4 Orc 🧌
+* Conceito Tático : Combatente de alta agressividade que se torna mais perigoso à medida que sofre dano.
+* Ajuste de Atributos :  $+2$  FOR,  $+1$  VIG,  $-1$  INT.
+* Habilidade Passiva: Fúria Berserker : Quando os Pontos de Vida do Orc caem abaixo de  $50\%$  do seu máximo, a unidade entra em estado de Fúria. Enquanto estiver em Fúria, adiciona  +3 ao Dano Melee Bruto  e ganha  +1 de RD Física . Ideal para Guerreiros brutos que buscam eliminar inimigos rapidamente na linha de frente.
+8.2.5 Gnomo 🧙‍♂️
+* Conceito Tático : Conjurador especialista e mestre em evasão tática devido ao seu pequeno porte físico.
+* Ajuste de Atributos :  $+2$  INT,  $+1$  DEX,  $-1$  FOR.
+* Habilidade Passiva: Perfil Esquivo : Devido ao seu tamanho reduzido e agilidade mental, ganha um bônus permanente de  +3 no teste de Esquiva base . Além disso, o Gnomo pode transitar livremente através de caselas ocupadas por unidades inimigas durante a ação de Movimento (1 PA) sem sofrer bloqueio de corpo ou penalidades de terreno por engajamento.
+9. Arquétipos Iniciais e Fichas de Exemplo (Nível 1)
+Os perfis abaixo demonstram o balanceamento numérico das combinações de Raça e Classe no Nível 1.
+9.1 Guerreiro Anão (Linha de Frente / Tanque)
+* Atributos : FOR 5 (4 base + 1 Anão), DEX 2, AGI 0 (1 base - 1 Anão), INT 0, VIG 6 (4 base + 2 Anão).
+* Pontos de Vida (PV) : 38 (30 base + 8 VIG) |  Pontos de Mana (PM) : 4.
+* Redução de Dano (RD) : 8 (Armadura de Placas 3 + VIG 3 + Firmeza de Rocha 2).
+* Deslocamento : 3 caselas por 1 PA |  Iniciativa :  $1d20 + 2$ .
+* DC do Ataque (Machado de Guerra) :  $10 + 2 \text{ (DEX)} = 12$ .
+* Dano Melee Bruto :  $(5 \times 1.5) + 6 = 13.5 \approx 13$  de Dano Físico Neutro.
+9.2 Arqueiro Elfo (Atacante à Distância / Escaramuçador)
+* Atributos : FOR 1, DEX 6 (5 base + 1 Elfo), AGI 6 (4 base + 2 Elfo), INT 0, VIG 0 (1 base - 1 Elfo).
+* Pontos de Vida (PV) : 18 (18 base + 0 VIG) |  Pontos de Mana (PM) : 6.
+* Redução de Dano (RD) : 1 (Couro Leve).
+* Deslocamento : 5 caselas por 1 PA (4 base + 1 Passos Eflúvios) |  Iniciativa :  $1d20 + 18$ .
+* DC do Ataque (Arco Longo) :  $10 + 6 \text{ (DEX)} = 16$ .
+* Dano Ranged Bruto :  $(6 \times 1.5) + 4 = 13$  de Dano Físico Neutro.
+9.3 Mago Gnomo (Dano Arcano / Controle)
+* Atributos : FOR -1 (0 base - 1 Gnomo), DEX 4 (3 base + 1 Gnomo), AGI 2, INT 7 (5 base + 2 Gnomo), VIG 1.
+* Pontos de Vida (PV) : 18 |  Pontos de Mana (PM) : 22 (8 base + 14 INT).
+* Redução de Dano Mágica (RD Mágica) : 4 (Túnica Arcana 1 + INT 3).
+* Esquiva Base :  $1d20 + 2 \text{ (AGI)} + 3 \text{ (Perfil Esquivo)} = 1d20 + 5$ .
+* Deslocamento : 3 caselas por 1 PA (pode atravessar inimigos) |  Iniciativa :  $1d20 + 8$ .
+* DC da Magia (Bola de Fogo) :  $10 + 4 \text{ (DEX)} = 14$ .
+* Dano Mágico Bruto (Bola de Fogo) :  $(7 \times 2.0) + 8 = 22$  de Dano Elementar de Fogo em área  $2 \times 2$ .

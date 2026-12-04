@@ -1,0 +1,76 @@
+﻿Manual Completo do Ato 1: Especificação de Game Design & Arquitetura Roguelike Tática
+1. Visão Geral da Arquitetura da Run e Filosofia de Design
+O Ato 1 estabelece a estrutura de campanha tática procedimental do jogo. Projetado para oferecer alta rejogabilidade e tomada de decisão consciente, o sistema substitui mapas fixos ou encontros aleatórios baseados em probabilidade por um modelo de  Navegação por Distritos com Dificuldade Global Dinâmica .
+1.1 Premissas da Experiência Roguelike
+1. Proceduralidade de Biomas : A ordem e a posição dos quatro distritos no mapa estratégico são sorteadas a cada nova  run .
+2. Igualdade de Dificuldade Inicial (Nível 1) : Todos os distritos iniciam o Ato no  Tier 1 de Dificuldade . O jogador possui liberdade irrestrita para escolher qual distrito abordar primeiro, adequando sua escolha ao sorteio inicial de heróis e equipamentos.
+3. Escalonamento Dinâmico por Conclusão (Global Escalation) : A dificuldade não é atrelada à posição do distrito no mapa, mas sim ao número de distritos já libertados. Concluir um distrito faz com que todos os distritos restantes subam um nível na escala global de ameaça.
+4. Reserva Livre & Mobilização Pré-Combate : O esquadrão não possui limite rígido de recrutas mantidos no banco de reserva, mas cada arena restringe a participação ativa no grid a  até 4 combatentes .
+2. O Sistema de Escalonamento Global de Dificuldade (Global Escalation System)
+O escalonamento garante que qualquer ordem de abordagem escolhida pelo jogador ofereça uma curva de desafio progressiva e ajustada à evolução do grupo.
+ [Início da Run] ──► 4 Distritos Disponíveis no Tier 1 (Escolha Livre)
+                           │
+   ┌───────────────────────┴───────────────────────┐
+   ▼                                               ▼
+[Escolhe Distrito A] ──► Limpa Distrito ──► Ameaça Global Sobe!
+                                                   │
+ ┌─────────────────────────────────────────────────┴─────────────────────────────────┐
+ ▼                                                 ▼                                 ▼
+Distrito B (Agora Tier 2)               Distrito C (Agora Tier 2)         Distrito D (Agora Tier 2)
+
+
+2.1 Tabela de Modificadores por Tier Global
+Estágio da Run,Tier Global de Dificuldade,Multiplicador de Atributos dos Inimigos,Subclasses e Composição das Arenas,Modificadores de Clima
+1º Distrito Escolhido,Tier 1,$100\%$  (Base),"3 a 4 Inimigos Básicos (Goblins, Slimes, Esqueletos)",Clima Brando / Terreno Normal
+2º Distrito Escolhido,Tier 2,$+15\%$  PV /  $+1$  RD,"4 Inimigos com 1 Subclasse Especializada (Lobos, Nômades)",Clima Moderado (Névoa / Vento)
+3º Distrito Escolhido,Tier 3,$+35\%$  PV /  $+2$  RD,"5 Inimigos com 1 Elite (Golem, Salamandra, Harpia)",Clima Severo (Nevasca / Lava)
+4º Distrito Escolhido,Tier 4,$+50\%$  PV /  $+3$  RD,5 a 6 Inimigos com Elites Mutados + Miniboss Regional,Clima Extremo / Obstáculos em Grid
+3. O Pool de Biomas do Ato 1 e Ecologia Elemental
+O mapa do Ato 1 sorteia 4 biomas distintos a partir do catálogo ecológico do jogo:
+1. Cavernas Subterrâneas (Elemento Terra) : Predomínio de Esqueletos, Goblins Mineiros e Golens de Granito. Terreno de escuridão e pedras. Vulneráveis a  Fogo  e  Sagrado .
+2. Picos Nevados (Elemento Água/Gelo) : Predomínio de Lobos da Neve, Slimes Gelatinosos e Nômades da Geada. Terreno de nevasca e gelo. Vulneráveis a  Vento .
+3. Cordilheira Vulcânica (Elemento Fogo) : Predomínio de Orcs de Magma, Salamandras e Golens Vulcânicos. Terreno de calor e lava. Vulneráveis a  Água .
+4. Floresta dos Ventos (Elemento Vento) : Predomínio de Goblins Emboscadores, Harpias e Ents. Terreno de vento forte e neblina. Vulneráveis a  Terra .
+4. Gestão de Esquadrão, Reserva e Mobilização Pré-Combate
+4.1 Formação da Party Inicial
+* Sorteio Inicial : A  run  começa com  2 Heróis Aleatórios , contendo distribuição de atributos, raça e aptidão inata sorteadas (ex:  Elfo com aptidão em Arcos  e  Anão com aptidão em Escudos ).
+* Equipamento Inicial Proporcional : Um baú inicial fornece armas e armaduras básicas. O jogador pode equipar os itens ou guardar na reserva para trocas futuras.
+4.2 Expandindo o Elenco (Reserva Ilimitada)
+* Resgate em Arenas : Cumprir cartões de missão de resgate liberta novos heróis aleatórios que se juntam à reserva.
+* Taverna do Acampamento : Gasto de Ouro para contratar mercenários específicos entre as missões.
+* Recompensa de Chefe : Vitória contra chefes de distrito concede recrutas de elite com atributos elevados.
+4.3 Fase de Mobilização Pré-Combate (Deployment)
+Antes de confirmar o início de cada batalha, a interface abre a fase de planejamento:
+1. Inspeção de Terreno e Clima : Exibe o elemento do bioma, o clima e a lista de inimigos.
+2. Seleção dos 4 Combatentes : Escolha de até 4 heróis da reserva para entrar no grid.
+3. Reorganização de Itens : Transferência direta de equipamentos e consumíveis entre o banco de reserva e os 4 combatentes mobilizados.
+5. Estrutura de Arenas e Gestão de Distrito
+Cada distrito é composto por  3 Arenas de Combate  e  1 Arena de Chefe Regional :
+* Cartões de Missão Transparentes : Exibem os inimigos, o clima, os objetivos (Eliminação, Defesa de Ponto, Escolta, Assassinato) e as recompensas explícitas (Tomos, Armas, Ouro).
+* Fase de Acampamento entre Arenas :
+* Descanso Curto : Restaura  $30\%$  de PV e PM de todos os heróis.
+* Treinamento Intensivo : Concede  $+1$  combate de XP de Proficiência em uma categoria específica a um herói (mesmo que esteja na reserva).
+* Ferreiro e Mercado : Compra de consumíveis, Tomos e encantamento elemental de equipamentos.
+6. Walkthrough Sequencial das Arenas do Ato 1
+Para ilustrar o ciclo de combate e aprendizado, o Ato 1 apresenta a seguinte progressão nas suas arenas de tutorial e chefe:
+6.1 Sala 1: Entrada da Masmorra (Tutorial de Cobertura e Flanqueamento)
+* Grid :  $9 \times 9$  |  Inimigos : 2x Goblin Batedor (Melee), 1x Goblin Salteador (Ranged).
+* Foco : Uso de cobertura parcial (caixotes) para anular o disparador enquanto a linha de frente flanqueia os batedores.
+6.2 Sala 2: Salão dos Escombros (Terreno Elevado e RD)
+* Grid :  $9 \times 9$  |  Inimigos : 2x Esqueleto Guardião (Tanque), 1x Esqueleto Arqueiro (Plataforma +2).
+* Foco : Superar a elevação inimiga e aplicar dano de impacto ou Sagrado para quebrar a RD dos esqueletos.
+6.3 Sala 3: Caverna Nebulosa (Clima e Interação Elemental)
+* Grid :  $9 \times 9$  |  Inimigos : 2x Slime Gelatinoso (Água/Gelo), 1x Goblin Xamã (Fogo).
+* Foco : Navegação em piso de gelo instável e exploração do elemento Fogo contra os Slimes.
+6.4 Sala 4: Emboscada dos Brutos (Grid 14x14 e Perigos de Arena)
+* Grid :  $14 \times 14$  |  Inimigos : 1x Orc Brutal, 1x Orc Berserker, 1x Harpia Voadora.
+* Foco : Uso de habilidades de empurrão para projetar brutos contra armadilhas de espinhos no grid amplo.
+6.5 Sala 5: Trono do Chefe (Chefe do Ato 1)
+* Grid :  $14 \times 14$  |  Inimigos :  CHEFE : Orc da Fúria + 2x Esqueleto Mago Necrótico (Suporte Sombrio).
+* Foco : Quebra de linha de visão através de pilares de pedra, eliminação prioritária do suporte necrótico e controle de posicionamento do Chefe fora do trono sagrado.
+7. Sistema de Meta-Progresso na Vila
+Ao concluir o Ato 1 ou sofrer uma derrota ( Wipe ), todo o desempenho do grupo é convertido em  Moedas de Glória :
+* Menu da Vila (Progresso Permanente) :
+* Armaria Central : Expande o tamanho do baú de equipamentos aleatórios fornecidos no início das próximas  runs .
+* Academia de Aptidões : Desbloqueia novas aptidões inatas raras no sorteio de heróis recrutáveis.
+* Alquimia & Encantamentos : Adiciona receitas de Tomos de Treinamento e poções avançadas nos mercados de distrito.
