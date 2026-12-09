@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Pin, X } from 'lucide-react';
-import { getAuraPhysicalRdBonus } from '../game/combatEngine';
+import {
+  getAuraPhysicalRdBonus,
+  getUnitEffectivePaEconomy,
+} from '../game/combatEngine';
 import { MAIN_HAND_WEAPONS, OFF_HAND_ITEMS } from '../game/equipment';
+import { formatRefinedName } from '../game/itemInstances';
 import { MONSTER_FAMILIES, MONSTER_SUBCLASSES } from '../game/monsters';
-import { APTITUDE_DEFINITIONS } from '../game/proficiencies';
+import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions';
 import { RACE_DEFINITIONS } from '../game/races';
 import {
+  ArenaBiome,
   CombatUnit,
   SkillDefinition,
   SkillPreview,
@@ -20,6 +25,7 @@ interface TacticalTooltipProps {
   allUnits: CombatUnit[];
   selectedSkill?: SkillDefinition;
   skillPreview?: SkillPreview;
+  biome?: ArenaBiome;
 }
 
 interface StatusBadgeItem {
@@ -157,13 +163,22 @@ function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
         'Camuflagem nas sombras: concede +2 ESQ adicional contra ataques à distância.',
     });
   }
-  if (s.tauntedByUnitId) {
+  if (s.preparedReaction) {
+    items.push({
+      id: 'prepared_reaction',
+      label: 'Preparado (Reação)',
+      badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/45',
+      description:
+        'Em prontidão até o próximo turno: dispara 1 Ataque Básico gratuito de Reação quando um inimigo entrar no seu alcance (e encerra o Preparar).',
+    });
+  }
+  if (s.tauntedByUnitId && s.tauntTurns > 0) {
     items.push({
       id: 'taunt',
-      label: 'Provocado',
-      badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/35',
+      label: `Provocado (${s.tauntTurns}t)`,
+      badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
       description:
-        'Provocado pelo Baluarte: é forçado a priorizar quem o provocou nos ataques até o próximo turno.',
+        'Provocado: obrigado a atacar ou avançar apenas sobre o provocante. Não pode atacar outros alvos, fugir ou usar consumíveis.',
     });
   }
   if (s.disarmedTurns > 0) {
@@ -232,6 +247,30 @@ function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
         'Resíduo pegajoso de Slime: reduz a Esquiva (ESQ) em -2 até o fim da rodada.',
     });
   }
+  if ((s.rotTurns ?? 0) > 0) {
+    items.push({
+      id: 'rot',
+      label: `Podre (-50% Cura · ${s.rotTurns}t)`,
+      badgeClass: 'bg-lime-900/45 text-lime-200 border-lime-500/45',
+      description: `Infecção necrótica (${s.rotTurns}t): reduz toda cura recebida (magias, poções e regeneração) em 50%. Pode ser removida por Antídoto ou Purificar.`,
+    });
+  }
+  if ((s.corrodedRdTurns ?? 0) > 0 && (s.corrodedRdAmount ?? 0) > 0) {
+    items.push({
+      id: 'corroded_rd',
+      label: `Geleia Corrosiva (-${s.corrodedRdAmount} RD Fís · ${s.corrodedRdTurns}t)`,
+      badgeClass: 'bg-emerald-700/35 text-emerald-200 border-emerald-400/45',
+      description: `Gosma ácida temporária (${s.corrodedRdTurns}t): reduz a RD Física da armadura em -${s.corrodedRdAmount}.`,
+    });
+  }
+  if ((s.evasionDebuffTurns ?? 0) > 0 && (s.evasionDebuffAmount ?? 0) > 0) {
+    items.push({
+      id: 'evasion_debuff',
+      label: `Zombeteiro (-${s.evasionDebuffAmount} ESQ · ${s.evasionDebuffTurns}t)`,
+      badgeClass: 'bg-amber-600/30 text-amber-200 border-amber-400/45',
+      description: `Provocado e desconcentrado (${s.evasionDebuffTurns}t): sofre -${s.evasionDebuffAmount} na Esquiva (ESQ).`,
+    });
+  }
   if (s.stunnedTurns > 0) {
     items.push({
       id: 'stunned',
@@ -265,7 +304,7 @@ function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
       label: 'Lento',
       badgeClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35',
       description:
-        'Movimento reduzido pela metade e -3 ESQ. Alvos Lentos podem ser Congelados por ataques glaciais combinados! Teste de VIG (DC 13) tenta remover.',
+        'Movimento reduzido em -1 casela e -3 ESQ. Alvos Lentos podem ser Congelados por ataques glaciais combinados! Teste de VIG (DC 13) tenta remover.',
     });
   }
   if (s.rootedTurns > 0) {
@@ -278,12 +317,72 @@ function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
     });
   }
   if (s.blindTurns > 0) {
+    const dcPen = s.blindDcPenalty && s.blindDcPenalty > 0 ? s.blindDcPenalty : 4;
     items.push({
       id: 'blind',
-      label: 'Cego (-4 DC)',
+      label: `Cego (-${dcPen} DC)`,
       badgeClass: 'bg-purple-500/20 text-purple-300 border-purple-500/35',
+      description: `Visão comprometida: -${dcPen} na DC de ataque e -6 na Esquiva (ESQ). Teste de VIG (DC 13) ao fim do turno tenta curar.`,
+    });
+  }
+  if ((s.cocoonTurns ?? 0) > 0) {
+    const rdBonus = s.cocoonRdBonus ?? 12;
+    items.push({
+      id: 'cocoon',
+      label: `Casulo (+${rdBonus} RD · Imóvel)`,
+      badgeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40',
+      description: `Casulo Protetor: +${rdBonus} de RD Física temporária, mas incapaz de se mover até o início do próximo turno.`,
+    });
+  }
+  if (unit.metamorphosisTarget) {
+    const curRound = (unit.metamorphosisRoundsAlive ?? 0) + 1;
+    const totalRounds = (unit.metamorphosisAfterRounds ?? 4) + 1;
+    const targetLabel =
+      unit.metamorphosisTarget === 'creamy' ? 'Creamy' : 'Chonchon';
+    items.push({
+      id: 'metamorphosis',
+      label: `Metamorfose (${curRound}/${totalRounds})`,
+      badgeClass: 'bg-lime-500/20 text-lime-200 border-lime-500/40',
+      description: `Metamorfose Latente: se permanecer viva até o início da ${totalRounds}ª rodada, eclode em um ${targetLabel} com vida cheia!`,
+    });
+  }
+  if (unit.deathHatchSubclass) {
+    items.push({
+      id: 'death_hatch',
+      label: 'Eclosão ao Morrer',
+      badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
       description:
-        'Visão comprometida: -4 na DC de ataque e -6 na Esquiva (ESQ). Teste de VIG (DC 13) ao fim do turno tenta curar.',
+        'Eclosão de Emergência: ao ser destruído, eclode instantaneamente em um Besouro-Ladrão com 50% de PV.',
+    });
+  }
+  if (unit.hallucinationTeleportReaction) {
+    const cd = unit.hallucinationTeleportCooldownLeft ?? 0;
+    items.push({
+      id: 'hallucination_tp',
+      label: cd > 0 ? `Teleporte Reativo (CD ${cd}t)` : 'Teleporte Reativo (Pronto)',
+      badgeClass:
+        cd > 0
+          ? 'bg-fuchsia-900/30 text-fuchsia-300/80 border-fuchsia-500/30'
+          : 'bg-fuchsia-500/25 text-fuchsia-200 border-fuchsia-400/45',
+      description:
+        'Pó Alucinógeno & Teleporte (0 PA, CD 2): ao sofrer dano físico, aplica -3 DC no atacante e teleporta-se até 3 caselas de distância.',
+    });
+  }
+  if (unit.magicSenseAgiUpTurns) {
+    items.push({
+      id: 'magic_sense_agi',
+      label: 'Sensor Mágico (+AGI)',
+      badgeClass: 'bg-lime-500/20 text-lime-200 border-lime-400/40',
+      description:
+        'Altamente sensível a magia: se qualquer magia for conjurada a até 4 caselas, ativa Aumentar Agilidade instantaneamente.',
+    });
+  }
+  if ((s.magicSenseBonusMove ?? 0) > 0) {
+    items.push({
+      id: 'magic_sense',
+      label: `Sensor de Magia (+${s.magicSenseBonusMove} Mov)`,
+      badgeClass: 'bg-indigo-500/20 text-indigo-200 border-indigo-500/40',
+      description: `Magia detectada nas proximidades: +${s.magicSenseBonusMove} casela(s) de movimento neste turno.`,
     });
   }
   if (s.fearedTurns > 0) {
@@ -301,7 +400,154 @@ function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
       label: 'Caído (-5 ESQ melee)',
       badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/35',
       description:
-        'Derrubado no chão: sofre -5 ESQ e -4 RD contra ataques corpo a corpo, mas ganha +4 ESQ contra ataques à distância. Levanta ao iniciar o próximo turno.',
+        'Derrubado no chão: sofre -5 ESQ e -4 RD contra ataques corpo a corpo, mas ganha +4 ESQ contra ataques à distância. Exige usar Levantar (consome todo o movimento do turno).',
+    });
+  }
+  if (s.crouching) {
+    items.push({
+      id: 'crouching',
+      label: 'Agachado (+4 Ranged / -4 Melee)',
+      badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/35',
+      description:
+        'Postura Agachada: +4 ESQ contra ataques à distância e -4 ESQ contra corpo a corpo. Não pode mover, atacar ou conjurar até usar Levantar.',
+    });
+  }
+  if (s.hiddenTurns > 0) {
+    items.push({
+      id: 'hidden',
+      label: `Oculto (${s.hiddenTurns}t)`,
+      badgeClass: 'bg-slate-600/35 text-slate-200 border-slate-400/45',
+      description:
+        'Esconderijo: invisível a ataques diretos e incapaz de se mover. Atacar revela a unidade com bônus de furtividade.',
+    });
+  }
+  if (unit.needsReload) {
+    items.push({
+      id: 'needs_reload',
+      label: 'Recarregar Arma!',
+      badgeClass: 'bg-rose-600/25 text-rose-200 border-rose-500/45',
+      description:
+        'Arma de mecanismo único descarregada (mão secundária ocupada): use Recarregar (1 PA) antes de disparar novamente.',
+    });
+  }
+  if (s.vigorTurns > 0) {
+    items.push({
+      id: 'vigor',
+      label: `Vigor (+${s.vigorRdBonus} RD · ${s.vigorTurns}t)`,
+      badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+      description: `Vigor: concede +${s.vigorRdBonus} RD Física e imunidade a empurrão/recuo por ${s.vigorTurns}t.`,
+    });
+  }
+  if (s.magicShieldTurns > 0) {
+    items.push({
+      id: 'magic_shield',
+      label: `Escudo Mágico (+${s.magicShieldRdBonus} RD · ${s.magicShieldTurns}t)`,
+      badgeClass: 'bg-violet-500/20 text-violet-200 border-violet-500/40',
+      description: `Proteção Arcana: concede +${s.magicShieldRdBonus} RD Física e Mágica por ${s.magicShieldTurns}t.`,
+    });
+  }
+  if (s.concentrateTurns > 0) {
+    items.push({
+      id: 'concentrate',
+      label: `Concentrar (+${s.concentrateBonus} AGI/DEX)`,
+      badgeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40',
+      description: `Concentração (${s.concentrateTurns}t): +${s.concentrateBonus} AGI e +${s.concentrateBonus} DEX.`,
+    });
+  }
+  if (s.blessingTurns > 0) {
+    items.push({
+      id: 'blessing',
+      label: `Bênção (+${s.blessingBonus} FOR/DEX/INT)`,
+      badgeClass: 'bg-sky-500/20 text-sky-200 border-sky-500/40',
+      description: `Bênção (${s.blessingTurns}t): +${s.blessingBonus} FOR, DEX e INT.`,
+    });
+  }
+  if (s.blessingDebuffTurns > 0) {
+    items.push({
+      id: 'blessing_debuff',
+      label: `Bênção Sacra (-${s.blessingDebuffDc} DC/-${s.blessingDebuffRd} RD)`,
+      badgeClass: 'bg-rose-500/20 text-rose-200 border-rose-500/40',
+      description: `Enfraquecido pela luz (${s.blessingDebuffTurns}t): -${s.blessingDebuffDc} DC e -${s.blessingDebuffRd} RD.`,
+    });
+  }
+  if (s.agiUpTurns > 0) {
+    items.push({
+      id: 'agi_up',
+      label: `Agilidade +${s.agiUpBonus} Mov/ESQ`,
+      badgeClass: 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40',
+      description: `Aumentar Agilidade (${s.agiUpTurns}t): +${s.agiUpBonus} Movimento e +${s.agiUpBonus} ESQ.`,
+    });
+  }
+  if (s.agiDownTurns > 0) {
+    items.push({
+      id: 'agi_down',
+      label: `Agilidade -${s.agiDownMove} Mov/-${s.agiDownFlee} ESQ`,
+      badgeClass: 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-500/40',
+      description: `Diminuir Agilidade (${s.agiDownTurns}t): -${s.agiDownMove} Movimento e -${s.agiDownFlee} ESQ.`,
+    });
+  }
+  if (s.warcryTurns > 0) {
+    items.push({
+      id: 'warcry',
+      label: `Grito de Guerra (+${s.warcryForBonus} FOR/+${s.warcryDmgBonus} Dano)`,
+      badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+      description: `Inspiração de combate (${s.warcryTurns}t): +${s.warcryForBonus} FOR e +${s.warcryDmgBonus} Dano Físico.`,
+    });
+  }
+  if (s.coinFlipTurns > 0) {
+    items.push({
+      id: 'coin_flip',
+      label: `Cara ou Coroa (+${s.coinFlipFlee} ESQ/+${s.coinFlipDmg} Dano)`,
+      badgeClass: 'bg-yellow-500/20 text-yellow-200 border-yellow-500/40',
+      description: `Sorte do Justiceiro (${s.coinFlipTurns}t): +${s.coinFlipFlee} ESQ e +${s.coinFlipDmg} Dano.`,
+    });
+  }
+  if (s.gunslingerPanicTurns > 0) {
+    items.push({
+      id: 'gunslinger_panic',
+      label: `Pânico (+${s.gunslingerPanicFlee} ESQ/+${s.gunslingerPanicMove} Mov)`,
+      badgeClass: 'bg-sky-500/20 text-sky-200 border-sky-500/40',
+      description: `Pânico do Justiceiro (${s.gunslingerPanicTurns}t): +${s.gunslingerPanicFlee} ESQ e +${s.gunslingerPanicMove} Movimento.`,
+    });
+  }
+  if (s.provokedRdPenalty > 0 && s.tauntTurns > 0) {
+    items.push({
+      id: 'provoked_rd',
+      label: `Provocado (-${s.provokedRdPenalty} RD Fís)`,
+      badgeClass: 'bg-orange-500/20 text-orange-200 border-orange-500/40',
+      description: `Fúria cega (${s.tauntTurns}t): sofre -${s.provokedRdPenalty} RD Física e fica obrigado a atacar ou avançar apenas sobre o provocante.`,
+    });
+  }
+  if (s.sandBlindTurns > 0) {
+    items.push({
+      id: 'sand_blind',
+      label: `Cegueira Areia (-${s.sandDcPenalty} DC)`,
+      badgeClass: 'bg-amber-600/25 text-amber-200 border-amber-500/40',
+      description: `Chutar Areia (${s.sandBlindTurns}t): -${s.sandDcPenalty} DC nos ataques.`,
+    });
+  }
+  if (s.assistedFleeTurns > 0) {
+    items.push({
+      id: 'assisted_flee',
+      label: 'Cobertura Aliada (+2 ESQ)',
+      badgeClass: 'bg-sky-500/20 text-sky-200 border-sky-500/40',
+      description: 'Ajudado por aliado adjacente: +2 ESQ até o início do próximo turno.',
+    });
+  }
+  if (s.assistedDcBonus > 0) {
+    items.push({
+      id: 'assisted_dc',
+      label: `Auxílio Aliado (+${s.assistedDcBonus} DC)`,
+      badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+      description: `Auxílio tático: +${s.assistedDcBonus} DC no próximo ataque.`,
+    });
+  }
+  if (s.tempImbueTurns > 0 && s.tempImbueElement) {
+    items.push({
+      id: 'temp_imbue',
+      label: `Imbuído: ${s.tempImbueElement} (+${s.tempImbueBonusDmg})`,
+      badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+      description: `Elemento temporário (${s.tempImbueTurns}t): ataques físicos usam ${s.tempImbueElement} e ganham +${s.tempImbueBonusDmg} dano.`,
     });
   }
 
@@ -316,6 +562,7 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
   allUnits,
   selectedSkill,
   skillPreview,
+  biome,
 }) => {
   const activePinned = pinnedUnit && pinnedUnit.alive ? pinnedUnit : undefined;
   const displayUnit = hoveredUnit ?? activePinned;
@@ -381,17 +628,35 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
           </div>
           <div className="text-[11px] text-[#b7ab98] mt-0.5">
             {displayUnit.isMonster && displayUnit.monsterSubclass
-              ? `${MONSTER_FAMILIES[MONSTER_SUBCLASSES[displayUnit.monsterSubclass].familyId].name} · ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].name}${
+              ? `${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].bestiaryLevel ? `Nv ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].bestiaryLevel} · ` : ''}${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].monsterRace ? `${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].monsterRace} · ` : ''}${MONSTER_FAMILIES[MONSTER_SUBCLASSES[displayUnit.monsterSubclass].familyId].name} · ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].name}${
                   displayUnit.equippedArmorName ? ` (${displayUnit.equippedArmorName})` : ''
                 } · ${displayUnit.element}`
-              : `${RACE_DEFINITIONS[displayUnit.race].name} · ${APTITUDE_DEFINITIONS[displayUnit.aptitude ?? 'balanced'].name} · ${MAIN_HAND_WEAPONS[displayUnit.loadout.mainHand].name}${
-                  displayUnit.loadout.offHand !== 'none'
-                    ? ` + ${OFF_HAND_ITEMS[displayUnit.loadout.offHand].name}`
+              : `${RACE_DEFINITIONS[displayUnit.race]?.name ?? 'Humano'} · ${PROFESSION_DEFINITIONS[resolveProfessionId(displayUnit.profession)].name} · ${formatRefinedName(
+                  MAIN_HAND_WEAPONS[displayUnit.loadout.mainHand]?.name ?? 'Arma',
+                  displayUnit.loadout.mainHandRefine,
+                )}${
+                  displayUnit.loadout.offHand !== 'none' && OFF_HAND_ITEMS[displayUnit.loadout.offHand]
+                    ? ` + ${formatRefinedName(
+                        OFF_HAND_ITEMS[displayUnit.loadout.offHand].name,
+                        displayUnit.loadout.offHandRefine,
+                      )}`
+                    : ''
+                }${
+                  (displayUnit.loadout.armorRefine ?? 0) > 0
+                    ? ` · Armadura +${displayUnit.loadout.armorRefine}`
                     : ''
                 } · ${displayUnit.element}`}
           </div>
           <div className="font-mono text-[11px] text-[#e7ded0] tabular-nums mt-0.5">
-            RD Fís {Math.max(0, displayUnit.physicalRd + getAuraPhysicalRdBonus(displayUnit, allUnits).total)} · RD Mág {displayUnit.magicRd} · ESQ {displayUnit.baseFlee} · PM {displayUnit.pm}/{displayUnit.maxPm} · PA {displayUnit.pa}
+            {(() => {
+              const paEcon = getUnitEffectivePaEconomy(displayUnit);
+              return (
+                <>
+                  RD Fís {Math.max(0, displayUnit.physicalRd + getAuraPhysicalRdBonus(displayUnit, allUnits).total)} · RD Mág {displayUnit.magicRd} · ESQ {displayUnit.baseFlee} · PM {displayUnit.pm}/{displayUnit.maxPm} · PA {displayUnit.pa}/{paEcon.maxPa}
+                  {!displayUnit.isMonster ? ` (+${paEcon.paRegen}/t)` : ''}
+                </>
+              );
+            })()}
           </div>
           <div className="font-mono text-[10px] text-[#cbbfa9] tabular-nums mt-0.5">
             <span className={statPenalty > 0 ? 'text-fuchsia-300 font-semibold' : ''}>
@@ -475,12 +740,13 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
         </div>
       )}
 
-      {/* Elevation, Ice, Throne & Fire Terrain Tags */}
+      {/* Elevation, Ice, Throne, Sacred Barrier & Fire Terrain Tags */}
       {hoveredTile &&
         (hoveredTile.elevation > 0 ||
           hoveredTile.terrainEffect === 'ice' ||
           hoveredTile.terrainEffect === 'profane_throne' ||
-          (hoveredTile.fireTurns ?? 0) > 0) && (
+          (hoveredTile.fireTurns ?? 0) > 0 ||
+          (hoveredTile.sacredBarrierTurns ?? 0) > 0) && (
           <div className="flex flex-wrap gap-1 pt-0.5">
             {hoveredTile.elevation > 0 && (
               <span className="rounded border border-amber-500/35 bg-amber-950/30 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
@@ -488,8 +754,16 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
               </span>
             )}
             {hoveredTile.terrainEffect === 'ice' && (
-              <span className="rounded border border-cyan-500/35 bg-cyan-950/30 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300">
-                Gelo (Teste AGI 12 ou Caído)
+              <span
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                  biome === 'forest'
+                    ? 'border-emerald-500/40 bg-emerald-950/35 text-emerald-300'
+                    : 'border-cyan-500/35 bg-cyan-950/30 text-cyan-300'
+                }`}
+              >
+                {biome === 'forest'
+                  ? 'Mato / Cipós (-2 ESQ · Teste AGI 12 ou Caído)'
+                  : 'Gelo (-2 ESQ · Teste AGI 12 ou Caído)'}
               </span>
             )}
             {hoveredTile.terrainEffect === 'profane_throne' && (
@@ -500,6 +774,11 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
             {(hoveredTile.fireTurns ?? 0) > 0 && (
               <span className="rounded border border-orange-500/45 bg-orange-950/30 px-1.5 py-0.5 text-[10px] font-semibold text-orange-300">
                 Chamas — 6 Fogo/t ({hoveredTile.fireTurns}r)
+              </span>
+            )}
+            {(hoveredTile.sacredBarrierTurns ?? 0) > 0 && (
+              <span className="rounded border border-yellow-400/60 bg-yellow-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-yellow-200">
+                Escudo Sagrado — Bloqueia 100% Ranged ({hoveredTile.sacredBarrierTurns}t)
               </span>
             )}
           </div>

@@ -1,33 +1,36 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Bot,
   ChevronDown,
   ChevronUp,
-  Compass,
   FlaskConical,
   Footprints,
-  RotateCcw,
-  RotateCw,
-  ShieldPlus,
+  Shield,
   SkipForward,
+  Sparkles,
   Swords,
-  Zap,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
 import {
   getAuraPhysicalRdBonus,
   getAvailableMoveTiles,
-  getEffectiveSpeed,
+  getEffectiveSkillPmCost,
+  getUnitEffectivePaEconomy,
 } from '../game/combatEngine';
-import { getActiveProficiencyCategoriesForLoadout } from '../game/equipment';
-import { getUnitSkillsForCombatUnit, MONSTER_SUBCLASSES } from '../game/monsters';
-import { APTITUDE_DEFINITIONS, getActiveLevel4Passives } from '../game/proficiencies';
+import { MAIN_HAND_WEAPONS } from '../game/equipment';
+import {
+  getUnitSkillsForCombatUnit,
+  MONSTER_SUBCLASSES,
+} from '../game/monsters';
+import { CONSUMABLE_CATALOG, CONSUMABLE_ORDER } from '../game/backpack';
+import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions';
 import { RACE_DEFINITIONS } from '../game/races';
-import { CombatUnit, ConsumableId } from '../game/types';
+import { getHeroPassiveSummaries } from '../game/skillTree';
+import { AssistMode, CombatUnit, ConsumableId, SkillDefinition } from '../game/types';
 
 export type SelectedActionMode =
   | { type: 'move' }
   | { type: 'skill'; skillId: string }
+  | { type: 'consumable'; item: ConsumableId; chosenElement?: 'Fogo' | 'Água' | 'Vento' | 'Terra' }
   | null;
 
 interface ActionDockProps {
@@ -36,15 +39,30 @@ interface ActionDockProps {
   selectedAction: SelectedActionMode;
   isAnimating: boolean;
   isAutoCombat?: boolean;
+  inRunMode?: boolean;
+  runGold?: number;
+  taunterName?: string;
+  selectedElement: 'Fogo' | 'Água' | 'Vento' | 'Terra';
+  onChangeSelectedElement: (el: 'Fogo' | 'Água' | 'Vento' | 'Terra') => void;
+  selectedAssistMode: AssistMode;
+  onChangeSelectedAssistMode: (mode: AssistMode) => void;
   potions?: number;
   antidotes?: number;
-  onUseConsumable?: (item: ConsumableId) => void;
+  consumableCounts?: Partial<Record<ConsumableId, number>>;
+  onUseConsumableSelf?: (
+    item: ConsumableId,
+    chosenElement?: 'Fogo' | 'Água' | 'Vento' | 'Terra',
+  ) => void;
   onSelectAction: (mode: SelectedActionMode) => void;
   onEndTurn: () => void;
-  onRotateCamera: (dir: 1 | -1) => void;
-  onZoomCamera: (delta: number) => void;
-  onCenterCamera: () => void;
 }
+
+const CHOICE_ELEMENTS: Array<'Fogo' | 'Água' | 'Vento' | 'Terra'> = [
+  'Fogo',
+  'Água',
+  'Vento',
+  'Terra',
+];
 
 export const ActionDock: React.FC<ActionDockProps> = ({
   activeUnit,
@@ -52,363 +70,744 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   selectedAction,
   isAnimating,
   isAutoCombat = false,
+  inRunMode = false,
+  runGold = 0,
+  taunterName,
+  selectedElement,
+  onChangeSelectedElement,
+  selectedAssistMode,
+  onChangeSelectedAssistMode,
   potions = 0,
   antidotes = 0,
-  onUseConsumable,
+  consumableCounts,
+  onUseConsumableSelf,
   onSelectAction,
   onEndTurn,
-  onRotateCamera,
-  onZoomCamera,
-  onCenterCamera,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'maneuvers' | 'skills' | 'items' | null>(null);
+
+  useEffect(() => {
+    setOpenMenu(null);
+  }, [activeUnit?.id]);
 
   if (!activeUnit) return null;
 
-  const isPlayerTurn = activeUnit.team === 'blue';
-  const unitSkills = getUnitSkillsForCombatUnit(activeUnit);
-  const subtitleSource =
+  const isPlayerTurn = activeUnit.team === 'blue' && !isAutoCombat;
+  const allSkills = getUnitSkillsForCombatUnit(activeUnit, inRunMode);
+
+  // Split maneuvers vs profession/monster skills
+  const maneuverSkills = allSkills.filter((sk) => {
+    if (sk.category !== 'maneuver') return false;
+    if (sk.isCrouchAction && (activeUnit.status.crouching || activeUnit.status.prone)) {
+      return false;
+    }
+    if (sk.isStandUpAction && !activeUnit.status.crouching && !activeUnit.status.prone) {
+      return false;
+    }
+    return true;
+  });
+
+  const classSkills = allSkills.filter(
+    (sk) => sk.category === 'class_skill' || sk.category === 'monster',
+  );
+
+  const availMove = getAvailableMoveTiles(activeUnit);
+  const canMove =
+    isPlayerTurn &&
+    !isAnimating &&
+    availMove > 0 &&
+    !activeUnit.status.crouching &&
+    !activeUnit.status.prone &&
+    activeUnit.status.hiddenTurns <= 0;
+
+  const profId = resolveProfessionId(activeUnit.profession);
+  const subtitle =
     activeUnit.isMonster && activeUnit.monsterSubclass
       ? MONSTER_SUBCLASSES[activeUnit.monsterSubclass].name
-      : `${APTITUDE_DEFINITIONS[activeUnit.aptitude ?? 'balanced'].name} · ${RACE_DEFINITIONS[activeUnit.race].name}`;
+      : `${PROFESSION_DEFINITIONS[profId].name} · ${RACE_DEFINITIONS[activeUnit.race]?.name ?? 'Humano'}`;
 
-  const activePassives = activeUnit.isMonster
-    ? []
-    : getActiveLevel4Passives(
-        getActiveProficiencyCategoriesForLoadout(activeUnit.loadout),
-        activeUnit.proficiencies,
-      );
+  const passives = !activeUnit.isMonster
+    ? getHeroPassiveSummaries(profId, activeUnit.skills)
+    : [];
 
-  const auraRd = getAuraPhysicalRdBonus(activeUnit, allUnits);
-  const totalPhysRd = Math.max(0, activeUnit.physicalRd + auraRd.total);
-  const availableMove = getAvailableMoveTiles(activeUnit);
-  const maxStep = getEffectiveSpeed(activeUnit);
-  const isIncapacitated =
-    activeUnit.status.stunnedTurns > 0 ||
-    activeUnit.status.paralyzedTurns > 0 ||
-    activeUnit.status.petrifiedTurns > 0;
-  const statPenalty =
-    activeUnit.status.statDebuffTurns > 0
-      ? activeUnit.status.statDebuffAmount || 2
-      : 0;
-  const effFor = Math.max(0, activeUnit.attributes.FOR - statPenalty);
-  const effDex = Math.max(0, activeUnit.attributes.DEX - statPenalty);
+  const auraRd = getAuraPhysicalRdBonus(activeUnit, allUnits).total;
+  const effectivePhysRd = Math.max(0, activeUnit.physicalRd + auraRd);
+  const resolvedConsumables: Record<ConsumableId, number> = {
+    potion: consumableCounts?.potion ?? potions,
+    greater_potion: consumableCounts?.greater_potion ?? 0,
+    mana_herb: consumableCounts?.mana_herb ?? 0,
+    antidote: consumableCounts?.antidote ?? antidotes,
+    elemental_oil: consumableCounts?.elemental_oil ?? 0,
+    ward_scroll: consumableCounts?.ward_scroll ?? 0,
+  };
+  const totalConsumablesCount = CONSUMABLE_ORDER.reduce(
+    (sum, id) => sum + (resolvedConsumables[id] ?? 0),
+    0,
+  );
+  const hasItems = inRunMode && totalConsumablesCount > 0;
+  const needsElementChoice = classSkills.some((s) => Boolean(s.requiresElementChoice));
+
+  const checkSkillUsable = (sk: SkillDefinition): { ok: boolean; reason?: string } => {
+    if (!isPlayerTurn || isAnimating) return { ok: false, reason: 'Aguarde o turno.' };
+    const cd = activeUnit.cooldowns[sk.id] ?? 0;
+    if (cd > 0) return { ok: false, reason: `Recarga (${cd}t)` };
+
+    // Posture checks
+    if (activeUnit.status.crouching && !sk.isStandUpAction) {
+      return { ok: false, reason: 'Agachado: use Levantar primeiro' };
+    }
+    if (activeUnit.status.prone && !sk.isStandUpAction) {
+      return { ok: false, reason: 'Caído: use Levantar primeiro' };
+    }
+
+    // Stand up check: uses raw turn movement availability (freeMoveAvailable/moveTilesLeft)
+    // so crouching or rooted units are NEVER locked out of standing up!
+    const hasMoveActionLeft = activeUnit.freeMoveAvailable || activeUnit.moveTilesLeft > 0;
+    if (sk.isStandUpAction && !hasMoveActionLeft) {
+      return { ok: false, reason: 'Sem movimento restante neste turno' };
+    }
+
+    // Reload checks
+    if (sk.isReloadAction) {
+      if (!activeUnit.needsReload) return { ok: false, reason: 'Arma já carregada' };
+      if (sk.consumesAllMove && !hasMoveActionLeft) {
+        return { ok: false, reason: 'Sem movimento restante' };
+      }
+      if (!sk.consumesAllMove && activeUnit.pa < sk.paCost) {
+        return { ok: false, reason: 'PA insuficiente' };
+      }
+      return { ok: true };
+    }
+
+    // Prepare (Reaction) checks
+    if (sk.isPrepareAction) {
+      if (taunterName) {
+        return { ok: false, reason: 'Provocado: avance e ataque o provocante' };
+      }
+      if (activeUnit.status.preparedReaction) {
+        return { ok: false, reason: 'Reação já preparada neste turno' };
+      }
+      if (activeUnit.needsReload) {
+        return { ok: false, reason: 'Recarregue a arma antes de preparar' };
+      }
+      if (activeUnit.pa < sk.paCost) return { ok: false, reason: 'PA insuficiente' };
+      return { ok: true };
+    }
+
+    // Strict Taunt enforcement: only offensive actions, Stand Up, Reload, or Correr/advance
+    if (taunterName && !sk.isStandUpAction && !sk.isReloadAction) {
+      const isAdvanceSprint = Boolean(sk.grantsFullMove || sk.grantsMoveTiles);
+      const isNonOffensive =
+        sk.isCrouchAction ||
+        Boolean(sk.appliesHiddenTurns) ||
+        sk.isAssistManeuver ||
+        sk.targetType === 'self_or_ally' ||
+        sk.targetType === 'area_3x3_ally' ||
+        sk.targetType === 'tile_barrier' ||
+        sk.targetType === 'ground_pillars' ||
+        (sk.targetType === 'self' && !isAdvanceSprint);
+      if (isNonOffensive) {
+        return { ok: false, reason: 'Provocado: apenas ataque ou avance' };
+      }
+    }
+
+    // Weapon needs reload blocks ranged weapon skills
+    if (
+      activeUnit.needsReload &&
+      (sk.isBasicAttack || sk.useWeaponRange || sk.requiresWeaponCategories)
+    ) {
+      return { ok: false, reason: 'Necessita Recarregar a arma' };
+    }
+
+    // Strict 1 basic attack per turn cap (encourages skills/spells/Preparar)
+    if (sk.isBasicAttack && activeUnit.usedBasicAttackThisTurn) {
+      return { ok: false, reason: 'Limite: 1 Ataque Básico por turno (use habilidades ou magias)' };
+    }
+
+    // Weapon category requirement
+    if (sk.requiresWeaponCategories && !activeUnit.isMonster) {
+      const cat = MAIN_HAND_WEAPONS[activeUnit.loadout.mainHand]?.weaponCategory;
+      if (!cat || !sk.requiresWeaponCategories.includes(cat)) {
+        return { ok: false, reason: 'Requer arma compatível' };
+      }
+    }
+
+    // Fear blocks 2 PA
+    if (activeUnit.status.fearedTurns > 0 && sk.paCost >= 2) {
+      return { ok: false, reason: 'Amedrontado bloqueia 2 PA' };
+    }
+
+    if (activeUnit.pa < sk.paCost) return { ok: false, reason: 'PA insuficiente' };
+
+    // Mammonite gold vs PM
+    if (sk.goldCostInRun && inRunMode) {
+      if (runGold < sk.goldCostInRun) {
+        return { ok: false, reason: `Requer ${sk.goldCostInRun} Ouro` };
+      }
+    } else {
+      const pmCost = getEffectiveSkillPmCost(activeUnit, sk, inRunMode);
+      if (activeUnit.pm < pmCost) return { ok: false, reason: 'PM insuficiente' };
+    }
+
+    return { ok: true };
+  };
+
+  const activeSkillSelected =
+    selectedAction?.type === 'skill'
+      ? allSkills.find((s) => s.id === selectedAction.skillId)
+      : undefined;
+
+  const isManeuverSelected = activeSkillSelected?.category === 'maneuver';
+  const isClassSkillSelected =
+    activeSkillSelected?.category === 'class_skill' ||
+    activeSkillSelected?.category === 'monster';
+  const isConsumableSelected = selectedAction?.type === 'consumable';
+
+  const cleanTaunterName = taunterName
+    ? taunterName.replace(' (Azul)', '').replace(' (Vermelho)', '')
+    : null;
+
+  const postureAlert = activeUnit.status.crouching
+    ? 'Agachado'
+    : activeUnit.status.prone
+      ? 'Caído'
+      : cleanTaunterName
+        ? `Provocado: ${cleanTaunterName}`
+        : activeUnit.status.hiddenTurns > 0
+          ? 'Oculto'
+          : activeUnit.needsReload
+            ? 'Recarregar!'
+            : null;
+
+  const toggleMenu = (menu: 'maneuvers' | 'skills' | 'items') => {
+    setOpenMenu((prev) => (prev === menu ? null : menu));
+  };
 
   return (
-    <div className="pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center max-w-[96vw]">
-      {/* Collapse Toggle Tab */}
-      <button
-        onClick={() => setCollapsed((c) => !c)}
-        className="pointer-events-auto flex items-center gap-1.5 rounded-t-lg border border-b-0 border-[#4a3723] bg-[#14100d]/94 px-3 py-1 text-[11px] font-semibold text-[#d6cbb8] hover:text-[#f7f1e3] transition cursor-pointer whitespace-nowrap"
-      >
-        {collapsed ? (
-          <>
-            <ChevronUp className="w-3.5 h-3.5 text-amber-400" />
-            Mostrar Ações ({activeUnit.name})
-          </>
-        ) : (
-          <>
-            <ChevronDown className="w-3.5 h-3.5 text-[#9f917c]" />
-            Ocultar Barra
-          </>
-        )}
-      </button>
-
-      {!collapsed && (
-        <div className="pointer-events-auto rounded-xl border border-[#4a3723] bg-[#14100d]/96 px-4 py-3 shadow-2xl">
-          <div className="flex flex-wrap items-center gap-4">
-            {/* Unit Summary + PA / PM Economy */}
-            <div className="min-w-[230px] border-r border-[#36281b] pr-4">
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className={`font-display text-sm font-bold ${
-                    isPlayerTurn ? 'text-sky-300' : 'text-rose-300'
-                  }`}
-                >
-                  {activeUnit.name}
-                </span>
-                <span className="font-mono text-[10px] font-bold tabular-nums text-[#e7ded0]">
-                  RD {totalPhysRd}/{activeUnit.magicRd} · ESQ {activeUnit.baseFlee}
-                </span>
-              </div>
-              <div className="text-[11px] text-[#b7ab98] tabular-nums mt-0.5">
-                {subtitleSource} · {activeUnit.element} · PV {activeUnit.hp}/{activeUnit.maxHp}
-              </div>
-              <div className="font-mono text-[10px] text-[#cbbfa9] tabular-nums mt-0.5">
-                <span className={statPenalty > 0 ? 'text-fuchsia-300 font-semibold' : ''}>
-                  FOR {effFor} · DEX {effDex}
-                </span>
-                {' · '}
-                AGI {activeUnit.attributes.AGI} · INT {activeUnit.attributes.INT} · VIG {activeUnit.attributes.VIG}
-              </div>
-
-              {activePassives.length > 0 && (
-                <div className="mt-1 text-[10px] text-amber-300/90 truncate max-w-[230px]">
-                  Passiva: {activePassives.map((p) => p.name).join(' · ')}
+    <div className="pointer-events-none fixed bottom-3 left-1/2 z-20 w-fit max-w-[98vw] -translate-x-1/2 flex flex-col items-center">
+      {/* Upward Popover Menu */}
+      {!collapsed && isPlayerTurn && openMenu && (
+        <div className="pointer-events-auto mb-2 w-full max-w-3xl rounded-xl border border-[#4d3924] bg-[#14100d]/96 p-3 shadow-2xl">
+          {openMenu === 'maneuvers' && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2e2217] pb-2">
+                <div className="flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-amber-300" />
+                  <span className="font-display text-xs font-bold uppercase tracking-wider text-amber-300">
+                    Manobras &amp; Ações Básicas
+                  </span>
                 </div>
-              )}
-
-              {/* PA & PM Indicators */}
-              <div className="mt-2 flex items-center gap-1.5 text-[10px] font-mono font-semibold tabular-nums">
-                <span
-                  className={`rounded px-1.5 py-0.5 border ${
-                    activeUnit.pa > 0
-                      ? 'border-amber-500/50 bg-amber-950/40 text-amber-300'
-                      : 'border-[#2e2217] bg-[#100d0a] text-[#6d5f4d]'
-                  }`}
-                >
-                  PA: {activeUnit.pa}/{activeUnit.maxPa}
-                </span>
-                <span
-                  className={`rounded px-1.5 py-0.5 border ${
-                    activeUnit.pm > 0
-                      ? 'border-sky-500/50 bg-sky-950/35 text-sky-300'
-                      : 'border-[#2e2217] bg-[#100d0a] text-[#6d5f4d]'
-                  }`}
-                >
-                  PM: {activeUnit.pm}/{activeUnit.maxPm}
-                </span>
-                {activeUnit.freeMoveAvailable ? (
-                  <span className="rounded px-1.5 py-0.5 border border-emerald-500/45 bg-emerald-950/35 text-emerald-300">
-                    Mov: Livre
-                  </span>
-                ) : activeUnit.moveTilesLeft > 0 ? (
-                  <span className="rounded px-1.5 py-0.5 border border-cyan-500/45 bg-cyan-950/35 text-cyan-300">
-                    +{activeUnit.moveTilesLeft} mov
-                  </span>
-                ) : (
-                  <span className="rounded px-1.5 py-0.5 border border-[#2e2217] bg-[#100d0a] text-[#6d5f4d]">
-                    Mov: Usado
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <span className="text-[#9f917c]">Ajudar concede:</span>
+                  <button
+                    type="button"
+                    onClick={() => onChangeSelectedAssistMode('flee')}
+                    className={`rounded border px-2 py-0.5 font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                      selectedAssistMode === 'flee'
+                        ? 'border-sky-400 bg-sky-950/55 text-sky-200'
+                        : 'border-[#3a2b1d] bg-[#1b1511] text-[#b7ab98] hover:text-white'
+                    }`}
+                  >
+                    +2 ESQ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeSelectedAssistMode('dc')}
+                    className={`rounded border px-2 py-0.5 font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                      selectedAssistMode === 'dc'
+                        ? 'border-amber-400 bg-amber-950/55 text-amber-200'
+                        : 'border-[#3a2b1d] bg-[#1b1511] text-[#b7ab98] hover:text-white'
+                    }`}
+                  >
+                    +2 DC
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {/* Action Buttons */}
-            {isPlayerTurn && !isAutoCombat ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Move Button */}
-                <button
-                  onClick={() =>
-                    onSelectAction(
-                      selectedAction?.type === 'move' ? null : { type: 'move' },
-                    )
-                  }
-                  disabled={availableMove <= 0 || isAnimating || isIncapacitated}
-                  title={
-                    activeUnit.freeMoveAvailable
-                      ? `Mover até ${availableMove} caselas (1 caminhada gratuita por turno, 0 PA)`
-                      : activeUnit.moveTilesLeft > 0
-                        ? `Mover até ${availableMove} caselas (ação de movimento liberada)`
-                        : 'Caminhada do turno já utilizada (use Correr se disponível)'
-                  }
-                  className={`flex flex-col items-start rounded-lg border px-3 py-1.5 text-left transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
-                    selectedAction?.type === 'move'
-                      ? 'border-sky-400 bg-sky-500/20 text-white'
-                      : 'border-[#4a3723] bg-[#1b1511] text-[#f4efe6] hover:border-amber-500/60'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <Footprints className="w-3.5 h-3.5 text-sky-300" />
-                    Mover
-                  </div>
-                  <span className="text-[10px] font-mono text-[#b7ab98] tabular-nums">
-                    {activeUnit.freeMoveAvailable
-                      ? `${availableMove} cas · Grátis (1x) · [M]`
-                      : activeUnit.moveTilesLeft > 0
-                        ? `${availableMove} cas · Extra · [M]`
-                        : `0/${maxStep} cas · Usado · [M]`}
-                  </span>
-                </button>
-
-                {/* Dynamic Proficiency or Monster Skills */}
-                {unitSkills.map((skill, idx) => {
-                  const cd = activeUnit.cooldowns[skill.id] ?? 0;
-                  const enoughPa = activeUnit.pa >= skill.paCost;
-                  const enoughPm = activeUnit.pm >= skill.pmCost;
-                  const fearBlocked =
-                    skill.paCost === 2 && activeUnit.status.fearedTurns > 0;
-                  const sprintBlocked =
-                    Boolean(skill.grantsFullMove) &&
-                    (availableMove > 0 || activeUnit.status.rootedTurns > 0);
-                  const disabled =
-                    !enoughPa ||
-                    !enoughPm ||
-                    fearBlocked ||
-                    sprintBlocked ||
-                    cd > 0 ||
-                    isAnimating ||
-                    isIncapacitated;
-                  const isSelected =
-                    selectedAction?.type === 'skill' &&
-                    selectedAction.skillId === skill.id;
-                  const isTwoPa = skill.paCost === 2;
-                  const isSprint = Boolean(skill.grantsFullMove);
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {maneuverSkills.map((sk) => {
+                  const usable = checkSkillUsable(sk);
+                  const isSel =
+                    selectedAction?.type === 'skill' && selectedAction.skillId === sk.id;
+                  const isUrgent =
+                    (sk.isStandUpAction &&
+                      (activeUnit.status.crouching || activeUnit.status.prone)) ||
+                    (sk.isReloadAction && activeUnit.needsReload);
 
                   return (
                     <button
-                      key={skill.id}
-                      onClick={() =>
-                        onSelectAction(
-                          isSelected ? null : { type: 'skill', skillId: skill.id },
-                        )
-                      }
-                      disabled={disabled}
-                      title={
-                        isSprint && availableMove > 0
-                          ? `Você ainda possui movimento disponível neste turno — use Mover primeiro.\n${skill.description}`
-                          : `${skill.description}\nSinergia: ${skill.synergyHint}`
-                      }
-                      className={`flex flex-col items-start rounded-lg border px-3 py-1.5 text-left transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
-                        isSelected
-                          ? isTwoPa
-                            ? 'border-rose-400 bg-rose-500/22 text-white'
-                            : 'border-amber-400 bg-amber-500/22 text-white'
-                          : 'border-[#4a3723] bg-[#1b1511] text-[#f4efe6] hover:border-amber-500/60'
+                      key={sk.id}
+                      type="button"
+                      disabled={!usable.ok}
+                      title={usable.reason ?? sk.description}
+                      onClick={() => {
+                        onSelectAction({ type: 'skill', skillId: sk.id });
+                        setOpenMenu(null);
+                      }}
+                      className={`rounded-lg border p-2.5 text-left transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        isSel
+                          ? 'border-amber-400 bg-amber-600/20 text-white'
+                          : isUrgent
+                            ? 'border-rose-400/80 bg-rose-950/35 text-rose-100 hover:bg-rose-950/55'
+                            : 'border-[#3a2b1d] bg-[#1b1511] text-[#e7ded0] hover:border-amber-500/60'
                       }`}
                     >
-                      <div className="flex items-center gap-1.5 text-xs font-bold">
-                        {isSprint ? (
-                          <Zap className="w-3.5 h-3.5 text-sky-400" />
-                        ) : (
-                          <Swords
-                            className={`w-3.5 h-3.5 ${
-                              isTwoPa ? 'text-rose-400' : 'text-amber-400'
-                            }`}
-                          />
-                        )}
-                        {skill.name}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold truncate">{sk.name}</span>
+                        <span className="font-mono text-[10px] font-bold text-amber-300 tabular-nums shrink-0">
+                          {sk.isStandUpAction || sk.consumesAllMove
+                            ? 'Todo Mov'
+                            : `${sk.paCost} PA`}
+                        </span>
                       </div>
-                      <span className="text-[10px] font-mono text-[#b7ab98] tabular-nums">
-                        {cd > 0
-                          ? `Recarga: ${cd}t`
-                          : fearBlocked
-                            ? 'Medo (bloq. 2PA)'
-                            : isSprint && availableMove > 0
-                              ? 'Mov. já disp.'
-                              : `${skill.paCost} PA${
-                                  skill.pmCost > 0 ? ` · ${skill.pmCost} PM` : ''
-                                }${idx < 9 ? ` · [${idx + 1}]` : ''}`}
-                      </span>
+                      <p className="mt-1 text-[10px] text-[#b7ab98] leading-snug line-clamp-2">
+                        {sk.description}
+                      </p>
+                      {!usable.ok && usable.reason && (
+                        <div className="mt-1 text-[10px] font-semibold text-rose-300">
+                          {usable.reason}
+                        </div>
+                      )}
                     </button>
                   );
                 })}
+              </div>
+            </div>
+          )}
 
-                {/* Quick-Belt Consumables (0 PA, max 1 per turn in Run Mode) */}
-                {onUseConsumable && (potions > 0 || antidotes > 0) && (
-                  <div className="flex items-center gap-1.5 border-l border-[#36281b] pl-2">
-                    {potions > 0 && (
+          {openMenu === 'skills' && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2e2217] pb-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-300" />
+                  <span className="font-display text-xs font-bold uppercase tracking-wider text-amber-300">
+                    Habilidades Aprendidas ({classSkills.length})
+                  </span>
+                </div>
+                {needsElementChoice && (
+                  <div className="flex items-center gap-1 text-[11px]">
+                    <span className="text-[#9f917c] mr-1">Elemento:</span>
+                    {CHOICE_ELEMENTS.map((el) => (
                       <button
-                        onClick={() => onUseConsumable('potion')}
-                        disabled={
-                          isAnimating ||
-                          isIncapacitated ||
-                          Boolean(activeUnit.usedConsumableThisTurn) ||
-                          activeUnit.hp >= activeUnit.maxHp
-                        }
-                        title="Poção de Cura: +36 PV imediatos (0 PA, 1/turno)"
-                        className="flex flex-col items-start rounded-lg border border-emerald-500/45 bg-emerald-950/30 px-2.5 py-1.5 text-left text-[#f4efe6] hover:bg-emerald-900/40 disabled:opacity-35 transition cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                        key={el}
+                        type="button"
+                        onClick={() => onChangeSelectedElement(el)}
+                        className={`rounded border px-2 py-0.5 font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                          selectedElement === el
+                            ? 'border-amber-400 bg-amber-600/25 text-amber-200'
+                            : 'border-[#3a2b1d] bg-[#1b1511] text-[#b7ab98] hover:text-white'
+                        }`}
                       >
-                        <div className="flex items-center gap-1 text-[11px] font-bold text-emerald-300">
-                          <FlaskConical className="w-3.5 h-3.5" />
-                          Poção ({potions})
-                        </div>
-                        <span className="text-[10px] font-mono text-[#b7ab98] tabular-nums">
-                          +36 PV · 0 PA
-                        </span>
+                        {el}
                       </button>
-                    )}
-                    {antidotes > 0 && (
-                      <button
-                        onClick={() => onUseConsumable('antidote')}
-                        disabled={
-                          isAnimating ||
-                          isIncapacitated ||
-                          Boolean(activeUnit.usedConsumableThisTurn) ||
-                          (activeUnit.status.poisonTurns === 0 &&
-                            activeUnit.status.bleedTurns === 0 &&
-                            activeUnit.status.burnTurns === 0)
-                        }
-                        title="Antídoto: remove Veneno, Sangramento e Queimadura (0 PA, 1/turno)"
-                        className="flex flex-col items-start rounded-lg border border-teal-500/45 bg-teal-950/30 px-2.5 py-1.5 text-left text-[#f4efe6] hover:bg-teal-900/40 disabled:opacity-35 transition cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                      >
-                        <div className="flex items-center gap-1 text-[11px] font-bold text-teal-300">
-                          <ShieldPlus className="w-3.5 h-3.5" />
-                          Antídoto ({antidotes})
-                        </div>
-                        <span className="text-[10px] font-mono text-[#b7ab98] tabular-nums">
-                          Purificar · 0 PA
-                        </span>
-                      </button>
-                    )}
+                    ))}
                   </div>
                 )}
-
-                {/* End Turn Button */}
-                <button
-                  onClick={onEndTurn}
-                  disabled={isAnimating}
-                  className="ml-1 flex items-center gap-1.5 rounded-lg border border-emerald-600/50 bg-emerald-950/35 px-3.5 py-2.5 text-xs font-bold text-emerald-300 hover:bg-emerald-900/45 disabled:opacity-40 transition cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <SkipForward className="w-4 h-4" />
-                  Encerrar Turno
-                </button>
               </div>
-            ) : (
-              <div className="flex items-center gap-3 px-2 py-1">
-                <div
-                  className={`text-xs font-semibold ${
-                    isAutoCombat && isPlayerTurn ? 'text-sky-300' : 'text-amber-300'
-                  }`}
-                >
-                  {isAutoCombat
-                    ? `Combate Automático — IA ${isPlayerTurn ? 'Azul' : 'Vermelha'} em ação...`
-                    : 'Turno da Hoste Vermelha — Executando manobra...'}
+
+              {classSkills.length === 0 ? (
+                <div className="rounded-lg border border-[#2f2318] bg-[#100d0a] p-3 text-center text-xs text-[#9f917c]">
+                  Nenhuma habilidade ativa aprendida na árvore ainda. Distribua pontos na aba Habilidades!
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto tactical-scroll pr-1">
+                  {classSkills.map((sk) => {
+                    const usable = checkSkillUsable(sk);
+                    const cd = activeUnit.cooldowns[sk.id] ?? 0;
+                    const effPm = getEffectiveSkillPmCost(activeUnit, sk, inRunMode);
+                    const isSel =
+                      selectedAction?.type === 'skill' && selectedAction.skillId === sk.id;
 
-            {/* Compact Camera Controls */}
-            <div className="flex items-center gap-1 border-l border-[#36281b] pl-3">
-              <button
-                onClick={() => onRotateCamera(-1)}
-                title="Girar Câmera Esquerda (Q)"
-                className="rounded border border-[#4a3723] bg-[#1b1511] p-1.5 text-[#d6cbb8] hover:text-white cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => onRotateCamera(1)}
-                title="Girar Câmera Direita (E)"
-                className="rounded border border-[#4a3723] bg-[#1b1511] p-1.5 text-[#d6cbb8] hover:text-white cursor-pointer"
-              >
-                <RotateCw className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => onZoomCamera(0.18)}
-                title="Aproximar"
-                className="rounded border border-[#4a3723] bg-[#1b1511] p-1.5 text-[#d6cbb8] hover:text-white cursor-pointer"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => onZoomCamera(-0.18)}
-                title="Afastar"
-                className="rounded border border-[#4a3723] bg-[#1b1511] p-1.5 text-[#d6cbb8] hover:text-white cursor-pointer"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={onCenterCamera}
-                title="Centralizar Câmera (C)"
-                className="rounded border border-[#4a3723] bg-[#1b1511] p-1.5 text-[#d6cbb8] hover:text-white cursor-pointer"
-              >
-                <Compass className="w-3.5 h-3.5" />
-              </button>
+                    const costText = [
+                      `${sk.paCost} PA`,
+                      sk.goldCostInRun && inRunMode
+                        ? `${sk.goldCostInRun} Ouro`
+                        : effPm > 0
+                          ? `${effPm} PM`
+                          : null,
+                      cd > 0 ? `Rec ${cd}t` : sk.cooldown > 0 ? `Rec ${sk.cooldown}t` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+
+                    return (
+                      <button
+                        key={sk.id}
+                        type="button"
+                        disabled={!usable.ok}
+                        title={usable.reason ?? sk.description}
+                        onClick={() => {
+                          onSelectAction({ type: 'skill', skillId: sk.id });
+                          setOpenMenu(null);
+                        }}
+                        className={`rounded-lg border p-2.5 text-left transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                          isSel
+                            ? 'border-amber-400 bg-amber-600/20 text-white'
+                            : 'border-[#3a2b1d] bg-[#1b1511] text-[#e7ded0] hover:border-amber-500/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold truncate">
+                            {sk.name}
+                            {sk.skillLevel ? (
+                              <span className="ml-1 font-mono text-[10px] text-amber-300">
+                                Nv{sk.skillLevel}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="font-mono text-[10px] font-bold text-sky-300 tabular-nums shrink-0">
+                            {costText}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[10px] text-[#b7ab98] leading-snug line-clamp-2">
+                          {sk.description}
+                        </p>
+                        {!usable.ok && usable.reason && (
+                          <div className="mt-1 text-[10px] font-semibold text-rose-300">
+                            {usable.reason}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {passives.length > 0 && (
+                <div className="border-t border-[#2e2217] pt-2 text-[11px] text-[#b7ab98]">
+                  <span className="font-bold text-emerald-300 mr-1.5">Passivas Ativas:</span>
+                  {passives.map((p) => `${p.name} Nv${p.level}`).join(' · ')}
+                </div>
+              )}
             </div>
-          </div>
+          )}
+
+          {openMenu === 'items' && hasItems && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2e2217] pb-2">
+                <div className="flex items-center gap-2">
+                  <FlaskConical className="w-4 h-4 text-emerald-300" />
+                  <span className="font-display text-xs font-bold uppercase tracking-wider text-emerald-300">
+                    Consumíveis da Mochila (1 PA · Alc 0–1)
+                  </span>
+                </div>
+                <span className="text-[11px] text-[#9f917c]">
+                  {cleanTaunterName
+                    ? `Provocado por ${cleanTaunterName}: consumíveis bloqueados!`
+                    : 'Use em si mesmo ou clique em um aliado adjacente na grade.'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto tactical-scroll pr-1">
+                {CONSUMABLE_ORDER.map((cId) => {
+                  const qty = resolvedConsumables[cId];
+                  if (qty <= 0) return null;
+                  const meta = CONSUMABLE_CATALOG[cId];
+                  const blocked =
+                    Boolean(cleanTaunterName) ||
+                    activeUnit.pa < 1 ||
+                    activeUnit.status.crouching ||
+                    activeUnit.status.prone;
+
+                  const accentBorder =
+                    cId === 'potion' || cId === 'greater_potion'
+                      ? 'border-emerald-600/45 bg-[#171e19]'
+                      : cId === 'mana_herb'
+                        ? 'border-indigo-500/45 bg-[#141724]'
+                        : cId === 'elemental_oil'
+                          ? 'border-amber-500/45 bg-[#1e1810]'
+                          : cId === 'ward_scroll'
+                            ? 'border-violet-500/45 bg-[#1a1522]'
+                            : 'border-sky-600/45 bg-[#131a21]';
+
+                  return (
+                    <div
+                      key={cId}
+                      className={`rounded-lg border p-2.5 flex flex-col justify-between gap-2 ${accentBorder}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#f4efe6]">
+                            {meta.name}{' '}
+                            <span className="font-mono text-amber-300 tabular-nums">×{qty}</span>
+                          </div>
+                          <div className="text-[10px] text-[#b7ab98] leading-snug">
+                            1 PA · {meta.effectText}
+                          </div>
+                        </div>
+                      </div>
+
+                      {cId === 'elemental_oil' ? (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          {CHOICE_ELEMENTS.map((el) => (
+                            <button
+                              key={el}
+                              type="button"
+                              disabled={blocked}
+                              onClick={() => {
+                                onChangeSelectedElement(el);
+                                if (onUseConsumableSelf) {
+                                  onUseConsumableSelf('elemental_oil', el);
+                                }
+                                setOpenMenu(null);
+                              }}
+                              className="rounded border border-amber-400/55 bg-amber-950/45 px-2 py-1 text-[10px] font-bold text-amber-100 hover:bg-amber-800/50 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                            >
+                              Imbuir {el}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            disabled={blocked}
+                            onClick={() => {
+                              onSelectAction({
+                                type: 'consumable',
+                                item: 'elemental_oil',
+                                chosenElement: selectedElement,
+                              });
+                              setOpenMenu(null);
+                            }}
+                            className="rounded border border-[#4a3723] bg-[#211a14] px-2 py-1 text-[10px] font-bold text-amber-200 hover:border-amber-400 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                          >
+                            Aliado ({selectedElement})
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-end gap-1.5">
+                          {onUseConsumableSelf && (
+                            <button
+                              type="button"
+                              disabled={blocked}
+                              onClick={() => {
+                                onUseConsumableSelf(cId);
+                                setOpenMenu(null);
+                              }}
+                              className="rounded border border-emerald-400/70 bg-emerald-700/40 px-2.5 py-1 text-[11px] font-bold text-emerald-100 hover:bg-emerald-600/50 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                            >
+                              Em Si
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={blocked}
+                            onClick={() => {
+                              onSelectAction({ type: 'consumable', item: cId });
+                              setOpenMenu(null);
+                            }}
+                            className="rounded border border-[#4a3723] bg-[#211a14] px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:border-amber-400 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                          >
+                            Aliado
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
+
+      {/* Full-Width Stretched Action Bar (Zero Horizontal Scrollbar) */}
+      <div className="pointer-events-auto w-fit max-w-full rounded-xl border border-[#4a3723] bg-[#14100d]/96 px-3.5 py-2 shadow-2xl">
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
+          {/* Left: Compact Active Unit Readout */}
+          <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+            <div className="min-w-0 max-w-[200px]">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`font-display text-xs font-bold truncate ${
+                    activeUnit.team === 'blue' ? 'text-sky-300' : 'text-rose-300'
+                  }`}
+                >
+                  {activeUnit.name.replace(' (Azul)', '').replace(' (Vermelho)', '')}
+                </span>
+                {postureAlert && (
+                  <span className="font-mono text-[10px] font-bold text-rose-300 whitespace-nowrap shrink-0">
+                    [{postureAlert}]
+                  </span>
+                )}
+                {!postureAlert && activeUnit.status.preparedReaction && (
+                  <span className="font-mono text-[10px] font-bold text-amber-300 whitespace-nowrap shrink-0">
+                    [Preparado]
+                  </span>
+                )}
+              </div>
+              <div className="text-[10px] text-[#9f917c] truncate">{subtitle}</div>
+            </div>
+
+            {!collapsed && (
+              <div className="hidden md:flex items-center gap-2 border-l border-[#342619] pl-2.5 font-mono text-[11px] tabular-nums whitespace-nowrap shrink-0">
+                <span className="text-emerald-400 font-bold">
+                  PV {activeUnit.hp}/{activeUnit.maxHp}
+                </span>
+                <span className="text-[#5e4730]">·</span>
+                <span className="text-indigo-300 font-bold">
+                  PM {activeUnit.pm}/{activeUnit.maxPm}
+                </span>
+                <span className="text-[#5e4730]">·</span>
+                <span
+                  className="text-amber-300 font-bold"
+                  title={
+                    activeUnit.isMonster
+                      ? 'Monstros mantêm 2 PA fixos por turno'
+                      : `PA Máx por FOR (${getUnitEffectivePaEconomy(activeUnit).maxPa}) · Recuperação por AGI (+${getUnitEffectivePaEconomy(activeUnit).paRegen}/turno)`
+                  }
+                >
+                  PA {activeUnit.pa}/{getUnitEffectivePaEconomy(activeUnit).maxPa}
+                  {!activeUnit.isMonster && (
+                    <span className="text-amber-200/75 font-normal">
+                      {' '}
+                      (+{getUnitEffectivePaEconomy(activeUnit).paRegen}/t)
+                    </span>
+                  )}
+                </span>
+                <span className="text-[#5e4730]">·</span>
+                <span className="text-[#e7ded0]">Mov {availMove}</span>
+                <span className="text-[#5e4730]">·</span>
+                <span className="text-[#b7ab98]">
+                  RD {effectivePhysRd}/{activeUnit.magicRd} · ESQ {activeUnit.baseFlee}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Center: Single-Row Action Categories */}
+          {!collapsed && (
+            <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
+              {isPlayerTurn ? (
+                <>
+                  {/* Mover */}
+                  <button
+                    type="button"
+                    disabled={!canMove}
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onSelectAction(
+                        selectedAction?.type === 'move' ? null : { type: 'move' },
+                      );
+                    }}
+                    className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
+                      selectedAction?.type === 'move'
+                        ? 'border-sky-400 bg-sky-600/25 text-sky-200'
+                        : 'border-[#3d2e20] bg-[#1e1813] text-[#e7ded0] hover:border-sky-500/60'
+                    }`}
+                  >
+                    <Footprints className="w-3.5 h-3.5 text-sky-300" />
+                    Mover ({availMove})
+                  </button>
+
+                  {/* Manobras */}
+                  <button
+                    type="button"
+                    disabled={isAnimating}
+                    onClick={() => toggleMenu('maneuvers')}
+                    className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                      openMenu === 'maneuvers' || isManeuverSelected
+                        ? 'border-amber-400 bg-amber-600/25 text-amber-100'
+                        : postureAlert
+                          ? 'border-rose-400/75 bg-rose-950/35 text-rose-200 hover:bg-rose-950/55'
+                          : 'border-[#3d2e20] bg-[#1e1813] text-[#e7ded0] hover:border-amber-500/60'
+                    }`}
+                  >
+                    <Swords className="w-3.5 h-3.5 text-amber-300" />
+                    {isManeuverSelected && activeSkillSelected
+                      ? activeSkillSelected.name
+                      : 'Manobras'}
+                    {openMenu === 'maneuvers' ? (
+                      <ChevronDown className="w-3 h-3" />
+                    ) : (
+                      <ChevronUp className="w-3 h-3" />
+                    )}
+                  </button>
+
+                  {/* Habilidades */}
+                  <button
+                    type="button"
+                    disabled={isAnimating}
+                    onClick={() => toggleMenu('skills')}
+                    className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                      openMenu === 'skills' || isClassSkillSelected
+                        ? 'border-amber-400 bg-amber-600/25 text-amber-100'
+                        : 'border-[#3d2e20] bg-[#1e1813] text-[#e7ded0] hover:border-amber-500/60'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                    {isClassSkillSelected && activeSkillSelected
+                      ? activeSkillSelected.name
+                      : `Habilidades (${classSkills.length})`}
+                    {openMenu === 'skills' ? (
+                      <ChevronDown className="w-3 h-3" />
+                    ) : (
+                      <ChevronUp className="w-3 h-3" />
+                    )}
+                  </button>
+
+                  {/* Itens (Run only when available) */}
+                  {hasItems && (
+                    <button
+                      type="button"
+                      disabled={isAnimating}
+                      onClick={() => toggleMenu('items')}
+                      className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                        openMenu === 'items' || isConsumableSelected
+                          ? 'border-emerald-400 bg-emerald-600/25 text-emerald-100'
+                          : 'border-[#3d2e20] bg-[#1e1813] text-[#e7ded0] hover:border-emerald-500/60'
+                      }`}
+                    >
+                      <FlaskConical className="w-3.5 h-3.5 text-emerald-300" />
+                      Itens ({totalConsumablesCount})
+                    </button>
+                  )}
+
+                  {/* Encerrar Turno */}
+                  <button
+                    type="button"
+                    disabled={isAnimating}
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onEndTurn();
+                    }}
+                    className="flex items-center gap-1.5 rounded-lg border border-amber-500/65 bg-amber-600 px-3 py-1.5 text-xs font-bold text-[#140e09] hover:bg-amber-500 disabled:opacity-40 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                    Encerrar Turno
+                  </button>
+                </>
+              ) : (
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0 px-2">
+                  <Bot className="w-4 h-4 shrink-0" />
+                  {isAutoCombat
+                    ? `IA comandando ${activeUnit.team === 'blue' ? 'Companhia Azul' : 'Hoste Vermelha'}...`
+                    : 'Turno do Adversário...'}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Right: Compact Collapse Control (Camera controls moved to dedicated bottom-right box) */}
+          <div className="flex items-center gap-1 border-l border-[#342619] pl-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                setCollapsed((c) => !c);
+              }}
+              title={collapsed ? 'Expandir Barra' : 'Recolher Barra'}
+              aria-label={collapsed ? 'Expandir Barra de Ações' : 'Recolher Barra de Ações'}
+              className="rounded border border-[#3a2b1d] bg-[#1b1511] p-1.5 text-[#d6cbb8] hover:text-amber-300 transition cursor-pointer"
+            >
+              {collapsed ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

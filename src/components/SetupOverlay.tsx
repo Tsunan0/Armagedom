@@ -11,6 +11,7 @@ import {
   EyeOff,
   Feather,
   Flame,
+  Layers,
   Mountain,
   Play,
   RefreshCw,
@@ -24,11 +25,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { APTITUDE_COMBAT_PROFILES } from '../game/classes';
 import { WEATHER_META } from '../game/elements';
 import { ARENA_DENSITY_META, ARENA_DENSITY_ORDER } from '../game/mapGenerator';
 import {
-  ALL_ARCHETYPE_ORDER,
   getArchetypeColorHex,
   getDefaultSubclassForFamily,
   isMonsterArchetype,
@@ -36,33 +35,37 @@ import {
   MONSTER_FAMILY_ORDER,
   MONSTER_SUBCLASSES,
 } from '../game/monsters';
+import { PROFESSION_DEFINITIONS, PROFESSION_ORDER } from '../game/professions';
+import { SKILL_TREES } from '../game/skillTree';
 import {
-  APTITUDE_DEFINITIONS,
-  APTITUDE_ORDER,
-  PROFICIENCY_CATEGORIES,
-  PROFICIENCY_ORDER,
-} from '../game/proficiencies';
-import {
-  AptitudeId,
   ArenaDensitySelection,
-  MapSize,
+  MapDimensions,
+  MapSizePreset,
   MetaProgressState,
+  ProfessionId,
   RunState,
+  TowerRecord,
+  TowerState,
   UnitClassId,
   WeatherType,
 } from '../game/types';
 
 interface SetupOverlayProps {
-  mapSize: MapSize;
+  mapSizePreset: MapSizePreset;
+  mapDimensions: MapDimensions;
   arenaDensity: ArenaDensitySelection;
+  arenaSpawnMode: 'standard' | 'scattered';
   weather: WeatherType;
   blueSlots: UnitClassId[];
   redSlots: UnitClassId[];
   muted: boolean;
   savedRun: RunState | null;
+  savedTower: TowerState | null;
+  towerRecord: TowerRecord;
   metaProgress: MetaProgressState;
-  onChangeMapSize: (size: MapSize) => void;
+  onChangeMapSizePreset: (preset: MapSizePreset) => void;
   onChangeArenaDensity: (density: ArenaDensitySelection) => void;
+  onChangeArenaSpawnMode: (mode: 'standard' | 'scattered') => void;
   onChangeWeather: (weather: WeatherType) => void;
   onRerollMap: () => void;
   onChangeTeamSize: (team: 'blue' | 'red', delta: number) => void;
@@ -74,30 +77,40 @@ interface SetupOverlayProps {
   onStartNewRun: () => void;
   onContinueRun: () => void;
   onAbandonRun: () => void;
+  onStartNewTower: () => void;
+  onContinueTower: () => void;
+  onAbandonTower: () => void;
   onOpenVillage: () => void;
   onToggleMute: () => void;
 }
 
-export const AptitudeIcon: React.FC<{ aptitude: AptitudeId; className?: string }> = ({
+export const AptitudeIcon: React.FC<{ aptitude: ProfessionId | string; className?: string }> = ({
   aptitude,
   className = 'w-4 h-4',
 }) => {
-  if (aptitude === 'vanguard') return <Shield className={className} />;
-  if (aptitude === 'scout') return <Crosshair className={className} />;
-  if (aptitude === 'sorcerer') return <Flame className={className} />;
-  if (aptitude === 'priest') return <Sparkles className={className} />;
+  if (aptitude === 'swordsman') return <Shield className={className} />;
+  if (aptitude === 'archer' || aptitude === 'gunslinger') return <Crosshair className={className} />;
+  if (aptitude === 'mage') return <Flame className={className} />;
+  if (aptitude === 'acolyte') return <Sparkles className={className} />;
+  if (aptitude === 'thief') return <Crosshair className={className} />;
+  if (aptitude === 'merchant') return <Compass className={className} />;
+  if (aptitude === 'taekwon') return <Swords className={className} />;
   return <Compass className={className} />;
 };
 
 export const ArchetypeIcon: React.FC<{
   classId: UnitClassId;
-  aptitude?: AptitudeId;
+  aptitude?: ProfessionId | string;
   className?: string;
 }> = ({ classId, aptitude, className = 'w-4 h-4' }) => {
   if (classId === 'combatant') {
     if (aptitude) return <AptitudeIcon aptitude={aptitude} className={className} />;
     return <Swords className={className} />;
   }
+  if (classId === 'campos_prontera') return <Droplets className={className} />;
+  if (classId === 'esgotos_catacumbas') return <Skull className={className} />;
+  if (classId === 'floresta_pantano') return <Mountain className={className} />;
+  if (classId === 'deserto_savana') return <Flame className={className} />;
   if (classId === 'goblin') return <Swords className={className} />;
   if (classId === 'orc_monster') return <Swords className={className} />;
   if (classId === 'skeleton') return <Skull className={className} />;
@@ -120,20 +133,25 @@ function getArchetypeQuickStats(classId: UnitClassId): string {
       .join(', ');
     return `${fam.subclasses.length} sub. · PV ~${defSub.maxHp} · RD ${defSub.physicalRd}/${defSub.magicRd} · Ações: ${skillNames}`;
   }
-  return 'Combatente livre (Aptidão, Raça, Armas e Proficiências editáveis a seguir)';
+  return 'Combatente Humano (Profissão da 1ª Classe, Armas e Árvore de Habilidades editáveis a seguir)';
 }
 
 export const SetupOverlay: React.FC<SetupOverlayProps> = ({
-  mapSize,
+  mapSizePreset,
+  mapDimensions,
   arenaDensity,
+  arenaSpawnMode,
   weather,
   blueSlots,
   redSlots,
   muted,
   savedRun,
+  savedTower,
+  towerRecord,
   metaProgress,
-  onChangeMapSize,
+  onChangeMapSizePreset,
   onChangeArenaDensity,
+  onChangeArenaSpawnMode,
   onChangeWeather,
   onRerollMap,
   onChangeTeamSize,
@@ -145,6 +163,9 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
   onStartNewRun,
   onContinueRun,
   onAbandonRun,
+  onStartNewTower,
+  onContinueTower,
+  onAbandonTower,
   onOpenVillage,
   onToggleMute,
 }) => {
@@ -161,7 +182,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
       <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4">
         <div className="pointer-events-auto self-center flex items-center gap-3 rounded-lg border border-[#4a3723] bg-[#14100d]/95 px-4 py-2 shadow-xl">
           <span className="text-xs font-medium text-[#d6cbb8]">
-            Arena {mapSize}x{mapSize} · Campo: {ARENA_DENSITY_META[arenaDensity].name} · Botão direito arrasta · Q/E gira · C centraliza
+            Arena {mapDimensions.width}×{mapDimensions.height} · Campo: {ARENA_DENSITY_META[arenaDensity].name} · Botão direito arrasta · Q/E gira · C centraliza
           </span>
           <button
             onClick={onRerollMap}
@@ -240,7 +261,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                     : 'text-[#b7ab98] hover:text-[#f4efe6]'
                 }`}
               >
-                Proficiências (8)
+                Profissões &amp; Habilidades (8)
               </button>
               <button
                 onClick={() => setTab('bestiary')}
@@ -341,29 +362,96 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
               </div>
             </div>
 
+            {/* Torre Infinita · Modo Endless ("Subir a Torre") */}
+            <div className="rounded-xl border border-indigo-500/45 bg-[#15131c] p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-[240px] flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Layers className="w-4 h-4 text-indigo-300 shrink-0" />
+                  <span className="font-display text-sm font-bold tracking-wide text-indigo-200">
+                    Torre Infinita · Modo Endless
+                  </span>
+                  {towerRecord.highestFloorCleared > 0 && (
+                    <span className="text-[11px] font-mono font-semibold text-indigo-300/90 tabular-nums">
+                      Recorde: Andar {towerRecord.highestFloorCleared} vencido ({towerRecord.totalBossesDefeated} chefes)
+                    </span>
+                  )}
+                </div>
+                {savedTower && savedTower.active && !savedTower.failed ? (
+                  <p className="text-xs text-[#d6cbb8]">
+                    Escalada em curso: <strong className="text-indigo-300">Andar {savedTower.floor}</strong> · {savedTower.roster.length} heróis vivos ({savedTower.fallenHeroes.length} caídos) · {savedTower.gold} Ouro · {savedTower.potions} Poções{savedTower.pauseActive ? ' · Pausa de Mercador/Ferreiro ativa' : ''}.
+                  </p>
+                ) : (
+                  <p className="text-xs text-[#b7ab98]">
+                    Inicia automaticamente com 3 heróis aleatórios (profissões, equipamentos e habilidades sorteados) e dificuldade inicial calibrada ao grupo, com salas procedurais, posições aleatórias, morte permanente (permadeath), PV persistente, XP compartilhado com a reserva, recrutas periódicos e pausas de Mercador/Ferreiro a cada 3 andares (Chefe a cada 5).
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {savedTower && savedTower.active && !savedTower.failed ? (
+                  <>
+                    <button
+                      onClick={onContinueTower}
+                      className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-bold text-[#0e0c18] hover:bg-indigo-400 transition cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      {savedTower.awaitingSummary
+                        ? `Resumo do Andar ${savedTower.floor - 1}`
+                        : `Continuar Andar ${savedTower.floor}`}
+                    </button>
+                    <button
+                      onClick={onAbandonTower}
+                      title="Abandonar escalada salva da Torre"
+                      className="flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/30 px-2.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-900/40 transition cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Abandonar
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={onStartNewTower}
+                    className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-2 text-xs font-bold text-[#0e0c18] hover:bg-indigo-400 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    Subir a Torre
+                  </button>
+                )}
+              </div>
+            </div>
+
             {/* Map Size, Field Density & Procedural Generator */}
             <div className="rounded-lg border border-[#3a2b1d] bg-[#18130f]/90 p-3.5 space-y-3">
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
                 <div className="md:col-span-5">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#b7ab98] mb-2">
-                    Tamanho da Arena
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#b7ab98]">
+                      Tamanho da Arena
+                    </span>
+                    <span className="text-[11px] font-mono font-semibold text-amber-300 tabular-nums">
+                      Atual: {mapDimensions.width} × {mapDimensions.height}
+                    </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {([9, 14] as MapSize[]).map((sz) => (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['procedural', 9, 14] as MapSizePreset[]).map((preset) => (
                       <button
-                        key={sz}
-                        onClick={() => onChangeMapSize(sz)}
-                        className={`rounded-lg border px-3 py-2 text-left transition cursor-pointer ${
-                          mapSize === sz
+                        key={String(preset)}
+                        onClick={() => onChangeMapSizePreset(preset)}
+                        className={`rounded-lg border px-2.5 py-2 text-left transition cursor-pointer ${
+                          mapSizePreset === preset
                             ? 'border-amber-500 bg-amber-600/15 text-[#f7f1e3]'
                             : 'border-[#3a2b1d] bg-[#100d0b] text-[#b7ab98] hover:border-[#5e4730]'
                         }`}
                       >
-                        <div className="text-sm font-bold font-mono tabular-nums">
-                          {sz} x {sz}
+                        <div className="text-xs font-bold font-mono tabular-nums whitespace-nowrap">
+                          {preset === 'procedural' ? 'Procedural' : `${preset} × ${preset}`}
                         </div>
-                        <div className="text-[11px] text-[#9f917c]">
-                          {sz === 9 ? 'Escaramuça Rápida' : 'Arena Ampla'}
+                        <div className="text-[10px] text-[#9f917c] truncate">
+                          {preset === 'procedural'
+                            ? 'Retangular Auto'
+                            : preset === 9
+                              ? 'Escaramuça'
+                              : 'Arena Ampla'}
                         </div>
                       </button>
                     ))}
@@ -408,13 +496,39 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                   </select>
                 </div>
 
-                <div className="md:col-span-3 flex flex-col justify-end">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#b7ab98] mb-2">
-                    Terreno Procedural
+                <div className="md:col-span-3 flex flex-col justify-end gap-2">
+                  <div>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#b7ab98] mb-1.5">
+                      Posicionamento
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 rounded-lg border border-[#3a2b1d] bg-[#100d0b] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => onChangeArenaSpawnMode('standard')}
+                        className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer whitespace-nowrap ${
+                          arenaSpawnMode === 'standard'
+                            ? 'bg-amber-600 text-[#140e09]'
+                            : 'text-[#b7ab98] hover:text-[#f4efe6]'
+                        }`}
+                      >
+                        Padrão
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeArenaSpawnMode('scattered')}
+                        className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer whitespace-nowrap ${
+                          arenaSpawnMode === 'scattered'
+                            ? 'bg-amber-600 text-[#140e09]'
+                            : 'text-[#b7ab98] hover:text-[#f4efe6]'
+                        }`}
+                      >
+                        Aleatório
+                      </button>
+                    </div>
                   </div>
                   <button
                     onClick={onRerollMap}
-                    className="flex items-center justify-center gap-2 rounded-lg border border-amber-600/45 bg-[#241b13] px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-[#302418] transition cursor-pointer whitespace-nowrap shrink-0"
+                    className="flex items-center justify-center gap-2 rounded-lg border border-amber-600/45 bg-[#241b13] px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-[#302418] transition cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     Gerar Novo Mapa
@@ -538,9 +652,9 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                                   }
                                   className="w-full rounded border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1 text-xs font-semibold text-[#f4efe6] cursor-pointer"
                                 >
-                                  <optgroup label="Herói / Combatente (Sem Classe Fixa)">
+                                  <optgroup label="Herói / Combatente (1ª Classe)">
                                     <option value="combatant">
-                                      Combatente (Livre: Raça, Aptidão &amp; Armas)
+                                      Combatente Humano (Profissão, Armas &amp; Habilidades)
                                     </option>
                                   </optgroup>
                                   <optgroup label="Bestiário (Criaturas)">
@@ -574,7 +688,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
               <div className="flex flex-wrap items-center gap-2 ml-auto">
                 <button
                   onClick={onRandomCombat}
-                  title="Gera times equilibrados, armas coerentes e posições aleatórias na arena"
+                  title="Gera times equilibrados com níveis sorteados, pontos de habilidade distribuídos, armas coerentes e posições aleatórias"
                   className="flex items-center gap-2 rounded-lg border border-amber-600/55 bg-[#241b13] px-4 py-2.5 text-sm font-bold text-amber-300 shadow-lg hover:bg-[#312418] transition cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Shuffle className="w-4 h-4" />
@@ -603,92 +717,61 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
 
         {tab === 'proficiencies' && (
           <div className="p-5 space-y-5 max-h-[78vh] overflow-y-auto tactical-scroll">
-            {/* 5 Innate Aptitudes */}
             <div className="space-y-2.5">
               <h2 className="font-display text-sm font-bold tracking-wider uppercase text-amber-300">
-                Aptidões Inatas (Bônus de XP sem Trava de Classe)
+                Profissões da 1ª Classe &amp; Árvores de Habilidades
               </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                {APTITUDE_ORDER.map((aid) => {
-                  const apt = APTITUDE_DEFINITIONS[aid];
-                  const profile = APTITUDE_COMBAT_PROFILES[aid];
-                  return (
-                    <div
-                      key={aid}
-                      className="rounded-lg border border-[#3a2b1d] bg-[#18130f] p-3 space-y-1.5 text-xs"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span style={{ color: apt.colorHex }}>
-                          <AptitudeIcon aptitude={aid} className="w-4 h-4" />
-                        </span>
-                        <span className="font-display font-bold text-[#f4efe6]">{apt.name}</span>
-                      </div>
-                      <div className="text-[11px] font-semibold text-amber-300">
-                        {apt.roleBadge}
-                      </div>
-                      <div className="text-[10px] font-mono text-[#9f917c] tabular-nums">
-                        PV {profile.baseHp + profile.baseAttributes.VIG * 6} · PM{' '}
-                        {profile.basePm + profile.baseAttributes.INT * 2} · +
-                        {Math.round((apt.xpMultiplier - 1) * 100)}% XP
-                      </div>
-                      <p className="text-[11px] text-[#b7ab98] leading-snug">
-                        {apt.description}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* All 8 Proficiency Trees */}
-            <div className="space-y-2.5">
-              <h2 className="font-display text-sm font-bold tracking-wider uppercase text-amber-300">
-                As 8 Árvores de Proficiência (Níveis 1 a 5 &amp; Bifurcações A/B)
-              </h2>
+              <p className="text-xs text-[#b7ab98]">
+                Todo combatente inicia no Nv 1 com 1 Ponto de Habilidade e ganha +1 ponto por nível para distribuir livremente respeitando os pré-requisitos da profissão.
+              </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {PROFICIENCY_ORDER.map((catId) => {
-                  const cat = PROFICIENCY_CATEGORIES[catId];
+                {PROFESSION_ORDER.map((pid) => {
+                  const prof = PROFESSION_DEFINITIONS[pid];
+                  const tree = SKILL_TREES[pid] ?? [];
                   return (
                     <div
-                      key={catId}
-                      className="rounded-xl border border-[#3a2b1d] bg-[#17120e] p-4 space-y-2.5 text-xs"
+                      key={pid}
+                      className="rounded-xl border border-[#3a2b1d] bg-[#18130f] p-4 space-y-2.5 text-xs"
                     >
-                      <div className="flex items-center justify-between gap-2 border-b border-[#2e2217] pb-2">
-                        <div>
-                          <h3 className="font-display text-sm font-bold text-[#f7f1e3]">
-                            {cat.name}
-                          </h3>
-                          <p className="text-[11px] text-[#9f917c]">
-                            Atributos: {cat.keyStats} · Empunhadura: {cat.wieldingSummary} · {cat.tacticalFocus}
-                          </p>
+                      <div className="flex items-start justify-between gap-2 border-b border-[#2e2217] pb-2">
+                        <div className="flex items-center gap-2">
+                          <span style={{ color: prof.colorHex }}>
+                            <AptitudeIcon aptitude={pid} className="w-4 h-4" />
+                          </span>
+                          <div>
+                            <div className="font-display text-sm font-bold text-[#f4efe6]">
+                              {prof.name}
+                            </div>
+                            <div className="text-[11px] font-semibold text-amber-300">
+                              {prof.roleBadge}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right font-mono text-[10px] text-[#cbbfa9] tabular-nums">
+                          <div>
+                            PV {prof.baseHp + prof.baseAttributes.VIG * 6} · PM {prof.basePm}
+                          </div>
+                          <div className="text-[#9f917c]">
+                            FOR {prof.baseAttributes.FOR} DEX {prof.baseAttributes.DEX} AGI {prof.baseAttributes.AGI} INT {prof.baseAttributes.INT} VIG {prof.baseAttributes.VIG}
+                          </div>
                         </div>
                       </div>
 
-                      <div className="space-y-1 text-[11px]">
-                        <div className="text-[#d6cbb8]">
-                          <strong className="text-amber-300">Nv 1:</strong>{' '}
-                          {cat.level1Skills.map((s) => s.name).join(' / ')}
-                        </div>
-                        <div className="text-[#d6cbb8]">
-                          <strong className="text-amber-300">Nv 2:</strong> {cat.level2Skill.name} —{' '}
-                          <span className="text-[#9f917c]">{cat.level2Skill.description}</span>
-                        </div>
+                      <p className="text-[11px] text-[#b7ab98] leading-snug">
+                        {prof.description}
+                      </p>
+                      <div className="text-[10px] font-medium text-sky-300/90">
+                        Armas: {prof.weaponRuleSummary}
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                        {([cat.branchA, cat.branchB] as const).map((br) => (
-                          <div
-                            key={br.id}
-                            className="rounded-lg border border-[#36281b] bg-[#110d0a] p-2.5 space-y-1 text-[11px]"
-                          >
-                            <div className="font-bold text-amber-300">
-                              Ramo {br.id}: {br.name}
-                            </div>
-                            <div className="text-[#e7ded0]">Nv 3: {br.level3Skill.name}</div>
-                            <div className="text-emerald-300/90 text-[10px]">
-                              Nv 4 Passiva: {br.level4PassiveName}
-                            </div>
-                            <div className="text-sky-300">Nv 5: {br.level5Skill.name}</div>
+                      <div className="space-y-1 border-t border-[#2b2016] pt-2">
+                        {tree.map((node) => (
+                          <div key={node.id} className="text-[11px] text-[#d6cbb8]">
+                            <span className="font-semibold text-amber-200">{node.name}</span>{' '}
+                            <span className="font-mono text-[10px] text-[#9f917c]">
+                              ({node.kind === 'passive' ? 'Passiva' : `${node.paCost ?? 1}PA`}, máx Nv{node.maxLevel})
+                            </span>
+                            <span className="text-[#9f917c]"> — {node.summary}</span>
                           </div>
                         ))}
                       </div>
@@ -735,7 +818,15 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                           className="rounded-md border border-[#322519] bg-[#110d0a] p-2.5 space-y-1 text-[11px]"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-[#f4efe6]">{sub.name}</span>
+                            <span className="font-bold text-[#f4efe6]">
+                              {sub.name}
+                              {sub.bestiaryLevel ? (
+                                <span className="ml-1.5 text-[10px] font-mono font-normal text-[#b7ab98]">
+                                  Nv {sub.bestiaryLevel}
+                                  {sub.monsterRace ? ` · ${sub.monsterRace}` : ''}
+                                </span>
+                              ) : null}
+                            </span>
                             <span className="text-[10px] font-semibold text-amber-300">
                               {sub.element}
                             </span>
@@ -744,12 +835,18 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                             PV {sub.maxHp} · PM {sub.maxPm} · RD {sub.physicalRd}/{sub.magicRd} · DC{' '}
                             {sub.attackDc} · ESQ +{sub.baseFlee} · Desloc {sub.speed}
                           </div>
+                          {sub.passives && sub.passives.length > 0 && (
+                            <div className="text-[10px] text-emerald-300/90">
+                              <span className="font-semibold">Passivas:</span> {sub.passives.join(' · ')}
+                            </div>
+                          )}
                           {sub.skills
                             .filter((s) => s.id !== 'dodge')
                             .map((sk) => (
                               <div key={sk.id} className="text-[10px] text-[#d6cbb8]">
                                 <span className="font-semibold text-amber-300">{sk.name}</span> ({sk.paCost} PA
-                                {sk.pmCost > 0 ? ` · ${sk.pmCost} PM` : ''}): {sk.description}
+                                {sk.pmCost > 0 ? ` · ${sk.pmCost} PM` : ''}
+                                {sk.cooldown > 0 ? ` · CD ${sk.cooldown}r` : ''}): {sk.description}
                               </div>
                             ))}
                         </div>

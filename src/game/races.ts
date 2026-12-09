@@ -1,4 +1,5 @@
-import { AptitudeId, AttributeKey, PrimaryAttributes, RaceId } from './types';
+import { AttributeKey, PrimaryAttributes, RaceId } from './types';
+import { ProfessionId } from './professions';
 
 export interface RaceDefinition {
   id: RaceId;
@@ -15,7 +16,6 @@ export interface RaceDefinition {
   knockbackImmune: boolean;
   canPassThroughEnemies: boolean;
   ignoresDimLight: boolean;
-  preferredAptitudes: AptitudeId[];
 }
 
 export const RACE_DEFINITIONS: Record<RaceId, RaceDefinition> = {
@@ -25,17 +25,16 @@ export const RACE_DEFINITIONS: Record<RaceId, RaceDefinition> = {
     shortTag: 'HUM',
     attrMods: {},
     attrSummary: '+1 em 2 Atributos à escolha',
-    passiveName: 'Adaptação Tática',
+    passiveName: 'Versatilidade Humana',
     passiveDesc:
-      'Inicia a 1ª rodada de todo combate com +1 PA adicional (3 PA no 1º turno).',
+      'Versatilidade nata de treinamento: escolhe +1 em dois atributos primários à sua escolha.',
     speedBonus: 0,
     physicalRdBonus: 0,
     fleeBonus: 0,
-    firstRoundPaBonus: 1,
+    firstRoundPaBonus: 0,
     knockbackImmune: false,
     canPassThroughEnemies: false,
     ignoresDimLight: false,
-    preferredAptitudes: ['vanguard', 'scout', 'sorcerer', 'priest', 'balanced'],
   },
   elf: {
     id: 'elf',
@@ -53,7 +52,6 @@ export const RACE_DEFINITIONS: Record<RaceId, RaceDefinition> = {
     knockbackImmune: false,
     canPassThroughEnemies: false,
     ignoresDimLight: true,
-    preferredAptitudes: ['scout', 'sorcerer', 'priest'],
   },
   dwarf: {
     id: 'dwarf',
@@ -71,7 +69,6 @@ export const RACE_DEFINITIONS: Record<RaceId, RaceDefinition> = {
     knockbackImmune: true,
     canPassThroughEnemies: false,
     ignoresDimLight: false,
-    preferredAptitudes: ['vanguard', 'priest'],
   },
   orc: {
     id: 'orc',
@@ -89,7 +86,6 @@ export const RACE_DEFINITIONS: Record<RaceId, RaceDefinition> = {
     knockbackImmune: false,
     canPassThroughEnemies: false,
     ignoresDimLight: false,
-    preferredAptitudes: ['vanguard', 'scout'],
   },
   gnome: {
     id: 'gnome',
@@ -107,7 +103,6 @@ export const RACE_DEFINITIONS: Record<RaceId, RaceDefinition> = {
     knockbackImmune: false,
     canPassThroughEnemies: true,
     ignoresDimLight: false,
-    preferredAptitudes: ['sorcerer', 'priest', 'scout'],
   },
 };
 
@@ -115,20 +110,19 @@ export const RACE_ORDER: RaceId[] = ['human', 'elf', 'dwarf', 'orc', 'gnome'];
 
 export const ATTRIBUTE_KEYS: AttributeKey[] = ['FOR', 'DEX', 'AGI', 'INT', 'VIG'];
 
-export function getDefaultHumanAttrsForAptitude(
-  aptitude: AptitudeId,
+export function getDefaultHumanAttrsForProfession(
+  profession: any,
 ): [AttributeKey, AttributeKey] {
-  if (aptitude === 'vanguard') return ['FOR', 'VIG'];
-  if (aptitude === 'scout') return ['DEX', 'AGI'];
-  if (aptitude === 'sorcerer') return ['INT', 'DEX'];
-  if (aptitude === 'priest') return ['INT', 'VIG'];
+  if (profession === 'swordsman' || profession === 'merchant') return ['FOR', 'VIG'];
+  if (profession === 'archer' || profession === 'gunslinger') return ['DEX', 'AGI'];
+  if (profession === 'thief' || profession === 'taekwon') return ['AGI', 'DEX'];
+  if (profession === 'mage') return ['INT', 'DEX'];
+  if (profession === 'acolyte') return ['INT', 'VIG'];
   return ['FOR', 'DEX'];
 }
 
-export function getDefaultRaceForAptitude(aptitude: AptitudeId): RaceId {
-  if (aptitude === 'vanguard') return 'dwarf';
-  if (aptitude === 'scout') return 'elf';
-  if (aptitude === 'sorcerer') return 'gnome';
-  if (aptitude === 'priest') return 'human';
+export const getDefaultHumanAttrsForAptitude = getDefaultHumanAttrsForProfession;
+
+export function getDefaultRaceForAptitude(_apt?: any): RaceId {
   return 'human';
 }

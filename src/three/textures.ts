@@ -13,6 +13,7 @@ export interface ProceduralTextures {
   floorDark: THREE.CanvasTexture;
   biomeFloors: Record<ArenaBiome, FloorTextureQuad>;
   frozenWater: THREE.CanvasTexture;
+  forestVines: THREE.CanvasTexture;
   moltenLava: THREE.CanvasTexture;
   barkWood: THREE.CanvasTexture;
   mossyStone: THREE.CanvasTexture;
@@ -468,6 +469,108 @@ function createHayStrawTexture(maxAniso: number): THREE.CanvasTexture {
   return finalizeColorTexture(canvas, maxAniso);
 }
 
+function createForestVinesTexture(maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0x2f6a31b9);
+
+  // Deep mossy forest floor base
+  ctx.fillStyle = '#1f3b1e';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Organic soil & moss blotches
+  for (let i = 0; i < 60; i++) {
+    const x = rng() * 256;
+    const y = rng() * 256;
+    const r = 14 + rng() * 34;
+    const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
+    const tone =
+      rng() > 0.45 ? 'rgba(54, 108, 42, 0.45)' : 'rgba(28, 46, 22, 0.52)';
+    grad.addColorStop(0, tone);
+    grad.addColorStop(1, 'rgba(31, 59, 30, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Thick tall grass tufts
+  for (let i = 0; i < 240; i++) {
+    const x = rng() * 256;
+    const y = rng() * 256;
+    const len = 8 + rng() * 16;
+    const angle = -Math.PI / 2 + (rng() - 0.5) * 1.1;
+    ctx.strokeStyle =
+      rng() > 0.5 ? 'rgba(101, 163, 45, 0.55)' : 'rgba(63, 122, 46, 0.52)';
+    ctx.lineWidth = 1.4 + rng() * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
+    ctx.stroke();
+  }
+
+  // Intertwined creeping vines (cipós) crossing the tile
+  for (let v = 0; v < 12; v++) {
+    const vertical = v % 2 === 0;
+    const startX = vertical ? 16 + rng() * 224 : 0;
+    const startY = vertical ? 0 : 16 + rng() * 224;
+    const endX = vertical ? startX + (rng() - 0.5) * 80 : 256;
+    const endY = vertical ? 256 : startY + (rng() - 0.5) * 80;
+    const cp1x = (startX + endX) * 0.33 + (rng() - 0.5) * 70;
+    const cp1y = (startY + endY) * 0.33 + (rng() - 0.5) * 70;
+    const cp2x = (startX + endX) * 0.66 + (rng() - 0.5) * 70;
+    const cp2y = (startY + endY) * 0.66 + (rng() - 0.5) * 70;
+
+    // Vine shadow
+    ctx.strokeStyle = 'rgba(12, 26, 12, 0.68)';
+    ctx.lineWidth = 6.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(startX + 2, startY + 2);
+    ctx.bezierCurveTo(cp1x + 2, cp1y + 2, cp2x + 2, cp2y + 2, endX + 2, endY + 2);
+    ctx.stroke();
+
+    // Vine stem
+    ctx.strokeStyle = v % 3 === 0 ? '#4d7c0f' : '#3f6212';
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, endX, endY);
+    ctx.stroke();
+
+    // Vine highlight
+    ctx.strokeStyle = 'rgba(163, 230, 53, 0.45)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(startX - 1, startY - 1);
+    ctx.bezierCurveTo(cp1x - 1, cp1y - 1, cp2x - 1, cp2y - 1, endX - 1, endY - 1);
+    ctx.stroke();
+  }
+
+  // Leaf clusters & thorns along the vines
+  for (let l = 0; l < 64; l++) {
+    const lx = 12 + rng() * 232;
+    const ly = 12 + rng() * 232;
+    const rot = rng() * Math.PI * 2;
+    const rx = 4.5 + rng() * 4;
+    const ry = 2.2 + rng() * 2;
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(rot);
+    ctx.fillStyle = rng() > 0.4 ? '#65a30d' : '#4d7c0f';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Subtle tile border framing
+  ctx.strokeStyle = 'rgba(20, 42, 18, 0.65)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(2.5, 2.5, 251, 251);
+
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
 export function createProceduralTextures(renderer: THREE.WebGLRenderer): ProceduralTextures {
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
@@ -515,6 +618,7 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   };
 
   const frozenWater = createFrozenWaterTexture(maxAniso);
+  const forestVines = createForestVinesTexture(maxAniso);
   const moltenLava = createMoltenLavaTexture(maxAniso);
   const barkWood = createBarkTexture(maxAniso);
   const mossyStone = createMossyStoneTexture(maxAniso);
@@ -530,6 +634,7 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     floorDark: defaultQuad[2],
     biomeFloors,
     frozenWater,
+    forestVines,
     moltenLava,
     barkWood,
     mossyStone,
@@ -542,6 +647,7 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     dispose: () => {
       Object.values(biomeFloors).forEach((quad) => quad.forEach((t) => t.dispose()));
       frozenWater.dispose();
+      forestVines.dispose();
       moltenLava.dispose();
       barkWood.dispose();
       mossyStone.dispose();

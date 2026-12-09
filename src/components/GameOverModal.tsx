@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Building2,
+  Layers,
   RefreshCw,
   RotateCcw,
   Settings2,
@@ -9,36 +10,51 @@ import {
   Trophy,
 } from 'lucide-react';
 import { calculateGloryShardsFromStats } from '../game/metaProgression';
-import { MatchStats, RunState, Team } from '../game/types';
+import { PROFESSION_DEFINITIONS } from '../game/professions';
+import { MatchStats, RunState, Team, TowerRecord, TowerState } from '../game/types';
 import { PartySummaryPanel } from './PartySummaryPanel';
 
 interface GameOverModalProps {
   winner: Team;
   stats: MatchStats;
   runState?: RunState | null;
+  towerState?: TowerState | null;
+  towerRecord?: TowerRecord | null;
   onRematchSameMap: () => void;
   onRematchNewMap: () => void;
   onBackToSetup: () => void;
   onOpenVillage?: () => void;
   onStartFreshRun?: () => void;
+  onRewindToCheckpoint?: () => void;
+  onAbandonWithLegacy?: () => void;
+  onStartFreshTower?: () => void;
+  onContinueTowerReserve?: () => void;
 }
 
 export const GameOverModal: React.FC<GameOverModalProps> = ({
   winner,
   stats,
   runState,
+  towerState,
+  towerRecord,
   onRematchSameMap,
   onRematchNewMap,
   onBackToSetup,
   onOpenVillage,
   onStartFreshRun,
+  onRewindToCheckpoint,
+  onAbandonWithLegacy,
+  onStartFreshTower,
+  onContinueTowerReserve,
 }) => {
   const blueWon = winner === 'blue';
-  const isAct1Run = Boolean(runState);
-  const isRunCompleted = Boolean(runState?.completedRun && blueWon);
+  const isTowerEnd = Boolean(towerState?.failed);
+  const isTowerReserveSurvive = Boolean(towerState && !towerState.failed && !blueWon);
+  const isAct1Run = Boolean(runState && !isTowerEnd && !isTowerReserveSurvive);
+  const isRunCompleted = Boolean(runState?.completedRun && blueWon && !isTowerEnd && !isTowerReserveSurvive);
   const isRunDefeat = Boolean(isAct1Run && !blueWon);
 
-  const act1Stats = runState?.act1Stats;
+  const act1Stats = isAct1Run ? runState?.act1Stats : undefined;
   const gloryEarned = act1Stats ? calculateGloryShardsFromStats(act1Stats) : 0;
 
   return (
@@ -47,30 +63,71 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         <div className="flex flex-col items-center text-center space-y-2">
           <div
             className={`flex h-14 w-14 items-center justify-center rounded-full border ${
-              blueWon
-                ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
-                : 'border-rose-500/50 bg-rose-500/15 text-rose-400'
+              isTowerEnd
+                ? 'border-indigo-400/50 bg-indigo-500/15 text-indigo-300'
+                : blueWon
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                  : 'border-rose-500/50 bg-rose-500/15 text-rose-400'
             }`}
           >
-            {blueWon ? <Trophy className="w-7 h-7" /> : <Skull className="w-7 h-7" />}
+            {isTowerEnd ? (
+              <Layers className="w-7 h-7" />
+            ) : blueWon ? (
+              <Trophy className="w-7 h-7" />
+            ) : (
+              <Skull className="w-7 h-7" />
+            )}
           </div>
           <h2 className="font-display text-xl font-bold tracking-wide text-[#f7f1e3]">
-            {isRunCompleted
-              ? 'Ato 1 Conquistado!'
-              : isRunDefeat
-                ? 'Companhia Dizimada — Fim da Expedição'
-                : blueWon
-                  ? 'Vitória da Companhia Azul!'
-                  : 'Derrota — Vitória da Hoste Vermelha'}
+            {isTowerEnd
+              ? `Fim da Escalada — Torre Infinita (Andar ${towerState?.floor ?? 1})`
+              : isTowerReserveSurvive
+                ? `Esquadrão Abatido no Andar ${towerState?.floor ?? 1} — Reserva Sobreviveu`
+                : isRunCompleted
+                  ? 'Ato 1 Conquistado!'
+                  : isRunDefeat
+                    ? 'Companhia Dizimada — Fim da Expedição'
+                    : blueWon
+                      ? 'Vitória da Companhia Azul!'
+                      : 'Derrota — Vitória da Hoste Vermelha'}
           </h2>
           <p className="text-xs text-[#b7ab98]">
-            {isRunCompleted
-              ? `Você conquistou todos os 4 Distritos (${act1Stats?.arenasCompleted ?? 24}/24 Arenas) e superou os Mini-Chefes do Ato 1 em ${stats.rounds} rodadas finais!`
-              : isRunDefeat
-                ? 'Todos os heróis escalados tombaram em combate. Os Fragmentos de Glória conquistados foram salvos na Vila.'
-                : `Combate concluído em ${stats.rounds} rodada${stats.rounds > 1 ? 's' : ''}.`}
+            {isTowerEnd && towerState
+              ? `Todos os heróis vivos tombaram no Andar ${towerState.floor}. Andares conquistados nesta escalada: ${towerState.highestFloorCleared} · Chefes derrotados: ${towerState.bossesDefeated}${towerRecord ? ` · Recorde histórico: Andar ${towerRecord.highestFloorCleared}` : ''}.`
+              : isTowerReserveSurvive && towerState
+                ? `Os heróis que lutaram neste andar morreram permanentemente, mas ${towerState.roster.length} sobrevivente(s) na reserva podem tentar o Andar ${towerState.floor} novamente.`
+                : isRunCompleted
+                  ? `Você conquistou todos os 4 Distritos (${act1Stats?.arenasCompleted ?? 24}/24 Arenas) e superou os Mini-Chefes do Ato 1 em ${stats.rounds} rodadas finais!`
+                  : isRunDefeat
+                    ? 'Todos os heróis escalados tombaram em combate. Os Fragmentos de Glória conquistados foram salvos na Vila.'
+                    : `Combate concluído em ${stats.rounds} rodada${stats.rounds > 1 ? 's' : ''}.`}
           </p>
         </div>
+
+        {/* Endless Tower Fallen Memorial */}
+        {isTowerEnd && towerState && towerState.fallenHeroes.length > 0 && (
+          <div className="rounded-lg border border-rose-500/35 bg-rose-950/20 p-3.5 space-y-2 text-xs">
+            <div className="font-bold text-rose-200 flex items-center gap-1.5">
+              <Skull className="w-4 h-4 text-rose-400" />
+              Memorial da Escalada ({towerState.fallenHeroes.length} Heróis Caídos)
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {towerState.fallenHeroes.map((f) => (
+                <div
+                  key={f.draftId}
+                  className="flex items-center justify-between rounded bg-[#181012] px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="font-semibold text-rose-100 truncate">
+                    {f.label} ({PROFESSION_DEFINITIONS[f.profession]?.name ?? f.profession} Nv {f.level})
+                  </span>
+                  <span className="font-mono text-rose-400 shrink-0 tabular-nums">
+                    Andar {f.floorDied}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Glory Shards Breakdown for Act 1 Run End */}
         {act1Stats && (isRunCompleted || isRunDefeat) && (
@@ -139,8 +196,65 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         <PartySummaryPanel stats={stats} />
 
         <div className="flex flex-col gap-2">
-          {(isRunCompleted || isRunDefeat) ? (
+          {isTowerEnd ? (
+            onStartFreshTower && (
+              <button
+                onClick={onStartFreshTower}
+                className="flex items-center justify-center gap-2 rounded-lg bg-indigo-500 px-4 py-2.5 text-sm font-bold text-[#0e0c18] hover:bg-indigo-400 transition cursor-pointer"
+              >
+                <Layers className="w-4 h-4" />
+                Iniciar Nova Escalada na Torre
+              </button>
+            )
+          ) : isTowerReserveSurvive ? (
+            onContinueTowerReserve && (
+              <button
+                onClick={onContinueTowerReserve}
+                className="flex items-center justify-center gap-2 rounded-lg bg-indigo-500 px-4 py-2.5 text-sm font-bold text-[#0e0c18] hover:bg-indigo-400 transition cursor-pointer"
+              >
+                <Layers className="w-4 h-4" />
+                Voltar à Torre com a Reserva ({towerState?.roster.length ?? 0} vivos)
+              </button>
+            )
+          ) : (isRunCompleted || isRunDefeat) ? (
             <>
+              {isRunDefeat && runState?.campaignMode && (
+                <div className="rounded-xl border border-amber-500/45 bg-[#1b1410] p-4 space-y-2.5 text-left">
+                  <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                    Escolha o Destino da Companhia
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {runState.actCheckpoint && onRewindToCheckpoint && (
+                      <button
+                        onClick={onRewindToCheckpoint}
+                        className="flex flex-col items-start gap-1 rounded-lg border border-sky-400/60 bg-sky-950/40 p-3 text-left hover:bg-sky-900/50 transition cursor-pointer"
+                      >
+                        <span className="flex items-center gap-1.5 text-xs font-bold text-sky-200">
+                          <Sparkles className="w-4 h-4 text-sky-300 shrink-0" />
+                          Coração de Ymir — Rebobinar Destino
+                        </span>
+                        <span className="text-[11px] text-[#c5d7e6] leading-snug">
+                          Restaura o Checkpoint do Ato {runState.actCheckpoint.actId} ({runState.actCheckpoint.savedAtLabel}) mantendo o time e os itens salvos no ponto de partida.
+                        </span>
+                      </button>
+                    )}
+                    {onAbandonWithLegacy && (
+                      <button
+                        onClick={onAbandonWithLegacy}
+                        className="flex flex-col items-start gap-1 rounded-lg border border-amber-500/60 bg-amber-950/35 p-3 text-left hover:bg-amber-900/45 transition cursor-pointer"
+                      >
+                        <span className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
+                          <RefreshCw className="w-4 h-4 text-amber-300 shrink-0" />
+                          Guilda de Prontera — Deixar Herança
+                        </span>
+                        <span className="text-[11px] text-[#dfd1bc] leading-snug">
+                          Encerra esta run e envia todos os equipamentos e itens das mochilas como Herança da Geração Anterior para a próxima equipe no Ponto 0.
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               {onOpenVillage && (
                 <button
                   onClick={onOpenVillage}
@@ -150,7 +264,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                   Ir para a Vila dos Fragmentos de Glória
                 </button>
               )}
-              {onStartFreshRun && (
+              {onStartFreshRun && !runState?.campaignMode && (
                 <button
                   onClick={onStartFreshRun}
                   className="flex items-center justify-center gap-2 rounded-lg border border-amber-600/45 bg-[#241b13] px-4 py-2 text-xs font-bold text-amber-300 hover:bg-[#312418] transition cursor-pointer"

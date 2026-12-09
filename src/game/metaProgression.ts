@@ -32,25 +32,25 @@ export const VILLAGE_BUILDINGS: Record<VillageBuildingId, VillageBuildingDef> = 
   mercenaryTavern: {
     id: 'mercenaryTavern',
     name: 'Taverna dos Mercenários',
-    subtitle: 'Desbloqueia Raças e Aptidões Raras na Reserva',
+    subtitle: 'Atrai Veteranos e Descontos de Recrutamento na Reserva',
     maxLevel: 3,
     costs: [40, 80, 130],
     levelDescriptions: [
-      'Nv 1: Desbloqueia Elfo e Gnomo na rolagem inicial e contratações.',
-      'Nv 2: Chance de heróis nascerem com Aptidão Rara (+40% XP em vez de +30%).',
-      'Nv 3: Reduz custo de contratação no Acampamento em 20% e inicia com +10 Ouro.',
+      'Nv 1: Novos recrutas iniciam com +10% de bônus de XP em combates.',
+      'Nv 2: Chance de heróis recrutados começarem no Nível 2 (+1 Ponto de Habilidade extra).',
+      'Nv 3: Reduz custo de contratação no Mercado em 20% e inicia com +10 Ouro.',
     ],
   },
   scholarGarden: {
     id: 'scholarGarden',
-    name: 'Canteiro do Erudito',
-    subtitle: 'Amplia Tomos Iniciais e Estoque Arcano do Mercado',
+    name: 'Academia dos Mestres',
+    subtitle: 'Amplia Experiência de Classe e Manuais de Técnica',
     maxLevel: 3,
     costs: [35, 75, 125],
     levelDescriptions: [
-      'Nv 1: Inicia cada Run com +1 Tomo aleatório adicional no Baú.',
-      'Nv 2: Mercado Local oferece +1 Tomo extra entre arenas e desconto de 15% em Tomos.',
-      'Nv 3: Inicia cada Run com mais +1 Tomo adicional (total +2 extras).',
+      'Nv 1: Inicia cada Run com +1 Manual de Técnica (+1 Ponto de Habilidade).',
+      'Nv 2: +20% de XP de Combate para toda a companhia e desconto de 15% em Manuais.',
+      'Nv 3: Inicia cada Run com +2 Manuais de Técnica no total.',
     ],
   },
   relicSanctuary: {
@@ -88,6 +88,10 @@ export function createDefaultMetaProgress(): MetaProgressState {
     totalRunsCompleted: 0,
     totalBossesDefeated: 0,
     totalArenasCleared: 0,
+    spiritualChest: [],
+    pendingLegacyItems: [],
+    legacyGeneration: 1,
+    nextMetaItemUid: 1000,
   };
 }
 
@@ -99,6 +103,16 @@ export function loadMetaProgress(): MetaProgressState {
     if (!parsed || parsed.version !== 1 || !parsed.buildings) {
       return createDefaultMetaProgress();
     }
+    const spiritualChest = Array.isArray(parsed.spiritualChest) ? parsed.spiritualChest : [];
+    const pendingLegacyItems = Array.isArray(parsed.pendingLegacyItems)
+      ? parsed.pendingLegacyItems
+      : [];
+    const maxUid = Math.max(
+      1000,
+      parsed.nextMetaItemUid ?? 1000,
+      ...spiritualChest.map((i) => i.uid + 1),
+      ...pendingLegacyItems.map((i) => i.uid + 1),
+    );
     return {
       version: 1,
       gloryShards: typeof parsed.gloryShards === 'number' ? Math.max(0, parsed.gloryShards) : 0,
@@ -112,6 +126,10 @@ export function loadMetaProgress(): MetaProgressState {
       totalRunsCompleted: parsed.totalRunsCompleted ?? 0,
       totalBossesDefeated: parsed.totalBossesDefeated ?? 0,
       totalArenasCleared: parsed.totalArenasCleared ?? 0,
+      spiritualChest,
+      pendingLegacyItems,
+      legacyGeneration: Math.max(1, parsed.legacyGeneration ?? 1),
+      nextMetaItemUid: maxUid,
     };
   } catch {
     return createDefaultMetaProgress();
@@ -124,6 +142,95 @@ export function saveMetaProgress(meta: MetaProgressState): void {
   } catch {
     // ignore storage errors
   }
+}
+
+/**
+ * Archives equipped & backpack items from an abandoned or fallen party as
+ * "Herança da Geração Anterior" (leaving Spiritual Chest items untouched).
+ */
+export function archivePartyLootAsLegacy(
+  meta: MetaProgressState,
+  partyItems: import('./types').OwnedItemInstance[],
+): MetaProgressState {
+  let nextUid = Math.max(1000, meta.nextMetaItemUid ?? 1000);
+  const cloned = partyItems.map((inst) => ({
+    ...inst,
+    uid: nextUid++,
+  }));
+  const next: MetaProgressState = {
+    ...meta,
+    pendingLegacyItems: cloned,
+    legacyGeneration: (meta.legacyGeneration ?? 1) + 1,
+    nextMetaItemUid: nextUid,
+  };
+  saveMetaProgress(next);
+  return next;
+}
+
+export function storeItemInSpiritualChest(
+  meta: MetaProgressState,
+  item: import('./types').OwnedItemInstance,
+): MetaProgressState {
+  const nextUid = Math.max(1000, meta.nextMetaItemUid ?? 1000);
+  const stored: import('./types').OwnedItemInstance = {
+    ...item,
+    uid: nextUid,
+  };
+  const next: MetaProgressState = {
+    ...meta,
+    spiritualChest: [...(meta.spiritualChest ?? []), stored],
+    nextMetaItemUid: nextUid + 1,
+  };
+  saveMetaProgress(next);
+  return next;
+}
+
+export function removeItemFromSpiritualChest(
+  meta: MetaProgressState,
+  uid: number,
+): MetaProgressState {
+  const next: MetaProgressState = {
+    ...meta,
+    spiritualChest: (meta.spiritualChest ?? []).filter((i) => i.uid !== uid),
+  };
+  saveMetaProgress(next);
+  return next;
+}
+
+export function removePendingLegacyItem(
+  meta: MetaProgressState,
+  uid: number,
+): MetaProgressState {
+  const next: MetaProgressState = {
+    ...meta,
+    pendingLegacyItems: (meta.pendingLegacyItems ?? []).filter((i) => i.uid !== uid),
+  };
+  saveMetaProgress(next);
+  return next;
+}
+
+export function moveLegacyItemToSpiritualChest(
+  meta: MetaProgressState,
+  uid: number,
+): MetaProgressState {
+  const found = (meta.pendingLegacyItems ?? []).find((i) => i.uid === uid);
+  if (!found) return meta;
+  const next: MetaProgressState = {
+    ...meta,
+    pendingLegacyItems: (meta.pendingLegacyItems ?? []).filter((i) => i.uid !== uid),
+    spiritualChest: [...(meta.spiritualChest ?? []), found],
+  };
+  saveMetaProgress(next);
+  return next;
+}
+
+export function clearPendingLegacyItems(meta: MetaProgressState): MetaProgressState {
+  const next: MetaProgressState = {
+    ...meta,
+    pendingLegacyItems: [],
+  };
+  saveMetaProgress(next);
+  return next;
 }
 
 export function getNextBuildingUpgradeCost(

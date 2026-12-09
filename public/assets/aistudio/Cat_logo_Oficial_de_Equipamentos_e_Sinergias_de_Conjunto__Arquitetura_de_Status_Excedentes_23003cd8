@@ -1,0 +1,118 @@
+﻿Catálogo Oficial de Equipamentos e Sinergias de Conjunto: Arquitetura de Status Excedentes
+A consolidação do sistema de espólios e progressão de itens orienta-se pela eficiência estrita de inventário no grid tático. Em vez de introduzir subsistemas paralelos ou mecânicas que sobrecarreguem o cálculo de turno da inteligência artificial e do jogador, a diferenciação entre itens comuns e itens de conjunto fundamenta-se na  matemática de status excedentes .
+Este documento formaliza as especificações das seis famílias temáticas de equipamentos com sinergia declarada, oferecendo duas alternativas completas de conjuntos para cada categoria.
+1. Diretriz de Design e Matemática de Eficiência de Slots
+A experiência de montagem de  builds  em um roguelike tático depende de decisões de troca claras. Itens que integram conjuntos de sinergia não atuam como fardos punitivos quando equipados de forma avulsa; eles são plenamente funcionais, equilibrados e possuem parâmetros equivalentes ou ligeiramente adaptados em relação às peças comuns catalogadas. O incentivo para reuni-los reside na amplificação matemática expressiva quando combinados no mesmo herói.
+A progressão dos bônus segue uma proporção de rendimento cumulativo:
+* Conjuntos de 2 Peças (Rendimento 2 = 3) : A ativação da dupla de itens concede um bônus equivalente ao ganho de um terceiro item pleno (+50% de valor bruto de atributos e parâmetros defensivos ou ofensivos).
+* Conjuntos de 3 Peças (Rendimento 3 = 5) : A reunião do trio completo de itens desbloqueia status equivalentes a cinco equipamentos plenos (+66% de valor bruto agregado), gerando o ápice de desempenho da  build  sem desrespeitar os limites numéricos do motor de combate.
+Os bônus de conjunto incidem unicamente sobre os parâmetros fundamentais do sistema: Atributos Primários ( STR, AGI, VIT, INT, DEX ), Pontos de Vida Máximos ( PV ), Pontos de Mana Máximos ( PM ), Redução de Dano ( RD Física e Mágica ),  Esquiva ,  Precisão (DC) ,  Dano Físico/Mágico Fixo  e  Pontos de Movimento .
+2. Família I: Tanque & Sustentação
+Esta família atende combatentes dedicados à vanguarda, absorção de dano contundente e manutenção da linha de frente, tais como Espadachins e Mercadores de impacto pesado.
+Conjunto 1: A Guarda de Ferro (3 Peças)
+Concebido para defensores de infantaria que avançam de forma metódica pelo grid e sustentam o primeiro impacto de combate enquanto protegem a retaguarda.
+Peça,Tipo,Parâmetros Individuais
+Espada Longa de Guarnição,Arma (1H),Dano 1d8 + STR. Concede +1 na DC de Precisão.
+Couraça de Aço Forjado,Armadura Pesada,Concede +4 de RD Física. Impõe -1 Ponto de Movimento.
+Anel do Centurião,Anel,Concede +1 de VIT e +2 PV Máximos.
+* Sinergia com 2 Peças : Concede  +1 de VIT  e  +2 de RD Física .
+* Sinergia com 3 Peças (Conjunto Completo) : Concede  +2 de VIT adicionais  (totalizando +3 de VIT de conjunto),  +8 PV Máximos ,  +2 de Dano Físico  e  anula a penalidade de -1 Ponto de Movimento  da armadura.
+Conjunto 2: O Bastião Inabalável (3 Peças)
+Projetado para guerreiros de postura defensiva pesada que utilizam escudos largos para fechar corredores e negar dano à distância inimigo.
+Peça,Tipo,Parâmetros Individuais
+Maça da Vanguarda Fortificada,Arma (1H),Dano 1d8 + STR. Impacto pesado que reduz a RD do alvo em -1 no primeiro acerto.
+Escudo de Torre Reforçado,Escudo (1H),Concede +3 de RD Física e +2 de RD contra ataques à distância.
+Amuleto da Rocha Viva,Amuleto,Concede +1 de VIT e +1 de RD Física.
+* Sinergia com 2 Peças : Concede  +1 de STR  e  +2 de RD Física contra ataques à distância .
+* Sinergia com 3 Peças (Conjunto Completo) : Concede  +2 de STR adicionais ,  +2 de VIT ,  +10 PV Máximos  e  +2 de RD Física geral .
+3. Família II: Precisão & Longo Alcance
+Direcionada a heróis que atuam no limite da linha de visão do grid tático, maximizando a taxa de acerto e o dano perfurante, com foco prioritário em Arqueiros.
+Conjunto 1: O Rastreador Silvestre (3 Peças)
+Focado em mobilidade fluida de caça e disparos cirúrgicos contínuos através de arcos longos sem penalidade de movimento.
+Peça,Tipo,Parâmetros Individuais
+Arco Composto de Teixo,Arma (2H),Alcance de 6 caselas. Dano 1d8 + DEX.
+Gibão de Couro de Cervo,Armadura Leve,Concede +1 de RD Física e +2 de Esquiva.
+Amuleto Olho de Rapina,Amuleto,Concede +1 de DEX.
+* Sinergia com 2 Peças : Concede  +1 de DEX  e  +1 casela de alcance máximo no grid .
+* Sinergia com 3 Peças (Conjunto Completo) : Concede  +2 de DEX adicionais  (totalizando +3 de DEX de conjunto),  +2 na Precisão (DC)  e  +3 de Dano Físico  em todos os ataques à distância.
+Conjunto 2: O Franco-Atirador das Estepes (3 Peças)
+Otimizado para o manuseio de bestas e virotes pesados com foco em perfuração de blindagens e neutralização rápida de alvos de elite a partir de posturas abrigadas.
+Peça,Tipo,Parâmetros Individuais
+Besta Pesada de Entalhe,Arma (1H/2H),Alcance de 5 caselas. Dano 1d10 + DEX. Exige recarga se usada com a mão secundária ocupada.
+Manto de Camuflagem das Estepes,Armadura Leve,Concede +1 de RD Física e +3 de Esquiva contra ataques à distância.
+Anel da Visada Perfeita,Anel,Concede +1 de DEX e +1 na Precisão (DC).
+* Sinergia com 2 Peças : Concede  +1 de DEX  e  +2 de Dano Físico à distância .
+* Sinergia com 3 Peças (Conjunto Completo) : Concede  +2 de DEX adicionais ,  +2 na Precisão (DC) ,  +2 de Esquiva geral  e  +3 de Dano Físico , ignorando 2 pontos da RD Física do alvo.
+4. Família III: Agilidade & Evasão
+Estruturada para personagens de escaramuça e alta cadência de golpes, que utilizam o flanqueamento e o deslocamento rápido para contornar ameaças, como Gatunos e combatentes Taekwon.
+Conjunto 1: O Ladrão Espectral (3 Peças)
+Maximiza a capacidade de evasão pura e golpes críticos desferidos em pontos cegos dos adversários.
+Peça,Tipo,Parâmetros Individuais
+Adaga de Dois Gumes,Arma (1H),Dano 1d4 + DEX. Alta margem de acerto crítico.
+Colete de Lona Negra,Armadura Leve,Concede +1 de RD Física e +2 de Esquiva.
+Anel da Furtividade,Anel,Concede +1 de AGI.
+* Sinergia com 2 Peças : Concede  +1 de AGI  e  +2 no teste permanente de Esquiva .
+* Sinergia com 3 Peças (Conjunto Completo) : Concede  +2 de AGI adicionais ,  +3 de Esquiva adicional  (totalizando +5 de Esquiva apenas pelos bônus de conjunto) e  +1 Ponto de Movimento permanente .
+Conjunto 2: O Dançarino dos Ventos (3 Peças)
+Equipamento voltado para artes marciais desarmadas e combate acrobático, potencializando sequências de chutes e mobilidade contínua no grid.
+Peça,Tipo,Parâmetros Individuais
+Manoplas Enfaixadas de Seda,Arma (Desarmado/1H),Dano 1d6 + STR/AGI. Concede +1 na DC de acerto.
+Traje do Acrobata Zéfiro,Armadura Leve,Concede +1 de RD Física e +2 de Esquiva.
+Amuleto do Redemoinho,Amuleto,Concede +1 de AGI e +1 Ponto de Movimento no grid.
+* Sinergia com 2 Peças : Concede  +1 de AGI  e  +2 de Dano Físico  em ataques desarmados ou com adagas.
+* Sinergia com 3 Peças (Conjunto Completo) : Concede  +2 de AGI adicionais ,  +1 de STR ,  +3 de Esquiva  e  +1 Ponto de Movimento adicional  (somando +2 Pontos de Movimento de conjunto).
+5. Família IV: Poder Arcano & Manipulação Elemental
+Desenvolvida para conjuradores que necessitam de vastas reservas de mana e amplificação direta do poder de destruição de seus feitiços elementais, com foco em Magos.
+Conjunto 1: O Erudito Elemental (3 Peças)
+Voltado para a sustentabilidade de conjuração contínua e amplificação equilibrada de todas as matrizes elementais.
+Peça,Tipo,Parâmetros Individuais
+Cajado Rúnico de Freixo,Arma (2H),Dano 1d6 + INT. Reduz o custo de magias em -1 PM (mínimo 1 PM).
+Túnica de Fios de Prata,Veste Arcana,Concede +2 de RD Mágica e +2 PM Máximos.
+Amuleto da Mente Clara,Amuleto,Concede +1 de INT.
+* Sinergia com 2 Peças : Concede  +1 de INT  e  +4 PM Máximos .
+* Sinergia com 3 Peças (Conjunto Completo) : Concede  +2 de INT adicionais ,  +3 de Dano Mágico puro  aplicado a todas as magias elementais e  +4 de RD Mágica adicional .
+Conjunto 2: A Centelha Primordial (3 Peças)
+Focado em potência bruta e saturação mágica agressiva para conjuradores ofensivos de linha média.
+Peça,Tipo,Parâmetros Individuais
+Varinha de Cristal Vulcanizado,Arma (1H),Dano 1d6 + INT de Fogo. Permite empunhar foco ou escudo leve na mão secundária.
+Hábito do Piromante Menor,Veste Arcana,"Concede +1 de RD Física, +2 de RD Mágica e +3 de RD contra Fogo."
+Anel do Selo Ígneo,Anel,Concede +1 de INT e +2 PM Máximos.
+* Sinergia com 2 Peças : Concede  +1 de INT  e  +2 de Dano Mágico de Fogo .
+* Sinergia com 3 Peças (Conjunto Completo) : Concede  +2 de INT adicionais ,  +6 PM Máximos ,  +3 de Dano Mágico geral  e  +1 na Precisão Mágica (DC) .
+6. Família V: Suporte & Preservação da Vida
+Concebida para canalizadores sagrados, curandeiros e sacerdotes que sustentam a sobrevivência do esquadrão, com foco em Noviços.
+Conjunto 1: A Devoção Radiante (2 Peças)
+Um conjunto compacto de duas peças focado em fortalecer a sustentação básica e a regeneração de combatentes sagrados de suporte.
+Peça,Tipo,Parâmetros Individuais
+Maça Sagrada de Batalha,Arma (1H),Dano 1d8 Sagrado. Eficaz contra mortos-vivos.
+Rosário de Carvalho Banhado,Amuleto,Concede +1 de INT e regeneração passiva de +1 PV por rodada.
+* Sinergia com 2 Peças (Conjunto Completo) : Concede  +1 de INT ,  +1 de VIT ,  +4 PV Máximos  e  +3 pontos fixos de vida restaurada  em todas as conjurações da habilidade  Curar .
+Conjunto 2: O Pastor Abençoado (3 Peças)
+Desenvolvido para suporte integral da equipe, estendendo a proteção para além da cura individual e potencializando bênçãos de grupo.
+Peça,Tipo,Parâmetros Individuais
+Báculo da Providência,Arma (2H),Dano 1d6 + INT Sagrado. Aumenta o alcance de habilidades benéficas em +1 casela no grid.
+Veste Cerimonial de Linho Puro,Veste Arcana,Concede +2 de RD Mágica e +3 PM Máximos.
+Anel da Graça Restauradora,Anel,Concede +1 de INT e +1 de VIT.
+* Sinergia com 2 Peças : Concede  +1 de INT  e  +4 PM Máximos .
+* Sinergia com 3 Peças (Conjunto Completo) : Concede  +2 de INT adicionais ,  +2 de VIT ,  +6 PV Máximos ,  +4 PM Máximos adicionais  e amplia em  +1 os bônus de atributos concedidos pela habilidade Bênção .
+7. Família VI: Cadência de Tiro & Pólvora
+Dedicada a combatentes que utilizam armas de fogo, combinando precisão, perfuração de armadura e dano de impacto à queima-roupa, com foco em Justiceiros.
+Conjunto 1: O Duelo de Fronteira (2 Peças)
+Um conjunto compacto e ágil voltado para o manejo de pistolas em distâncias médias e curtas com foco em reposicionamento rápido.
+Peça,Tipo,Parâmetros Individuais
+Pistola de Tambor Reforçado,Arma (1H),Alcance de 4 caselas. Dano 1d8 + DEX.
+Bandoleira de Couro Tratado,Amuleto / Peito,Concede +1 de DEX e +1 na Precisão (DC).
+* Sinergia com 2 Peças (Conjunto Completo) : Concede  +1 de DEX ,  +2 de Dano Físico  com armas de fogo e  +1 no teste de Esquiva .
+Conjunto 2: O Regimento de Trincheira (3 Peças)
+Voltado para atiradores pesados que empregam rifles de precisão e sustentam fogo de cobertura contra alvos blindados a partir de posições entrincheiradas.
+Peça,Tipo,Parâmetros Individuais
+Rifle Estriado de Infantaria,Arma (2H),Alcance de 6 caselas. Dano 1d10 + DEX. Ignora 2 pontos de RD Física.
+Jaqueta Reforçada com Rebites,Armadura Média,Concede +2 de RD Física e +1 de RD contra ataques à distância.
+Anel do Gatilho Calibrado,Anel,Concede +1 de DEX e +1 na Precisão (DC).
+* Sinergia com 2 Peças : Concede  +1 de DEX  e  +1 de RD Física .
+* Sinergia com 3 Peças (Conjunto Completo) : Concede  +2 de DEX adicionais ,  +3 de Dano Físico ,  +2 na Precisão (DC)  e  +4 PV Máximos .
+8. Diretrizes de Distribuição e Balanceamento no Ato 1
+Para preservar a dinâmica roguelike de adaptação às circunstâncias da jornada, os itens de conjunto integram as tabelas de recompensas com pesos equilibrados:
+1. Disponibilidade nos Mercadores : As lojas de entre-arenas oferecem no máximo uma peça de conjunto por visitação, com preço equiparado aos itens comuns de mesma categoria para que a decisão dependa da composição do grupo, e não de barreiras econômicas artificiais.
+2. Espólios de Baús e Encontros de Elite : Criaturas de elite possuem probabilidade elevada de descartar peças de conjunto correspondentes ao bioma em que habitam (por exemplo, peças do conjunto  Centelha Primordial  no Distrito Vulcânico ou do  Rastreador Silvestre  nos Distritos Florestais).
+3. Compatibilidade Cruzada : Embora as famílias possuam classes de afinidade natural, nenhuma peça impõe restrição arbitrária além dos requisitos normais de empunhadura e armadura de cada classe, permitindo experimentações táticas como Espadachins usufruindo da  Guarda de Ferro  ou Gatunos equipando partes do  Duelo de Fronteira .

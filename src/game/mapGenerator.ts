@@ -1,8 +1,10 @@
 import {
+  ArenaBiome,
   ArenaDensitySelection,
   ArenaDensityType,
   ArenaMissionCard,
   GridCoord,
+  MapDimensions,
   MapSize,
   ObstacleType,
   TileData,
@@ -97,21 +99,118 @@ export function providesHalfCover(obstacle: ObstacleType, destroyed?: boolean): 
   );
 }
 
-export function getSpawnZones(size: MapSize): { blue: GridCoord[]; red: GridCoord[] } {
+export function resolveMapDimensions(sizeOrDims: MapSize | MapDimensions): MapDimensions {
+  if (typeof sizeOrDims === 'number') {
+    const s = Math.max(6, Math.round(sizeOrDims));
+    return { width: s, height: s };
+  }
+  return {
+    width: Math.max(6, Math.round(sizeOrDims.width)),
+    height: Math.max(6, Math.round(sizeOrDims.height)),
+  };
+}
+
+export function getGridDimensions(grid: TileData[][]): MapDimensions {
+  const height = grid.length;
+  const width = grid[0]?.length ?? height;
+  return { width, height };
+}
+
+/**
+ * Enforces all procedural room dimension invariants:
+ * 1) Smaller side >= initialEntityCount (and at least 6 for valid playability)
+ * 2) Larger side >= ceil(initialEntityCount * 1.5) so multi-entity hordes always have tactical room
+ * 3) Smaller side is strictly greater than half of the larger side (min * 2 > max)
+ */
+export function validateRoomDimensions(
+  width: number,
+  height: number,
+  initialEntityCount: number,
+): MapDimensions {
+  const minSmall = Math.max(6, Math.ceil(initialEntityCount));
+  const minLarge = Math.max(minSmall, Math.ceil(initialEntityCount * 1.5));
+  let w = Math.max(minSmall, Math.round(width));
+  let h = Math.max(minSmall, Math.round(height));
+
+  if (Math.max(w, h) < minLarge) {
+    if (w >= h) w = minLarge;
+    else h = minLarge;
+  }
+
+  if (w < h && w * 2 <= h) {
+    w = Math.max(minSmall, Math.floor(h / 2) + 1);
+  } else if (h < w && h * 2 <= w) {
+    h = Math.max(minSmall, Math.floor(w / 2) + 1);
+  }
+  return { width: w, height: h };
+}
+
+/**
+ * Procedurally rolls rectangular or square room dimensions (width x height)
+ * respecting minimum small side (>= entities), minimum large side (>= ceil(entities * 1.5)),
+ * and strict aspect ratio (min > max / 2).
+ */
+export function rollProceduralRoomDimensions(
+  initialEntityCount: number,
+  seed: number,
+  options?: { minExtra?: number; maxSideCap?: number },
+): MapDimensions {
+  const rng = mulberry32((seed ^ 0x6b2f91a3) >>> 0);
+  const minSmall = Math.max(6, Math.ceil(initialEntityCount));
+  const minLarge = Math.max(minSmall, Math.ceil(initialEntityCount * 1.5));
+  const extra = Math.max(0, options?.minExtra ?? 0);
+  const hardCap = Math.max(
+    minLarge + extra + 2,
+    options?.maxSideCap ?? Math.min(24, Math.max(16, minLarge + extra + 3)),
+  );
+
+  const largeMin = Math.min(hardCap, minLarge + extra);
+  const largeMax = Math.min(hardCap, largeMin + 3);
+  const largeSide = largeMin + Math.floor(rng() * (largeMax - largeMin + 1));
+
+  // Strict aspect constraint: smallSide >= minSmall AND smallSide * 2 > largeSide
+  const smallMin = Math.max(minSmall, Math.floor(largeSide / 2) + 1);
+  const smallMax = largeSide;
+  const clampedSmallMin = Math.min(smallMin, smallMax);
+  const smallSide = clampedSmallMin + Math.floor(rng() * (smallMax - clampedSmallMin + 1));
+
+  const swap = rng() < 0.45;
+  const rawW = swap ? smallSide : largeSide;
+  const rawH = swap ? largeSide : smallSide;
+  return validateRoomDimensions(rawW, rawH, initialEntityCount);
+}
+
+export function getSpawnZones(
+  sizeOrWidth: MapSize | MapDimensions,
+  optHeight?: number,
+): { blue: GridCoord[]; red: GridCoord[] } {
+  const { width, height } =
+    typeof sizeOrWidth === 'number'
+      ? { width: sizeOrWidth, height: optHeight ?? sizeOrWidth }
+      : resolveMapDimensions(sizeOrWidth);
+
   const blue: GridCoord[] = [];
   const red: GridCoord[] = [];
-  const rowsToUse = size === 9 ? [1, 2, 3, 4, 5, 6, 7] : [2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  const marginZ = height >= 12 ? 2 : height >= 8 ? 1 : 0;
+  const zStart = marginZ;
+  const zEnd = Math.max(zStart, height - 1 - marginZ);
+  const rowsToUse: number[] = [];
+  for (let z = zStart; z <= zEnd; z++) rowsToUse.push(z);
 
   for (const z of rowsToUse) blue.push({ x: 0, z });
-  for (const z of rowsToUse) blue.push({ x: 1, z });
-  for (const z of rowsToUse) red.push({ x: size - 1, z });
-  for (const z of rowsToUse) red.push({ x: size - 2, z });
+  if (width >= 4) {
+    for (const z of rowsToUse) blue.push({ x: 1, z });
+  }
+  for (const z of rowsToUse) red.push({ x: width - 1, z });
+  if (width >= 4) {
+    for (const z of rowsToUse) red.push({ x: width - 2, z });
+  }
 
   return { blue, red };
 }
 
-function isNearSpawnZone(x: number, z: number, size: MapSize): boolean {
-  return x <= 1 || x >= size - 2;
+function isNearSpawnZone(x: number, _z: number, width: number): boolean {
+  return x <= 1 || x >= width - 2;
 }
 
 interface DensityBudget {
@@ -129,86 +228,111 @@ interface DensityBudget {
   icePatches: number;
 }
 
-function getDensityBudget(density: ArenaDensityType, size: MapSize): DensityBudget {
-  const isSmall = size === 9;
+function getDensityBudget(density: ArenaDensityType, width: number, height: number): DensityBudget {
+  const area = width * height;
+  const isSmall = area <= 96;
+  const scale = Math.max(0.7, Math.min(2.2, area / 81));
+  const scaled = (smallVal: number, largeVal: number) =>
+    isSmall ? smallVal : Math.max(smallVal, Math.round(largeVal * (scale / 2.2)));
+
+  let raw: DensityBudget;
   if (density === 'open') {
-    return {
+    raw = {
       cornerChance: isSmall ? 0.15 : 0.25,
       cornerArmChance: 0.2,
-      wallClusters: isSmall ? 0 : 1,
+      wallClusters: scaled(0, 1),
       wallMaxLen: 1,
-      carTargetCount: isSmall ? 0 : 1,
-      barrelTargetCount: isSmall ? 1 : 2,
+      carTargetCount: scaled(0, 1),
+      barrelTargetCount: scaled(1, 2),
       maxExplosiveBarrels: 1,
-      crateTargetCount: isSmall ? 1 : 1,
-      hayTargetCount: isSmall ? 0 : 1,
+      crateTargetCount: scaled(1, 2),
+      hayTargetCount: scaled(0, 1),
       pitTargetCount: 0,
-      elevPatches: isSmall ? 1 : 1,
-      icePatches: isSmall ? 1 : 2,
+      elevPatches: 1,
+      icePatches: scaled(1, 2),
     };
-  }
-  if (density === 'tactical') {
-    return {
+  } else if (density === 'tactical') {
+    raw = {
       cornerChance: 0.35,
       cornerArmChance: 0.35,
-      wallClusters: isSmall ? 1 : 2,
+      wallClusters: scaled(1, 2),
       wallMaxLen: 2,
-      carTargetCount: isSmall ? 1 : 2,
-      barrelTargetCount: isSmall ? 2 : 4,
+      carTargetCount: scaled(1, 2),
+      barrelTargetCount: scaled(2, 4),
       maxExplosiveBarrels: 1,
-      crateTargetCount: isSmall ? 1 : 2,
-      hayTargetCount: isSmall ? 1 : 2,
-      pitTargetCount: isSmall ? 0 : 1,
-      elevPatches: isSmall ? 1 : 2,
-      icePatches: isSmall ? 1 : 2,
+      crateTargetCount: scaled(1, 3),
+      hayTargetCount: scaled(1, 2),
+      pitTargetCount: scaled(0, 1),
+      elevPatches: scaled(1, 2),
+      icePatches: scaled(1, 2),
     };
-  }
-  if (density === 'closed') {
-    return {
+  } else if (density === 'closed') {
+    raw = {
       cornerChance: 0.9,
       cornerArmChance: 0.8,
-      wallClusters: isSmall ? 5 : 9,
+      wallClusters: scaled(5, 9),
       wallMaxLen: isSmall ? 3 : 4,
-      carTargetCount: isSmall ? 3 : 5,
-      barrelTargetCount: isSmall ? 5 : 10,
+      carTargetCount: scaled(3, 5),
+      barrelTargetCount: scaled(5, 10),
       maxExplosiveBarrels: isSmall ? 2 : 3,
-      crateTargetCount: isSmall ? 3 : 6,
-      hayTargetCount: isSmall ? 3 : 5,
-      pitTargetCount: isSmall ? 2 : 4,
-      elevPatches: isSmall ? 2 : 4,
-      icePatches: isSmall ? 2 : 4,
+      crateTargetCount: scaled(3, 6),
+      hayTargetCount: scaled(3, 5),
+      pitTargetCount: scaled(2, 4),
+      elevPatches: scaled(2, 4),
+      icePatches: scaled(2, 4),
+    };
+  } else {
+    // 'mixed' (balanced medium occupation)
+    raw = {
+      cornerChance: 0.72,
+      cornerArmChance: 0.6,
+      wallClusters: scaled(3, 6),
+      wallMaxLen: isSmall ? 2 : 3,
+      carTargetCount: scaled(2, 4),
+      barrelTargetCount: scaled(4, 8),
+      maxExplosiveBarrels: isSmall ? 1 : 2,
+      crateTargetCount: scaled(2, 4),
+      hayTargetCount: scaled(2, 4),
+      pitTargetCount: scaled(1, 3),
+      elevPatches: scaled(2, 4),
+      icePatches: scaled(2, 4),
     };
   }
-  // 'mixed' (balanced medium occupation)
+
+  // -20% global reduction across all arena object and terrain feature budgets
+  const REDUCE_20 = 0.8;
+  const trimCount = (v: number) => (v <= 0 ? 0 : Math.round(v * REDUCE_20));
+
   return {
-    cornerChance: 0.72,
-    cornerArmChance: 0.6,
-    wallClusters: isSmall ? 3 : 6,
-    wallMaxLen: isSmall ? 2 : 3,
-    carTargetCount: isSmall ? 2 : 4,
-    barrelTargetCount: isSmall ? 4 : 8,
-    maxExplosiveBarrels: isSmall ? 1 : 2,
-    crateTargetCount: isSmall ? 2 : 4,
-    hayTargetCount: isSmall ? 2 : 4,
-    pitTargetCount: isSmall ? 1 : 3,
-    elevPatches: isSmall ? 2 : 4,
-    icePatches: isSmall ? 2 : 4,
+    cornerChance: Number((raw.cornerChance * REDUCE_20).toFixed(2)),
+    cornerArmChance: Number((raw.cornerArmChance * REDUCE_20).toFixed(2)),
+    wallClusters: trimCount(raw.wallClusters),
+    wallMaxLen: raw.wallMaxLen,
+    carTargetCount: trimCount(raw.carTargetCount),
+    barrelTargetCount: trimCount(raw.barrelTargetCount),
+    maxExplosiveBarrels: trimCount(raw.maxExplosiveBarrels),
+    crateTargetCount: trimCount(raw.crateTargetCount),
+    hayTargetCount: trimCount(raw.hayTargetCount),
+    pitTargetCount: trimCount(raw.pitTargetCount),
+    elevPatches: trimCount(raw.elevPatches),
+    icePatches: trimCount(raw.icePatches),
   };
 }
 
 export function generateProceduralMap(
-  size: MapSize,
+  sizeOrDims: MapSize | MapDimensions,
   seed: number,
   densitySelection: ArenaDensitySelection = 'mixed',
 ): TileData[][] {
+  const { width, height } = resolveMapDimensions(sizeOrDims);
   const resolvedDensity = resolveArenaDensity(seed, densitySelection);
-  const budget = getDensityBudget(resolvedDensity, size);
+  const budget = getDensityBudget(resolvedDensity, width, height);
   const rng = mulberry32(seed);
   const grid: TileData[][] = [];
 
-  for (let z = 0; z < size; z++) {
+  for (let z = 0; z < height; z++) {
     const row: TileData[] = [];
-    for (let x = 0; x < size; x++) {
+    for (let x = 0; x < width; x++) {
       row.push({
         x,
         z,
@@ -221,33 +345,37 @@ export function generateProceduralMap(
     grid.push(row);
   }
 
-  const inBounds = (x: number, z: number) => x >= 0 && x < size && z >= 0 && z < size;
+  const inBounds = (x: number, z: number) => x >= 0 && x < width && z >= 0 && z < height;
   const isFree = (x: number, z: number) =>
-    inBounds(x, z) && grid[z][x].obstacle === 'floor' && !isNearSpawnZone(x, z, size);
+    inBounds(x, z) && grid[z][x].obstacle === 'floor' && !isNearSpawnZone(x, z, width);
 
-  // 1. Place Corner Ruins ("cantos")
+  const innerSpanX = Math.max(1, width - 4);
+  const innerSpanZ = Math.max(1, height - 2);
+
+  // 1. Place Corner Ruins ("cantos") scaled cleanly to width x height
+  const leftCornerX = Math.min(width - 3, width >= 12 ? 3 : 2);
+  const rightCornerX = Math.max(leftCornerX + 1, width - 1 - leftCornerX);
+  const topCornerZ = height >= 12 ? 1 : 0;
+  const botCornerZ = Math.max(topCornerZ + 1, height - 1 - topCornerZ);
+
   const cornerCandidates: Array<{
     cx: number;
     cz: number;
     dx: number;
     dz: number;
     rot: number;
-  }> =
-    size === 9
-      ? [
-          { cx: 2, cz: 0, dx: 1, dz: 1, rot: 0 },
-          { cx: 6, cz: 0, dx: -1, dz: 1, rot: Math.PI / 2 },
-          { cx: 2, cz: 8, dx: 1, dz: -1, rot: -Math.PI / 2 },
-          { cx: 6, cz: 8, dx: -1, dz: -1, rot: Math.PI },
-        ]
-      : [
-          { cx: 3, cz: 1, dx: 1, dz: 1, rot: 0 },
-          { cx: 10, cz: 1, dx: -1, dz: 1, rot: Math.PI / 2 },
-          { cx: 3, cz: 12, dx: 1, dz: -1, rot: -Math.PI / 2 },
-          { cx: 10, cz: 12, dx: -1, dz: -1, rot: Math.PI },
-          { cx: 5, cz: 4, dx: 1, dz: 1, rot: 0 },
-          { cx: 8, cz: 9, dx: -1, dz: -1, rot: Math.PI },
-        ];
+  }> = [
+    { cx: leftCornerX, cz: topCornerZ, dx: 1, dz: 1, rot: 0 },
+    { cx: rightCornerX, cz: topCornerZ, dx: -1, dz: 1, rot: Math.PI / 2 },
+    { cx: leftCornerX, cz: botCornerZ, dx: 1, dz: -1, rot: -Math.PI / 2 },
+    { cx: rightCornerX, cz: botCornerZ, dx: -1, dz: -1, rot: Math.PI },
+  ];
+  if (width >= 11 && height >= 11) {
+    cornerCandidates.push(
+      { cx: Math.floor(width * 0.36), cz: Math.floor(height * 0.3), dx: 1, dz: 1, rot: 0 },
+      { cx: Math.floor(width * 0.62), cz: Math.floor(height * 0.68), dx: -1, dz: -1, rot: Math.PI },
+    );
+  }
 
   for (const c of cornerCandidates) {
     if (rng() < budget.cornerChance && isFree(c.cx, c.cz)) {
@@ -267,8 +395,8 @@ export function generateProceduralMap(
 
   // 2. Interior Walls
   for (let i = 0; i < budget.wallClusters; i++) {
-    const startX = 2 + Math.floor(rng() * (size - 4));
-    const startZ = 1 + Math.floor(rng() * (size - 2));
+    const startX = 2 + Math.floor(rng() * innerSpanX);
+    const startZ = 1 + Math.floor(rng() * innerSpanZ);
     const horizontal = rng() < 0.5;
     const len = 1 + Math.floor(rng() * budget.wallMaxLen);
 
@@ -287,8 +415,8 @@ export function generateProceduralMap(
   let attempts = 0;
   while (carsPlaced < budget.carTargetCount && attempts < 45) {
     attempts++;
-    const x = 2 + Math.floor(rng() * (size - 4));
-    const z = 1 + Math.floor(rng() * (size - 2));
+    const x = 2 + Math.floor(rng() * innerSpanX);
+    const z = 1 + Math.floor(rng() * innerSpanZ);
     const horizontal = rng() < 0.5;
     const nx = x + (horizontal ? 1 : 0);
     const nz = z + (horizontal ? 0 : 1);
@@ -321,8 +449,8 @@ export function generateProceduralMap(
   attempts = 0;
   while (barrelsPlaced < budget.barrelTargetCount && attempts < 80) {
     attempts++;
-    const x = 2 + Math.floor(rng() * (size - 4));
-    const z = Math.floor(rng() * size);
+    const x = 2 + Math.floor(rng() * innerSpanX);
+    const z = Math.floor(rng() * height);
     if (isFree(x, z)) {
       const canPlaceExplosive = explosiveBarrelsPlaced < budget.maxExplosiveBarrels;
       const isExplosive = canPlaceExplosive && rng() < 0.22;
@@ -343,8 +471,8 @@ export function generateProceduralMap(
   attempts = 0;
   while (cratesPlaced < budget.crateTargetCount && attempts < 60) {
     attempts++;
-    const x = 2 + Math.floor(rng() * (size - 4));
-    const z = Math.floor(rng() * size);
+    const x = 2 + Math.floor(rng() * innerSpanX);
+    const z = Math.floor(rng() * height);
     if (isFree(x, z)) {
       grid[z][x].obstacle = 'crate';
       grid[z][x].rotation = Math.floor(rng() * 4) * (Math.PI / 2) + (rng() - 0.5) * 0.25;
@@ -357,8 +485,8 @@ export function generateProceduralMap(
   attempts = 0;
   while (hayPlaced < budget.hayTargetCount && attempts < 60) {
     attempts++;
-    const x = 2 + Math.floor(rng() * (size - 4));
-    const z = Math.floor(rng() * size);
+    const x = 2 + Math.floor(rng() * innerSpanX);
+    const z = Math.floor(rng() * height);
     if (isFree(x, z)) {
       grid[z][x].obstacle = 'hay_bale';
       grid[z][x].rotation = rng() * Math.PI * 2;
@@ -371,8 +499,8 @@ export function generateProceduralMap(
   attempts = 0;
   while (pitsPlaced < budget.pitTargetCount && attempts < 60) {
     attempts++;
-    const x = 2 + Math.floor(rng() * (size - 4));
-    const z = 1 + Math.floor(rng() * (size - 2));
+    const x = 2 + Math.floor(rng() * innerSpanX);
+    const z = 1 + Math.floor(rng() * innerSpanZ);
     if (isFree(x, z)) {
       grid[z][x].obstacle = 'pit';
       grid[z][x].rotation = Math.floor(rng() * 4) * (Math.PI / 2);
@@ -382,13 +510,13 @@ export function generateProceduralMap(
 
   // 8. Elevated Tactical Platforms
   for (let i = 0; i < budget.elevPatches; i++) {
-    const cx = 2 + Math.floor(rng() * (size - 4));
-    const cz = 1 + Math.floor(rng() * (size - 2));
+    const cx = 2 + Math.floor(rng() * innerSpanX);
+    const cz = 1 + Math.floor(rng() * innerSpanZ);
     for (let dz = 0; dz <= 1; dz++) {
       for (let dx = 0; dx <= 1; dx++) {
         const tx = cx + dx;
         const tz = cz + dz;
-        if (inBounds(tx, tz) && !isNearSpawnZone(tx, tz, size) && grid[tz][tx].obstacle === 'floor') {
+        if (inBounds(tx, tz) && !isNearSpawnZone(tx, tz, width) && grid[tz][tx].obstacle === 'floor') {
           if (rng() < 0.72) {
             grid[tz][tx].elevation = 1;
           }
@@ -402,8 +530,8 @@ export function generateProceduralMap(
   attempts = 0;
   while (icePlaced < budget.icePatches && attempts < 40) {
     attempts++;
-    const x = 2 + Math.floor(rng() * (size - 4));
-    const z = 1 + Math.floor(rng() * (size - 2));
+    const x = 2 + Math.floor(rng() * innerSpanX);
+    const z = 1 + Math.floor(rng() * innerSpanZ);
     if (inBounds(x, z) && grid[z][x].obstacle === 'floor' && grid[z][x].elevation === 0) {
       grid[z][x].terrainEffect = 'ice';
       icePlaced++;
@@ -411,7 +539,7 @@ export function generateProceduralMap(
   }
 
   // 10. Connectivity Guarantee
-  ensureArenaConnectivity(grid, size);
+  ensureArenaConnectivity(grid);
 
   return grid;
 }
@@ -420,14 +548,35 @@ export function generateAct1ArenaGrid(
   card: ArenaMissionCard,
   threatLevel: number,
   seed: number,
+  initialEntityCount?: number,
 ): TileData[][] {
-  const size = card.mapSize;
+  const effectiveEntityCount = Math.max(6, initialEntityCount ?? card.enemies.length + 2);
+  let dims = rollProceduralRoomDimensions(effectiveEntityCount, seed ^ 0x517cc1b7, {
+    maxSideCap: Math.max(card.mapSize + 4, Math.ceil(effectiveEntityCount * 1.5) + 4),
+  });
+  let maxForcedX = 0;
+  let maxForcedZ = 0;
+  for (const e of card.enemies) {
+    if (e.forcedPos) {
+      maxForcedX = Math.max(maxForcedX, e.forcedPos.x);
+      maxForcedZ = Math.max(maxForcedZ, e.forcedPos.z);
+    }
+  }
+  if (maxForcedX >= dims.width || maxForcedZ >= dims.height) {
+    dims = validateRoomDimensions(
+      Math.max(dims.width, maxForcedX + 1),
+      Math.max(dims.height, maxForcedZ + 1),
+      effectiveEntityCount,
+    );
+  }
+  const { width, height } = dims;
+  const isLarge = Math.min(width, height) >= 12;
   const rng = mulberry32(seed ^ 0x517cc1b7);
   const grid: TileData[][] = [];
 
-  for (let z = 0; z < size; z++) {
+  for (let z = 0; z < height; z++) {
     const row: TileData[] = [];
-    for (let x = 0; x < size; x++) {
+    for (let x = 0; x < width; x++) {
       row.push({
         x,
         z,
@@ -440,7 +589,7 @@ export function generateAct1ArenaGrid(
     grid.push(row);
   }
 
-  const inBounds = (x: number, z: number) => x >= 0 && x < size && z >= 0 && z < size;
+  const inBounds = (x: number, z: number) => x >= 0 && x < width && z >= 0 && z < height;
   const setObs = (x: number, z: number, obstacle: ObstacleType, rot = 0) => {
     if (!inBounds(x, z) || x <= 1) return;
     grid[z][x].obstacle = obstacle;
@@ -540,19 +689,21 @@ export function generateAct1ArenaGrid(
       break;
     }
     case 'snow_glacier': {
-      const span = size === 9 ? 6 : 10;
-      const zMin = size === 9 ? 2 : 3;
-      const zMax = size === 9 ? 6 : 10;
+      const span = !isLarge ? Math.min(6, width - 2) : Math.min(10, width - 2);
+      const zMin = !isLarge ? 2 : 3;
+      const zMax = !isLarge ? Math.min(6, height - 2) : Math.min(10, height - 2);
       for (let x = 3; x <= span; x++) {
         for (let z = zMin; z <= zMax; z++) {
-          if ((x + z) % 2 === 0 || x === Math.floor(size / 2)) setIce(x, z);
+          if ((x + z) % 2 === 0 || x === Math.floor(width / 2)) setIce(x, z);
         }
       }
-      if (size === 14) {
+      if (isLarge) {
         for (let x = 6; x <= 8; x++) {
           for (let z = 5; z <= 8; z++) {
-            grid[z][x].terrainEffect = 'normal';
-            setElev(x, z, 1);
+            if (inBounds(x, z)) {
+              grid[z][x].terrainEffect = 'normal';
+              setElev(x, z, 1);
+            }
           }
         }
         setObs(5, 4, 'pillar', 0);
@@ -567,7 +718,7 @@ export function generateAct1ArenaGrid(
       break;
     }
     case 'snow_camp': {
-      if (size === 9) {
+      if (!isLarge) {
         for (let x = 2; x <= 6; x++) {
           setIce(x, 3);
           setIce(x, 4);
@@ -628,7 +779,7 @@ export function generateAct1ArenaGrid(
       break;
     }
     case 'volcanic_bridge': {
-      if (size === 9) {
+      if (!isLarge) {
         setObs(5, 2, 'pit', 0);
         setObs(5, 6, 'pit', 0);
         setObs(4, 3, 'crate', 0);
@@ -679,7 +830,9 @@ export function generateAct1ArenaGrid(
       setElev(8, 7, 1);
       setElev(8, 8, 1);
       setElev(9, 7, 1);
-      grid[7][8].terrainEffect = 'profane_throne';
+      if (inBounds(8, 7)) {
+        grid[7][8].terrainEffect = 'profane_throne';
+      }
       setObs(6, 1, 'pit', 0);
       setObs(6, 12, 'pit', 0);
       setObs(5, 2, 'explosive_barrel', 0);
@@ -698,7 +851,7 @@ export function generateAct1ArenaGrid(
       break;
     }
     case 'forest_canopy': {
-      if (size === 9) {
+      if (!isLarge) {
         setObs(4, 2, 'pillar', 0);
         setObs(4, 6, 'pillar', 0);
         setObs(6, 4, 'pillar', 0);
@@ -722,7 +875,7 @@ export function generateAct1ArenaGrid(
       break;
     }
     case 'forest_glade': {
-      if (size === 9) {
+      if (!isLarge) {
         setObs(5, 2, 'pillar', 0);
         setObs(5, 6, 'pillar', 0);
         setObs(3, 4, 'hay_bale', 0.4);
@@ -768,8 +921,8 @@ export function generateAct1ArenaGrid(
     let guard = 0;
     while (added < hazardCount && guard < 40) {
       guard++;
-      const hx = 3 + Math.floor(rng() * (size - 6));
-      const hz = 1 + Math.floor(rng() * (size - 2));
+      const hx = 3 + Math.floor(rng() * Math.max(1, width - 6));
+      const hz = 1 + Math.floor(rng() * Math.max(1, height - 2));
       if (reservedCoords.has(`${hx},${hz}`)) continue;
       const t = grid[hz][hx];
       if (t.obstacle === 'floor' && t.terrainEffect === 'normal' && t.elevation === 0) {
@@ -780,17 +933,122 @@ export function generateAct1ArenaGrid(
     }
   }
 
-  ensureArenaConnectivity(grid, size);
+  ensureArenaConnectivity(grid);
   return grid;
 }
 
-export function getConnectedFloorTiles(grid: TileData[][], size: MapSize): GridCoord[] {
-  const { blue } = getSpawnZones(size);
+/**
+ * Generates a procedural Endless Tower arena tailored to floor depth, density, and biome.
+ * All Tower combats use randomized ('scattered') spawns, so we guarantee rich cover,
+ * biome flavor (ice patches, lava pits, stalagmites, forest clearings), and full connectivity.
+ */
+export function generateProceduralTowerMap(
+  sizeOrDims: MapSize | MapDimensions,
+  seed: number,
+  density: ArenaDensitySelection,
+  biome: ArenaBiome,
+  floor: number,
+): TileData[][] {
+  const { width, height } = resolveMapDimensions(sizeOrDims);
+  const grid = generateProceduralMap({ width, height }, seed, density);
+  const rng = mulberry32(seed ^ (floor * 9187) ^ 0x5f3759df);
+  const tier = Math.min(8, Math.floor((floor - 1) / 2));
+  const avgSide = Math.round((width + height) / 2);
+
+  const floorTiles: GridCoord[] = [];
+  for (let z = 1; z < height - 1; z++) {
+    for (let x = 1; x < width - 1; x++) {
+      const t = grid[z][x];
+      if (t.obstacle === 'floor' && t.terrainEffect === 'normal') {
+        floorTiles.push({ x, z });
+      }
+    }
+  }
+
+  // Shuffle walkable interior tiles deterministically
+  for (let i = floorTiles.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [floorTiles[i], floorTiles[j]] = [floorTiles[j], floorTiles[i]];
+  }
+
+  let cursor = 0;
+  const takeTile = (): GridCoord | null => {
+    if (cursor >= floorTiles.length) return null;
+    return floorTiles[cursor++];
+  };
+
+  // Biome-specific environmental accents
+  if (biome === 'snow') {
+    const icePatches = Math.min(12, 3 + Math.floor(avgSide / 3) + Math.floor(tier / 2));
+    for (let i = 0; i < icePatches; i++) {
+      const c = takeTile();
+      if (!c) break;
+      grid[c.z][c.x].terrainEffect = 'ice';
+    }
+  } else if (biome === 'volcanic') {
+    const pits = Math.min(6, 1 + Math.floor(tier / 2) + (avgSide >= 12 ? 2 : 0));
+    for (let i = 0; i < pits; i++) {
+      const c = takeTile();
+      if (!c) break;
+      grid[c.z][c.x].obstacle = 'pit';
+    }
+    const barrels = Math.min(4, 1 + Math.floor(tier / 3));
+    for (let i = 0; i < barrels; i++) {
+      const c = takeTile();
+      if (!c) break;
+      grid[c.z][c.x].obstacle = 'explosive_barrel';
+      grid[c.z][c.x].obstacleHp = 18;
+      grid[c.z][c.x].maxObstacleHp = 18;
+    }
+  } else if (biome === 'cavern') {
+    const pits = Math.min(4, 1 + Math.floor(tier / 3));
+    for (let i = 0; i < pits; i++) {
+      const c = takeTile();
+      if (!c) break;
+      grid[c.z][c.x].obstacle = 'pit';
+    }
+  } else if (biome === 'forest') {
+    const bushes = Math.min(4, 1 + Math.floor(avgSide / 5));
+    for (let i = 0; i < bushes; i++) {
+      const c = takeTile();
+      if (!c) break;
+      grid[c.z][c.x].obstacle = 'hay_bale';
+      grid[c.z][c.x].obstacleHp = 24;
+      grid[c.z][c.x].maxObstacleHp = 24;
+      grid[c.z][c.x].rotation = rng() * Math.PI * 2;
+    }
+  }
+
+  // Boss floors (every 5 floors) feature a central elevated platform for dramatic tactical positioning
+  if (floor % 5 === 0) {
+    const midX = Math.floor(width / 2);
+    const midZ = Math.floor(height / 2);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const tx = midX + dx;
+        const tz = midZ + dz;
+        if (tx >= 1 && tx < width - 1 && tz >= 1 && tz < height - 1) {
+          const tile = grid[tz][tx];
+          if (tile.obstacle === 'floor') {
+            tile.elevation = dx === 0 && dz === 0 ? 2 : 1;
+          }
+        }
+      }
+    }
+  }
+
+  ensureArenaConnectivity(grid);
+  return grid;
+}
+
+export function getConnectedFloorTiles(grid: TileData[][], _size?: MapSize): GridCoord[] {
+  const { width, height } = getGridDimensions(grid);
+  const { blue } = getSpawnZones(width, height);
   const start =
     blue.find((c) => isPassableObstacle(grid[c.z][c.x].obstacle, grid[c.z][c.x].destroyed)) ??
     (() => {
-      for (let z = 0; z < size; z++) {
-        for (let x = 0; x < size; x++) {
+      for (let z = 0; z < height; z++) {
+        for (let x = 0; x < width; x++) {
           if (isPassableObstacle(grid[z][x].obstacle, grid[z][x].destroyed)) {
             return { x, z };
           }
@@ -799,7 +1057,7 @@ export function getConnectedFloorTiles(grid: TileData[][], size: MapSize): GridC
       return { x: 0, z: 0 };
     })();
 
-  const visited = computeReachableSet(grid, size, start);
+  const visited = computeReachableSet(grid, width, height, start);
   const coords: GridCoord[] = [];
   for (const key of visited) {
     const [x, z] = key.split(',').map(Number);
@@ -810,20 +1068,26 @@ export function getConnectedFloorTiles(grid: TileData[][], size: MapSize): GridC
   return coords;
 }
 
-function ensureArenaConnectivity(grid: TileData[][], size: MapSize): void {
-  const { blue, red } = getSpawnZones(size);
-  const start = blue[Math.floor(blue.length / 2)];
+function ensureArenaConnectivity(grid: TileData[][], _size?: MapSize): void {
+  const { width, height } = getGridDimensions(grid);
+  const { blue, red } = getSpawnZones(width, height);
+  const start = blue[Math.floor(blue.length / 2)] ?? { x: 0, z: 0 };
   const targets = [...blue, ...red];
 
   for (let guard = 0; guard < 30; guard++) {
-    const visited = computeReachableSet(grid, size, start);
+    const visited = computeReachableSet(grid, width, height, start);
     const unreachable = targets.find((t) => !visited.has(`${t.x},${t.z}`));
     if (!unreachable) return;
 
     let carved = false;
-    const midZ = Math.floor(size / 2);
-    for (let x = 2; x < size - 2 && !carved; x++) {
-      for (const z of [unreachable.z, midZ, Math.max(0, midZ - 1), Math.min(size - 1, midZ + 1)]) {
+    const midZ = Math.floor(height / 2);
+    for (let x = 2; x < width - 2 && !carved; x++) {
+      for (const z of [
+        unreachable.z,
+        midZ,
+        Math.max(0, midZ - 1),
+        Math.min(height - 1, midZ + 1),
+      ]) {
         if (grid[z][x].obstacle !== 'floor') {
           grid[z][x].obstacle = 'floor';
           grid[z][x].carGroupId = undefined;
@@ -839,7 +1103,8 @@ function ensureArenaConnectivity(grid: TileData[][], size: MapSize): void {
 
 function computeReachableSet(
   grid: TileData[][],
-  size: MapSize,
+  width: number,
+  height: number,
   start: GridCoord,
 ): Set<string> {
   const visited = new Set<string>();
@@ -862,7 +1127,7 @@ function computeReachableSet(
     for (const [dx, dz] of dirs) {
       const nx = cur.x + dx;
       const nz = cur.z + dz;
-      if (nx < 0 || nx >= size || nz < 0 || nz >= size) continue;
+      if (nx < 0 || nx >= width || nz < 0 || nz >= height) continue;
       const key = `${nx},${nz}`;
       if (visited.has(key)) continue;
       const tile = grid[nz][nx];

@@ -10,7 +10,7 @@ interface DiceRollPopupProps {
 
 export const DiceRollPopup: React.FC<DiceRollPopupProps> = ({
   popup,
-  durationMs = 3650,
+  durationMs = 3150,
   rollLockMs = 650,
 }) => {
   const [rollingFaces, setRollingFaces] = useState<number[]>([]);
@@ -213,16 +213,16 @@ export const DiceRollPopup: React.FC<DiceRollPopupProps> = ({
         )}
 
         {/* Verdict Row */}
-        <div className="mt-2 flex items-center justify-between gap-2 min-h-[22px]">
+        <div className="mt-2 flex items-center justify-between gap-2 min-h-[26px]">
           <span
-            className={`inline-flex flex-wrap items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-extrabold leading-snug tracking-wide transition-opacity duration-150 ${outcomeBadgeClass} ${
+            className={`inline-flex flex-wrap items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-black leading-snug tracking-wide transition-opacity duration-150 ${outcomeBadgeClass} ${
               revealed ? 'opacity-100' : 'opacity-50'
             }`}
           >
             {popup.kind === 'heal' ? (
-              <Sparkles className="w-3 h-3 shrink-0" />
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
             ) : (
-              <Swords className="w-3 h-3 shrink-0" />
+              <Swords className="w-3.5 h-3.5 shrink-0" />
             )}
             <span>{revealed ? popup.outcomeText : 'Rolando dados...'}</span>
           </span>
@@ -230,12 +230,12 @@ export const DiceRollPopup: React.FC<DiceRollPopupProps> = ({
 
         {/* Full Damage Breakdown Panel */}
         {revealed && popup.damageSummary && (
-          <div className="mt-1.5 rounded-lg border border-amber-600/40 bg-amber-950/30 px-2.5 py-1.5">
-            <div className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+          <div className="mt-1.5 rounded-lg border border-amber-500/55 bg-amber-950/40 px-2.5 py-1.5">
+            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-300">
               <Flame className="w-3 h-3 text-amber-400 shrink-0" />
-              Resultado do Dano
+              Dano Aplicado
             </div>
-            <div className="mt-0.5 font-mono text-[11px] font-bold text-amber-100 tabular-nums break-words">
+            <div className="mt-0.5 font-mono text-xs font-black text-amber-100 tabular-nums break-words">
               {popup.damageSummary}
             </div>
           </div>

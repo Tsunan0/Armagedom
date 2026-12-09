@@ -19,28 +19,30 @@ import { ELEMENT_META } from '../game/elements';
 import {
   AMULETS,
   ARMORS,
+  HELMETS,
   MAIN_HAND_WEAPONS,
   OFF_HAND_ITEMS,
+  RARITY_BORDER_CLASSES,
+  RARITY_LABELS,
+  RARITY_TEXT_CLASSES,
   RINGS,
 } from '../game/equipment';
+import { formatItemInstanceLabel, formatRefinedName } from '../game/itemInstances';
 import { getRelicSanctuaryBonuses } from '../game/metaProgression';
 import { getUnitSkills } from '../game/monsters';
-import {
-  APTITUDE_DEFINITIONS,
-  PROFICIENCY_CATEGORIES,
-  PROFICIENCY_ORDER,
-  PROFICIENCY_XP_THRESHOLDS,
-  getActiveLevel4Passives,
-  getXpForNextLevel,
-} from '../game/proficiencies';
+import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions';
 import { RACE_DEFINITIONS } from '../game/races';
+import {
+  getHeroPassiveSummaries,
+  getXpForNextHeroLevel,
+  HERO_XP_THRESHOLDS,
+} from '../game/skillTree';
 import {
   MatchStats,
   MetaProgressState,
-  ProficiencyBranch,
-  ProficiencyCategoryId,
   RunState,
 } from '../game/types';
+import { EquipmentSetSynergyList, getOfferOrRewardSetDef } from './EquipmentSetPanel';
 import { PartySummaryPanel } from './PartySummaryPanel';
 import { AptitudeIcon } from './SetupOverlay';
 
@@ -48,12 +50,7 @@ interface RunRewardModalProps {
   run: RunState;
   stats?: MatchStats;
   metaProgress?: MetaProgressState;
-  onUseTome: (draftId: string, category: ProficiencyCategoryId) => void;
-  onChooseBranch: (
-    draftId: string,
-    category: ProficiencyCategoryId,
-    branch: ProficiencyBranch,
-  ) => void;
+  onUseSkillManual?: (draftId: string) => void;
   onSelectReward: (optionId: string) => void;
 }
 
@@ -61,38 +58,13 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
   run,
   stats,
   metaProgress,
-  onUseTome,
-  onChooseBranch,
+  onUseSkillManual,
   onSelectReward,
 }) => {
   const [showConsultModal, setShowConsultModal] = useState(false);
   const [selectedHeroId, setSelectedHeroId] = useState<string>(
     () => run.deployedIds[0] ?? run.reserveSquad[0]?.draftId ?? '',
   );
-
-  const availableTomes = (Object.entries(run.tomes) as Array<
-    [ProficiencyCategoryId, number | undefined]
-  >).filter(([, count]) => (count ?? 0) > 0);
-
-  const pendingBranches: Array<{
-    draftId: string;
-    heroName: string;
-    category: ProficiencyCategoryId;
-    level: number;
-  }> = [];
-
-  for (const hero of run.reserveSquad) {
-    for (const [catKey, prog] of Object.entries(hero.proficiencies)) {
-      if (prog && prog.level >= 3 && !prog.branch) {
-        pendingBranches.push({
-          draftId: hero.draftId,
-          heroName: hero.label,
-          category: catKey as ProficiencyCategoryId,
-          level: prog.level,
-        });
-      }
-    }
-  }
 
   const sanctuary = metaProgress ? getRelicSanctuaryBonuses(metaProgress) : undefined;
   const activeHero =
@@ -101,24 +73,21 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
 
   const activeHeroDerived = activeHero
     ? computeDerivedUnitStats(
-        activeHero.aptitude,
+        resolveProfessionId(activeHero.profession),
         activeHero.race,
         activeHero.loadout,
         activeHero.humanBonusAttrs,
         activeHero.baseAttributesOverride,
         sanctuary,
+        activeHero.skills,
+        activeHero.allocatedAttributes,
       )
     : null;
 
   const activeHeroArmorElem = activeHero
-    ? activeHero.loadout.armorElement ??
-      run.imbuedArmors?.[activeHero.loadout.armor] ??
-      activeHero.element
+    ? activeHero.loadout.armorElement ?? activeHero.element
     : 'Neutro';
-  const activeHeroWeaponElem = activeHero
-    ? run.imbuedMainHands?.[activeHero.loadout.mainHand] ??
-      activeHero.loadout.imbuedElement
-    : undefined;
+  const activeHeroWeaponElem = activeHero ? activeHero.loadout.imbuedElement : undefined;
 
   return (
     <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#090706]/85 backdrop-blur-sm p-4">
@@ -133,13 +102,19 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
               <h2 className="font-display text-lg font-bold tracking-wide text-[#f7f1e3]">
                 Arena Conquistada — {run.lastMissionName ?? 'Vitória Tática'}
               </h2>
-              <p className="text-xs text-[#b7ab98]">
+              <p className="text-xs text-[#b7ab98] tabular-nums">
                 {typeof run.lastGoldEarned === 'number' && run.lastGoldEarned > 0
                   ? `+${run.lastGoldEarned} Moedas de Ouro saqueadas`
                   : 'Vitória registrada'}
+                {(run.lastOrideconEarned ?? 0) > 0 ? ` · +${run.lastOrideconEarned} Oridecon` : ''}
+                {(run.lastEluniumEarned ?? 0) > 0 ? ` · +${run.lastEluniumEarned} Elunium` : ''}
                 {run.lastSecondaryCompleted
                   ? ` (inclui +${run.lastSecondaryBonusGold ?? 0}G de Desafio Secundário +10 Fragmentos de Glória!)`
                   : ''}
+                {' · '}
+                <span className="text-emerald-300 font-semibold">
+                  Descanso pós-combate: +30% PV e +60% PM
+                </span>
               </p>
             </div>
           </div>
@@ -158,8 +133,14 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
               {run.gold} Ouro
             </span>
             <span className="text-[#4a3723]">|</span>
+            <span className="font-mono text-xs font-semibold text-amber-200 tabular-nums">
+              Forja {run.forgeFragments ?? (run.oridecon ?? 0) + (run.elunium ?? 0)}
+            </span>
+            <span className="text-[#4a3723]">|</span>
             <span className="font-mono text-xs font-semibold text-[#e7ded0] tabular-nums">
-              Arenas: {run.act1Stats.arenasCompleted}/24
+              {run.campaignMode
+                ? `Nó ${(run.currentNodeIndex ?? 0)}/7`
+                : `Arenas: ${run.act1Stats.arenasCompleted}/24`}
             </span>
           </div>
         </div>
@@ -177,8 +158,7 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                   Novo Herói Resgatado para a Reserva: {run.lastRescuedHero.label}!
                 </div>
                 <div className="text-[#d6cbb8]">
-                  Raça: {RACE_DEFINITIONS[run.lastRescuedHero.race].name}
-                  {run.lastRescuedHero.isRareAptitude ? ' · Aptidão Rara (+40% XP)' : ''} · Equipamento adicionado ao Baú da Companhia.
+                  Profissão: {PROFESSION_DEFINITIONS[resolveProfessionId(run.lastRescuedHero.profession)].name} · Raça: {RACE_DEFINITIONS[run.lastRescuedHero.race].name} · Equipamento adicionado ao Baú da Companhia.
                 </div>
               </div>
             </div>
@@ -190,20 +170,21 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
           {/* Combat XP Summary */}
           {run.lastXpGains.length > 0 && (
             <div className="space-y-2">
-              <div className="text-xs font-bold uppercase tracking-wider text-amber-300/90">
-                Experiência Adquirida em Combate
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-amber-300/90">
+                  Experiência por Impacto em Combate
+                </div>
+                <span className="text-[11px] text-[#9f917c]">
+                  Apenas quem lutou ganha XP · Base garantida + divisão por impacto (Dano, Cura, Mitigação, PV perdido, Abates e Esquivas)
+                </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {run.lastXpGains.map((gain, idx) => {
-                  const catDef = PROFICIENCY_CATEGORIES[gain.category];
-                  const hero = run.reserveSquad.find((d) => d.draftId === gain.draftId);
-                  const prog = hero?.proficiencies[gain.category];
-                  const nextThresh = prog ? getXpForNextLevel(prog.level) : null;
                   const leveled = gain.newLevel > gain.prevLevel;
 
                   return (
                     <div
-                      key={`${gain.draftId}_${gain.category}_${idx}`}
+                      key={`${gain.draftId}_${idx}`}
                       className={`rounded-lg border p-3 text-xs ${
                         leveled
                           ? 'border-amber-500/60 bg-amber-950/25'
@@ -218,65 +199,33 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                           +{gain.xpAdded} XP
                         </span>
                       </div>
-                      <div className="mt-1 flex items-center justify-between text-[11px] text-[#b7ab98]">
-                        <span>{catDef.shortName}</span>
-                        <span className="font-mono tabular-nums text-amber-300">
-                          Nv {gain.newLevel}
-                          {leveled ? ' (Subiu!)' : ''}
-                        </span>
-                      </div>
-                      {prog && (
-                        <div className="mt-1.5 text-[10px] font-mono text-[#9f917c] tabular-nums">
-                          XP: {prog.xp}
-                          {nextThresh ? ` / ${nextThresh}` : ' (Máximo)'}
+                      {typeof gain.impactPct === 'number' && (
+                        <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-[#c9beab] tabular-nums">
+                          <span className="text-amber-300/90 font-semibold">
+                            Impacto: {gain.impactPct}%
+                          </span>
+                          {typeof gain.floorXp === 'number' &&
+                            typeof gain.impactBonusXp === 'number' && (
+                              <span className="text-[#9f917c]">
+                                Mín +{gain.floorXp} · Imp +{gain.impactBonusXp}
+                              </span>
+                            )}
                         </div>
                       )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Mandatory Level 3 Specialization Choices */}
-          {pendingBranches.length > 0 && (
-            <div className="rounded-xl border border-amber-500/55 bg-[#201811] p-4 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
-                <Sparkles className="w-4 h-4 shrink-0" />
-                Especialização de Nível 3 Desbloqueada (Escolha Permanente na Run)
-              </div>
-              <div className="space-y-3">
-                {pendingBranches.map((pb) => {
-                  const catDef = PROFICIENCY_CATEGORIES[pb.category];
-                  return (
-                    <div
-                      key={`${pb.draftId}_${pb.category}`}
-                      className="rounded-lg border border-[#4a3723] bg-[#14100d] p-3 space-y-2.5"
-                    >
-                      <div className="text-xs font-bold text-[#f4efe6]">
-                        {pb.heroName} — {catDef.name} (Nv {pb.level})
+                      <div className="mt-1 flex items-center justify-between text-[11px] text-[#b7ab98]">
+                        <span>
+                          Nv {gain.prevLevel} →{' '}
+                          <strong className="text-amber-300">Nv {gain.newLevel}</strong>
+                        </span>
+                        {gain.skillPointsGained > 0 && (
+                          <span className="font-mono font-bold text-sky-300 tabular-nums">
+                            +{gain.skillPointsGained} Pt Hab!
+                          </span>
+                        )}
                       </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                        {([catDef.branchA, catDef.branchB] as const).map((br) => (
-                          <button
-                            key={br.id}
-                            onClick={() => onChooseBranch(pb.draftId, pb.category, br.id)}
-                            className="rounded-lg border border-[#4d3b27] bg-[#1b1511] p-3 text-left hover:border-amber-400 hover:bg-[#241b14] transition cursor-pointer space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-amber-300">
-                                Ramo {br.id}: {br.name}
-                              </span>
-                              <span className="text-[10px] text-[#b7ab98]">{br.subtitle}</span>
-                            </div>
-                            <p className="text-[11px] text-[#e7ded0]">
-                              Nv 3: {br.level3Skill.name} — {br.level3Skill.description}
-                            </p>
-                            <p className="text-[10px] text-emerald-300">
-                              Nv 4 Passiva: {br.level4PassiveName} ({br.level4PassiveDesc})
-                            </p>
-                          </button>
-                        ))}
+                      <div className="mt-1 text-[10px] font-mono text-[#9f917c] tabular-nums">
+                        XP: {gain.currentXp}
+                        {gain.nextLevelXp ? ` / ${gain.nextLevelXp}` : ' (Máximo)'}
                       </div>
                     </div>
                   );
@@ -285,48 +234,28 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
             </div>
           )}
 
-          {/* Training Tomes Inventory */}
-          {availableTomes.length > 0 && (
+          {/* Skill Manuals Inventory */}
+          {run.skillManuals > 0 && onUseSkillManual && (
             <div className="rounded-xl border border-[#4a3723] bg-[#191410] p-4 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-300">
-                <BookOpen className="w-4 h-4 shrink-0" />
-                Tomos de Treinamento Disponíveis (+1 Nível Imediato)
+              <div className="flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-sky-300">
+                <span className="flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 shrink-0" />
+                  Manuais de Técnica Disponíveis (+1 Ponto de Habilidade)
+                </span>
+                <span className="font-mono text-amber-300 tabular-nums">
+                  {run.skillManuals}x no Baú
+                </span>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                {availableTomes.map(([cat, count]) => {
-                  const catDef = PROFICIENCY_CATEGORIES[cat];
-                  return (
-                    <div
-                      key={cat}
-                      className="rounded-lg border border-[#3a2b1d] bg-[#120e0b] p-3 space-y-2"
-                    >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-[#f4efe6]">
-                          Tomo de {catDef.shortName}
-                        </span>
-                        <span className="font-mono font-bold text-amber-300 tabular-nums">
-                          {count}x disponível
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {run.reserveSquad.map((hero) => {
-                          const prog = hero.proficiencies[cat] ?? { level: 1, xp: 1 };
-                          const isMax = prog.level >= 5;
-                          return (
-                            <button
-                              key={hero.draftId}
-                              disabled={isMax}
-                              onClick={() => onUseTome(hero.draftId, cat)}
-                              className="rounded border border-sky-600/45 bg-sky-950/35 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-800/45 disabled:opacity-35 transition cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-                            >
-                              {hero.label.split(',')[0]} (Nv {prog.level})
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="flex flex-wrap gap-1.5">
+                {run.reserveSquad.map((hero) => (
+                  <button
+                    key={hero.draftId}
+                    onClick={() => onUseSkillManual(hero.draftId)}
+                    className="rounded border border-sky-600/45 bg-sky-950/35 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-800/45 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    +1 Pt para {hero.label.split(',')[0]} (Pts: {hero.skillPoints ?? 0})
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -350,10 +279,18 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                     <Shield className="w-5 h-5 text-sky-300" />
                   ) : opt.kind === 'armor' ? (
                     <Shield className="w-5 h-5 text-slate-200" />
+                  ) : opt.kind === 'helmet' ? (
+                    <Shield className="w-5 h-5 text-cyan-300" />
                   ) : opt.kind === 'ring' ? (
                     <CircleDot className="w-5 h-5 text-yellow-300" />
                   ) : opt.kind === 'amulet' ? (
                     <Gem className="w-5 h-5 text-violet-300" />
+                  ) : opt.kind === 'forge_fragment' ? (
+                    <Gem className="w-5 h-5 text-amber-300" />
+                  ) : opt.kind === 'oridecon' ? (
+                    <Gem className="w-5 h-5 text-orange-300" />
+                  ) : opt.kind === 'elunium' ? (
+                    <Gem className="w-5 h-5 text-cyan-300" />
                   ) : (
                     <BookOpen className="w-5 h-5 text-emerald-300" />
                   );
@@ -367,17 +304,33 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                         ? 'Secundária'
                         : opt.kind === 'armor'
                           ? 'Armadura'
-                          : opt.kind === 'ring'
-                            ? 'Anel'
-                            : opt.kind === 'amulet'
-                              ? 'Amuleto'
-                              : 'Tomo +1 Nv';
+                          : opt.kind === 'helmet'
+                            ? 'Capacete'
+                            : opt.kind === 'ring'
+                              ? 'Anel'
+                              : opt.kind === 'amulet'
+                                ? 'Amuleto'
+                                : opt.kind === 'forge_fragment'
+                                  ? 'Fragmentos de Forja'
+                                  : opt.kind === 'oridecon'
+                                    ? 'Forja · Oridecon'
+                                    : opt.kind === 'elunium'
+                                      ? 'Forja · Elunium'
+                                      : 'Manual +1 Pt';
 
+                const optRarity = opt.rarity ?? 'normal';
+                const optSet = getOfferOrRewardSetDef(opt);
                 return (
                   <button
                     key={opt.id}
                     onClick={() => onSelectReward(opt.id)}
-                    className="group flex flex-col justify-between rounded-xl border border-[#4a3723] bg-[#1a1511] p-4 text-left hover:border-amber-400 hover:bg-[#231b15] transition cursor-pointer space-y-3"
+                    className={`group flex flex-col justify-between rounded-xl border bg-[#1a1511] p-4 text-left hover:border-amber-400 hover:bg-[#231b15] transition cursor-pointer space-y-3 ${
+                      optRarity !== 'normal'
+                        ? RARITY_BORDER_CLASSES[optRarity]
+                        : optSet
+                          ? 'border-emerald-600/50'
+                          : 'border-[#4a3723]'
+                    }`}
                   >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
@@ -386,14 +339,39 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                         </div>
                         <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90">
                           {kindLabel}
+                          {optSet && (
+                            <span className="ml-1 text-emerald-300">· Conjunto</span>
+                          )}
+                          {optRarity !== 'normal' && (
+                            <span className={`ml-1 ${RARITY_TEXT_CLASSES[optRarity]}`}>
+                              · {RARITY_LABELS[optRarity]}
+                            </span>
+                          )}
                         </span>
                       </div>
-                      <h3 className="font-display text-sm font-bold text-[#f7f1e3]">
+                      <h3 className={`font-display text-sm font-bold ${RARITY_TEXT_CLASSES[optRarity]}`}>
                         {opt.title}
                       </h3>
                       <p className="text-xs text-[#b7ab98] leading-relaxed">
                         {opt.subtitle}
                       </p>
+                      {optSet && (
+                        <div className="border-l-2 border-emerald-500/60 pl-2 space-y-0.5 text-[11px]">
+                          <div className="font-bold text-emerald-300">
+                            Conjunto: {optSet.name} ({optSet.pieces.length} peças)
+                          </div>
+                          <div className="text-[#c9beab] leading-snug">
+                            <span className="font-mono text-[10px] text-emerald-300">2p:</span>{' '}
+                            {optSet.tier2Label}
+                          </div>
+                          {optSet.tier3Label && (
+                            <div className="text-[#a89c88] leading-snug">
+                              <span className="font-mono text-[10px] text-emerald-300">3p:</span>{' '}
+                              {optSet.tier3Label}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5 text-xs font-bold text-amber-300 group-hover:text-amber-200 pt-1 border-t border-[#322519]">
@@ -410,7 +388,7 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
         {/* Footer Info */}
         <div className="border-t border-[#3a2b1d] bg-[#1a1410] px-5 py-2.5 text-[11px] text-[#9f917c] flex flex-wrap items-center justify-between gap-2">
           <span>
-            Distrito em curso (10 Atos até o Mini-Chefe) · Descanso &amp; Mercado surgem nos Atos 5–9 ou entre distritos · Ao concluir o distrito, os demais evoluem · XP: Nv 2 ({PROFICIENCY_XP_THRESHOLDS[2]}) · Nv 3 ({PROFICIENCY_XP_THRESHOLDS[3]}) · Nv 4 ({PROFICIENCY_XP_THRESHOLDS[4]}) · Nv 5 ({PROFICIENCY_XP_THRESHOLDS[5]})
+            Distrito em curso (10 Atos até o Mini-Chefe) · Descanso &amp; Mercado surgem nos Atos 5–9 ou entre distritos · Distribua pontos de habilidade na aba Habilidades do Acampamento · XP: Nv 2 ({HERO_XP_THRESHOLDS[2]}) · Nv 3 ({HERO_XP_THRESHOLDS[3]}) · Nv 4 ({HERO_XP_THRESHOLDS[4]}) · Nv 5 ({HERO_XP_THRESHOLDS[5]})
           </span>
         </div>
       </div>
@@ -442,12 +420,14 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                 const isSelected = hero.draftId === activeHero.draftId;
                 const isDeployed = run.deployedIds.includes(hero.draftId);
                 const d = computeDerivedUnitStats(
-                  hero.aptitude,
+                  resolveProfessionId(hero.profession),
                   hero.race,
                   hero.loadout,
                   hero.humanBonusAttrs,
                   hero.baseAttributesOverride,
                   sanctuary,
+                  hero.skills,
+                  hero.allocatedAttributes,
                 );
                 const hpNow = hero.exhausted ? 0 : hero.startingHp ?? d.maxHp;
                 return (
@@ -461,10 +441,10 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                         : 'border-[#3a2b1d] bg-[#1a1410] text-[#d6cbb8] hover:border-amber-600/50'
                     }`}
                   >
-                    <AptitudeIcon aptitude={hero.aptitude} className="w-3.5 h-3.5 text-amber-300" />
+                    <AptitudeIcon aptitude={resolveProfessionId(hero.profession)} className="w-3.5 h-3.5 text-amber-300" />
                     <span>{hero.label.split(',')[0]}</span>
                     <span className="font-mono text-[10px] text-[#9f917c] tabular-nums">
-                      PV {hpNow}/{d.maxHp}
+                      Nv {hero.level ?? 1} · PV {hpNow}/{d.maxHp}
                     </span>
                     <span
                       className={`text-[10px] ${
@@ -488,12 +468,15 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
               <div className="rounded-xl border border-[#3a2b1d] bg-[#18130f] p-4 flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-amber-500/45 bg-[#100d0a] text-amber-300">
-                    <AptitudeIcon aptitude={activeHero.aptitude} className="w-5 h-5" />
+                    <AptitudeIcon aptitude={resolveProfessionId(activeHero.profession)} className="w-5 h-5" />
                   </div>
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-display text-base font-bold text-[#f7f1e3]">
                         {activeHero.label}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-amber-300 tabular-nums">
+                        Nv {activeHero.level ?? 1}
                       </span>
                       <span
                         className="rounded px-1.5 py-0.5 text-[10px] font-bold"
@@ -507,9 +490,13 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                       </span>
                     </div>
                     <div className="text-xs text-[#b7ab98]">
-                      {RACE_DEFINITIONS[activeHero.race].name} ·{' '}
-                      {APTITUDE_DEFINITIONS[activeHero.aptitude].name}
-                      {activeHero.isRareAptitude ? ' · Aptidão Rara (+40% XP)' : ''}
+                      {RACE_DEFINITIONS[activeHero.race]?.name ?? 'Humano'} ·{' '}
+                      {PROFESSION_DEFINITIONS[resolveProfessionId(activeHero.profession)].name} · Pts Hab:{' '}
+                      <strong className="text-sky-300">{activeHero.skillPoints ?? 0}</strong> · XP:{' '}
+                      {activeHero.xp ?? 0}
+                      {getXpForNextHeroLevel(activeHero.level ?? 1)
+                        ? `/${getXpForNextHeroLevel(activeHero.level ?? 1)}`
+                        : ' (Máx)'}
                     </div>
                   </div>
                 </div>
@@ -583,103 +570,105 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                     <div>
                       <span className="text-[#8b7d69]">Principal:</span>{' '}
                       <span className="font-semibold text-[#f4efe6]">
-                        {MAIN_HAND_WEAPONS[activeHero.loadout.mainHand].name}
+                        {formatRefinedName(
+                          MAIN_HAND_WEAPONS[activeHero.loadout.mainHand].name,
+                          activeHero.loadout.mainHandRefine,
+                          activeHero.loadout.mainHandUid,
+                        )}
                       </span>
-                      {activeHeroWeaponElem ? ` [${activeHeroWeaponElem}]` : ''}
+                      {activeHeroWeaponElem ? ` · ${activeHeroWeaponElem}` : ''}
                     </div>
                     <div>
                       <span className="text-[#8b7d69]">Secundária:</span>{' '}
                       <span className="font-semibold text-[#f4efe6]">
-                        {OFF_HAND_ITEMS[activeHero.loadout.offHand].name}
+                        {formatRefinedName(
+                          OFF_HAND_ITEMS[activeHero.loadout.offHand].name,
+                          activeHero.loadout.offHandRefine,
+                          activeHero.loadout.offHandUid,
+                        )}
                       </span>
                     </div>
                     <div>
                       <span className="text-[#8b7d69]">Armadura:</span>{' '}
                       <span className="font-semibold text-[#f4efe6]">
-                        {ARMORS[activeHero.loadout.armor].name}
+                        {formatRefinedName(
+                          ARMORS[activeHero.loadout.armor].name,
+                          activeHero.loadout.armorRefine,
+                          activeHero.loadout.armorUid,
+                        )}
                       </span>
-                      {` [${activeHeroArmorElem}]`}
+                      {` · ${activeHeroArmorElem}`}
+                    </div>
+                    <div>
+                      <span className="text-[#8b7d69]">Capacete:</span>{' '}
+                      <span className="font-semibold text-[#f4efe6]">
+                        {formatRefinedName(
+                          HELMETS[activeHero.loadout.helmet ?? 'none'].name,
+                          activeHero.loadout.helmetRefine ?? 0,
+                          activeHero.loadout.helmetUid,
+                        )}
+                      </span>
                     </div>
                     <div>
                       <span className="text-[#8b7d69]">Anel:</span>{' '}
                       <span className="font-semibold text-[#f4efe6]">
-                        {RINGS[activeHero.loadout.ring].name}
+                        {formatRefinedName(
+                          RINGS[activeHero.loadout.ring].name,
+                          activeHero.loadout.ringRefine ?? 0,
+                          activeHero.loadout.ringUid,
+                        )}
                       </span>
                     </div>
                     <div className="sm:col-span-2">
                       <span className="text-[#8b7d69]">Amuleto:</span>{' '}
                       <span className="font-semibold text-[#f4efe6]">
-                        {AMULETS[activeHero.loadout.amulet].name}
+                        {formatRefinedName(
+                          AMULETS[activeHero.loadout.amulet].name,
+                          activeHero.loadout.amuletRefine ?? 0,
+                          activeHero.loadout.amuletUid,
+                        )}
                       </span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Proficiencies */}
-              <div className="rounded-xl border border-[#3a2b1d] bg-[#16110d] p-3.5 space-y-2.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                  Proficiências &amp; Progresso
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                  {PROFICIENCY_ORDER.map((catId) => {
-                    const prog = activeHero.proficiencies[catId] ?? { level: 1, xp: 1 };
-                    const next = getXpForNextLevel(prog.level);
-                    return (
-                      <div
-                        key={catId}
-                        className="rounded-lg border border-[#2f2318] bg-[#100d0a] p-2.5 text-[11px]"
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-semibold text-[#e7ded0] truncate">
-                            {PROFICIENCY_CATEGORIES[catId].shortName}
-                          </span>
-                          <span className="font-mono font-bold text-amber-300 shrink-0 tabular-nums">
-                            Nv {prog.level}
-                            {prog.branch ? ` (${prog.branch})` : ''}
-                          </span>
-                        </div>
-                        <div className="mt-1 font-mono text-[10px] text-[#9f917c] tabular-nums">
-                          XP: {prog.xp}
-                          {next ? ` / ${next}` : ' (Máx)'}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <EquipmentSetSynergyList loadout={activeHero.loadout} compact />
 
-              {/* Skills & Lv4 Passives */}
+              {/* Learned Skills & Passives */}
               <div className="rounded-xl border border-[#3a2b1d] bg-[#16110d] p-3.5 space-y-2">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                  Habilidades &amp; Passivas Ativas
+                  Habilidades &amp; Passivas Aprendidas
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {getUnitSkills('combatant', undefined, activeHero)
-                    .filter((sk) => sk.id !== 'dodge')
+                  {getUnitSkills('combatant', undefined, activeHero, true)
+                    .filter((sk) => sk.category === 'class_skill')
                     .map((sk) => (
                       <span
                         key={sk.id}
                         title={sk.description}
                         className="rounded border border-[#3a2b1d] bg-[#100d0a] px-2 py-1 text-[11px] text-[#e7ded0]"
                       >
-                        <span className="font-semibold text-amber-200">{sk.name}</span>{' '}
+                        <span className="font-semibold text-amber-200">
+                          {sk.name} {sk.skillLevel ? `Nv${sk.skillLevel}` : ''}
+                        </span>{' '}
                         <span className="font-mono text-[10px] text-[#9f917c] tabular-nums">
-                          ({sk.paCost}PA{sk.pmCost > 0 ? `·${sk.pmCost}PM` : ''})
+                          ({sk.paCost}PA{sk.goldCostInRun ? `·${sk.goldCostInRun}G` : sk.pmCost > 0 ? `·${sk.pmCost}PM` : ''})
                         </span>
                       </span>
                     ))}
-                  {getActiveLevel4Passives(PROFICIENCY_ORDER, activeHero.proficiencies).map(
-                    (p) => (
-                      <span
-                        key={p.id}
-                        title={p.desc}
-                        className="rounded border border-emerald-500/40 bg-emerald-950/30 px-2 py-1 text-[11px] text-emerald-300"
-                      >
-                        ★ {p.name}
-                      </span>
-                    ),
-                  )}
+                  {getHeroPassiveSummaries(
+                    resolveProfessionId(activeHero.profession),
+                    activeHero.skills,
+                  ).map((p) => (
+                    <span
+                      key={p.id}
+                      title={p.effectText}
+                      className="rounded border border-emerald-500/40 bg-emerald-950/30 px-2 py-1 text-[11px] text-emerald-300"
+                    >
+                      ★ {p.name} Nv{p.level}
+                    </span>
+                  ))}
                 </div>
               </div>
 
@@ -688,38 +677,40 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
                     <Archive className="w-3.5 h-3.5" />
-                    Baú da Companhia (Itens Desbloqueados)
+                    Baú da Companhia ({run.itemInstances.length} peças únicas)
                   </div>
                   <span className="font-mono text-[11px] text-[#d6cbb8] tabular-nums">
-                    Ouro: {run.gold} · Poções: {run.potions} · Antídotos: {run.antidotes}
+                    Ouro: {run.gold} · Ori: {run.oridecon ?? 0} · Elu: {run.elunium ?? 0} · Poções: {run.potions} · Antídotos: {run.antidotes}
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-[#b7ab98]">
                   <div>
-                    <span className="text-[#8b7d69]">Armas ({run.unlockedMainHands.length}):</span>{' '}
-                    {run.unlockedMainHands.map((id) => MAIN_HAND_WEAPONS[id].name).join(', ')}
-                  </div>
-                  <div>
-                    <span className="text-[#8b7d69]">Secundárias ({run.unlockedOffHands.length}):</span>{' '}
-                    {run.unlockedOffHands
-                      .filter((id) => id !== 'none')
-                      .map((id) => OFF_HAND_ITEMS[id].name)
+                    <span className="text-[#8b7d69]">Armas:</span>{' '}
+                    {run.itemInstances
+                      .filter((i) => i.slot === 'mainHand')
+                      .map((i) => formatItemInstanceLabel(i, true))
                       .join(', ') || 'Nenhuma'}
                   </div>
                   <div>
-                    <span className="text-[#8b7d69]">Armaduras ({run.unlockedArmors.length}):</span>{' '}
-                    {run.unlockedArmors.map((id) => ARMORS[id].name).join(', ')}
+                    <span className="text-[#8b7d69]">Secundárias:</span>{' '}
+                    {run.itemInstances
+                      .filter((i) => i.slot === 'offHand')
+                      .map((i) => formatItemInstanceLabel(i, true))
+                      .join(', ') || 'Nenhuma'}
+                  </div>
+                  <div>
+                    <span className="text-[#8b7d69]">Armaduras:</span>{' '}
+                    {run.itemInstances
+                      .filter((i) => i.slot === 'armor')
+                      .map((i) => formatItemInstanceLabel(i, true))
+                      .join(', ') || 'Nenhuma'}
                   </div>
                   <div>
                     <span className="text-[#8b7d69]">Acessórios:</span>{' '}
-                    {[
-                      ...run.unlockedRings
-                        .filter((id) => id !== 'none')
-                        .map((id) => RINGS[id].name),
-                      ...run.unlockedAmulets
-                        .filter((id) => id !== 'none')
-                        .map((id) => AMULETS[id].name),
-                    ].join(', ') || 'Nenhum'}
+                    {run.itemInstances
+                      .filter((i) => i.slot === 'ring' || i.slot === 'amulet')
+                      .map((i) => formatItemInstanceLabel(i))
+                      .join(', ') || 'Nenhum'}
                   </div>
                 </div>
               </div>

@@ -8,7 +8,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { MONSTER_SUBCLASSES } from '../game/monsters';
-import { APTITUDE_DEFINITIONS } from '../game/proficiencies';
+import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions';
 import { RACE_DEFINITIONS } from '../game/races';
 import { CombatUnit } from '../game/types';
 import { ArchetypeIcon } from './SetupOverlay';
@@ -125,10 +125,11 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
             const isPinned = u.id === pinnedUnitId;
             const isBlue = u.team === 'blue';
             const hpPct = Math.max(0, Math.round((u.hp / u.maxHp) * 100));
+            const profId = resolveProfessionId(u.profession);
             const subtitle =
               u.isMonster && u.monsterSubclass
                 ? MONSTER_SUBCLASSES[u.monsterSubclass].name
-                : `${APTITUDE_DEFINITIONS[u.aptitude ?? 'balanced'].name} · ${RACE_DEFINITIONS[u.race].name}`;
+                : `${PROFESSION_DEFINITIONS[profId].name} · ${RACE_DEFINITIONS[u.race]?.name ?? 'Humano'}`;
             return (
               <button
                 key={u.id}
@@ -152,7 +153,7 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
                 >
                   <ArchetypeIcon
                     classId={u.unitClass}
-                    aptitude={u.aptitude}
+                    aptitude={profId}
                     className="w-3 h-3"
                   />
                 </span>

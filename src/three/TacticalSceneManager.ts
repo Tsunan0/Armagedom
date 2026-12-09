@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { getSpawnZones } from '../game/mapGenerator';
 import {
   ArenaBiome,
+  CombatContractRuntime,
   CombatUnit,
   GridCoord,
   MapSize,
@@ -22,6 +23,7 @@ import {
   buildMineCartMesh,
   buildMossyRockMesh,
   buildPitMesh,
+  buildSacredBarrierMesh,
   buildStonePillarMesh,
   buildUnitTokenMesh,
   buildWallMesh,
@@ -176,11 +178,13 @@ export class TacticalSceneManager {
 
   private boardGroup = new THREE.Group();
   private obstacleGroup = new THREE.Group();
+  private contractGroup = new THREE.Group();
   private highlightGroup = new THREE.Group();
   private unitsGroup = new THREE.Group();
   private vfxGroup = new THREE.Group();
 
-  private mapSize: MapSize = 9;
+  private mapWidth = 9;
+  private mapHeight = 9;
   private currentBiome: ArenaBiome = 'default';
   private unitMeshes = new Map<string, THREE.Group>();
   private obstacleMeshes = new Map<string, THREE.Object3D>();
@@ -248,7 +252,7 @@ export class TacticalSceneManager {
 
   // Loop & callbacks
   private frameId = 0;
-  private clock = new THREE.Clock();
+  private timer = new THREE.Timer();
   private disposed = false;
   private onTileHoverCb?: (coord: GridCoord | null) => void;
   private onTileClickCb?: (coord: GridCoord) => void;
@@ -282,7 +286,8 @@ export class TacticalSceneManager {
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.timer.connect(document);
     this.renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -338,6 +343,7 @@ export class TacticalSceneManager {
 
     this.scene.add(this.boardGroup);
     this.scene.add(this.obstacleGroup);
+    this.scene.add(this.contractGroup);
     this.scene.add(this.highlightGroup);
     this.scene.add(this.unitsGroup);
     this.scene.add(this.vfxGroup);
@@ -419,8 +425,9 @@ export class TacticalSceneManager {
   }
 
   private gridToWorld(gx: number, gz: number, out = new THREE.Vector3()): THREE.Vector3 {
-    const half = (this.mapSize - 1) / 2;
-    return out.set(gx - half, this.getTileTopY(gx, gz), gz - half);
+    const halfX = (this.mapWidth - 1) / 2;
+    const halfZ = (this.mapHeight - 1) / 2;
+    return out.set(gx - halfX, this.getTileTopY(gx, gz), gz - halfZ);
   }
 
   private configureWeatherInstances(weather: WeatherType): void {
@@ -506,10 +513,11 @@ export class TacticalSceneManager {
   }
 
   private worldToGrid(wx: number, wz: number): GridCoord | null {
-    const half = (this.mapSize - 1) / 2;
-    const gx = Math.round(wx + half);
-    const gz = Math.round(wz + half);
-    if (gx < 0 || gx >= this.mapSize || gz < 0 || gz >= this.mapSize) return null;
+    const halfX = (this.mapWidth - 1) / 2;
+    const halfZ = (this.mapHeight - 1) / 2;
+    const gx = Math.round(wx + halfX);
+    const gz = Math.round(wz + halfZ);
+    if (gx < 0 || gx >= this.mapWidth || gz < 0 || gz >= this.mapHeight) return null;
     return { x: gx, z: gz };
   }
 
@@ -534,7 +542,8 @@ export class TacticalSceneManager {
 
   public centerCamera(): void {
     this.desiredCamTarget.set(0, 0, 0);
-    this.desiredCamZoom = this.mapSize === 14 ? 0.92 : 1.1;
+    const maxDim = Math.max(this.mapWidth, this.mapHeight);
+    this.desiredCamZoom = maxDim >= 13 ? 0.92 : 1.08;
   }
 
   public focusTile(gx: number, gz: number): void {
@@ -571,13 +580,32 @@ export class TacticalSceneManager {
       for (let v = 0; v < 4; v++) {
         const tex = quad[v];
         for (const [stateKey, cfg] of Object.entries(configs)) {
+          let tileColor = cfg.color;
+          let tileEmissive = cfg.emissive;
+          let tileEmissiveIntensity = cfg.emissiveIntensity;
+          if (biome === 'snow') {
+            if (stateKey === 'move') {
+              tileColor = 0x1d4ed8;
+              tileEmissive = 0x1e3a8a;
+              tileEmissiveIntensity = 0.58;
+            } else if (stateKey === 'moveHover') {
+              tileColor = 0x2563eb;
+              tileEmissive = 0x1d4ed8;
+              tileEmissiveIntensity = 0.85;
+            } else if (stateKey === 'spawnBlue') {
+              tileColor = 0x1e40af;
+              tileEmissive = 0x1e3a8a;
+              tileEmissiveIntensity = 0.5;
+            } else if (stateKey === 'hover') {
+              tileEmissive = 0x0ea5e9;
+              tileEmissiveIntensity = 0.36;
+            }
+          }
           const mat = new THREE.MeshStandardMaterial({
             map: tex,
-            color: new THREE.Color(cfg.color),
-            emissive:
-              biome === 'snow' && stateKey === 'hover' ? 0x0ea5e9 : cfg.emissive,
-            emissiveIntensity:
-              biome === 'snow' && stateKey === 'hover' ? 0.36 : cfg.emissiveIntensity,
+            color: new THREE.Color(tileColor),
+            emissive: tileEmissive,
+            emissiveIntensity: tileEmissiveIntensity,
             roughness,
             metalness,
           });
@@ -587,7 +615,7 @@ export class TacticalSceneManager {
     }
 
     const specialBases: Array<{
-      key: 'scorch' | 'ice' | 'fire' | 'throne';
+      key: 'scorch' | 'ice' | 'vines' | 'fire' | 'throne';
       map: THREE.Texture | null;
       baseColor: number;
       roughness: number;
@@ -606,6 +634,13 @@ export class TacticalSceneManager {
         baseColor: 0xe0f2fe,
         roughness: 0.16,
         metalness: 0.28,
+      },
+      {
+        key: 'vines',
+        map: this.textures.forestVines,
+        baseColor: 0xd9f99d,
+        roughness: 0.88,
+        metalness: 0.04,
       },
       {
         key: 'fire',
@@ -629,6 +664,7 @@ export class TacticalSceneManager {
         const isNormalFire = b.key === 'fire' && stateKey === 'normal';
         const isNormalThrone = b.key === 'throne' && stateKey === 'normal';
         const isNormalIce = b.key === 'ice' && stateKey === 'normal';
+        const isNormalVines = b.key === 'vines' && stateKey === 'normal';
         const mat = new THREE.MeshStandardMaterial({
           map: b.map,
           color: tint,
@@ -638,13 +674,17 @@ export class TacticalSceneManager {
               ? 0x7e22ce
               : isNormalIce
                 ? 0x0369a1
-                : cfg.emissive,
+                : isNormalVines
+                  ? 0x166534
+                  : cfg.emissive,
           emissiveIntensity:
             isNormalFire || isNormalThrone
               ? 0.55
               : isNormalIce
                 ? 0.16
-                : cfg.emissiveIntensity,
+                : isNormalVines
+                  ? 0.14
+                  : cfg.emissiveIntensity,
           roughness: b.roughness,
           metalness: b.metalness,
         });
@@ -687,8 +727,9 @@ export class TacticalSceneManager {
       );
     }
     if (isIce) {
+      const hazardKey = biome === 'forest' ? `vines_${stateKey}` : `ice_${stateKey}`;
       return (
-        this.tileMaterials.get(`ice_${stateKey}`) ??
+        this.tileMaterials.get(hazardKey) ??
         this.tileMaterials.get('default_v0_normal')!
       );
     }
@@ -704,10 +745,12 @@ export class TacticalSceneManager {
     showSpawnZones = false,
     biome: ArenaBiome = 'default',
   ): void {
-    this.mapSize = mapSize;
+    this.mapHeight = grid.length || mapSize;
+    this.mapWidth = grid[0]?.length ?? mapSize;
     this.currentBiome = biome;
-    this.frustumBase = mapSize === 14 ? 16.5 : 11.5;
-    this.desiredCamZoom = mapSize === 14 ? 0.95 : 1.05;
+    const maxDim = Math.max(this.mapWidth, this.mapHeight);
+    this.frustumBase = Math.max(10.5, maxDim * 1.18);
+    this.desiredCamZoom = maxDim >= 13 ? 0.95 : 1.05;
     this.desiredCamTarget.set(0, 0, 0);
     this.updateCameraProjection();
 
@@ -726,6 +769,10 @@ export class TacticalSceneManager {
       const c = this.highlightGroup.children.pop()!;
       disposeObjectTree(c);
     }
+    while (this.contractGroup.children.length > 0) {
+      const c = this.contractGroup.children.pop()!;
+      disposeObjectTree(c);
+    }
     this.pathLine = null;
 
     const biomePalette =
@@ -740,7 +787,7 @@ export class TacticalSceneManager {
               : { plinth: 0x161210, rim: 0x78562b, elev: 0x475569 };
 
     // Tabletop diorama plinth
-    const plinthGeo = new THREE.BoxGeometry(mapSize + 0.7, 0.6, mapSize + 0.7);
+    const plinthGeo = new THREE.BoxGeometry(this.mapWidth + 0.7, 0.6, this.mapHeight + 0.7);
     const plinthMat = new THREE.MeshStandardMaterial({
       color: biomePalette.plinth,
       roughness: 0.78,
@@ -751,7 +798,7 @@ export class TacticalSceneManager {
     plinth.receiveShadow = true;
     this.boardGroup.add(plinth);
 
-    const rimTrimGeo = new THREE.BoxGeometry(mapSize + 0.78, 0.08, mapSize + 0.78);
+    const rimTrimGeo = new THREE.BoxGeometry(this.mapWidth + 0.78, 0.08, this.mapHeight + 0.78);
     const rimTrimMat = new THREE.MeshStandardMaterial({
       color: biomePalette.rim,
       roughness: 0.36,
@@ -775,12 +822,12 @@ export class TacticalSceneManager {
       metalness: 0.12,
     });
 
-    const spawnZones = showSpawnZones ? getSpawnZones(mapSize) : null;
+    const spawnZones = showSpawnZones ? getSpawnZones(this.mapWidth, this.mapHeight) : null;
     const blueSet = new Set(spawnZones?.blue.map((c) => `${c.x},${c.z}`) ?? []);
     const redSet = new Set(spawnZones?.red.map((c) => `${c.x},${c.z}`) ?? []);
 
-    for (let z = 0; z < mapSize; z++) {
-      for (let x = 0; x < mapSize; x++) {
+    for (let z = 0; z < this.mapHeight; z++) {
+      for (let x = 0; x < this.mapWidth; x++) {
         const tile = grid[z][x];
         const key = `${x},${z}`;
         this.tileElevations.set(key, tile.elevation ?? 0);
@@ -850,8 +897,8 @@ export class TacticalSceneManager {
     const biome = this.currentBiome;
 
     // Refresh fire & scorch states on existing tile meshes
-    for (let z = 0; z < this.mapSize; z++) {
-      for (let x = 0; x < this.mapSize; x++) {
+    for (let z = 0; z < this.mapHeight; z++) {
+      for (let x = 0; x < this.mapWidth; x++) {
         const tile = grid[z]?.[x];
         const entry = this.tileMeshes.get(`${x},${z}`);
         if (tile && entry) {
@@ -877,11 +924,18 @@ export class TacticalSceneManager {
 
     const renderedCarGroups = new Set<string>();
 
-    for (let z = 0; z < this.mapSize; z++) {
-      for (let x = 0; x < this.mapSize; x++) {
+    for (let z = 0; z < this.mapHeight; z++) {
+      for (let x = 0; x < this.mapWidth; x++) {
         const tile = grid[z][x];
         const key = `${x},${z}`;
         const worldPos = this.gridToWorld(x, z, new THREE.Vector3());
+
+        if ((tile.sacredBarrierTurns ?? 0) > 0) {
+          const barrier = buildSacredBarrierMesh();
+          barrier.position.copy(worldPos);
+          this.obstacleGroup.add(barrier);
+          this.obstacleMeshes.set(`${key}_sacred_barrier`, barrier);
+        }
 
         if ((tile.tempPillarTurns ?? 0) > 0 && tile.obstacle === 'floor') {
           const pillar = buildStonePillarMesh(this.textures);
@@ -967,8 +1021,8 @@ export class TacticalSceneManager {
           renderedCarGroups.add(gid);
 
           let partner: TileData | undefined;
-          for (let pz = 0; pz < this.mapSize; pz++) {
-            for (let px = 0; px < this.mapSize; px++) {
+          for (let pz = 0; pz < this.mapHeight; pz++) {
+            for (let px = 0; px < this.mapWidth; px++) {
               const cand = grid[pz][px];
               if (
                 cand.carGroupId === gid &&
@@ -1022,6 +1076,9 @@ export class TacticalSceneManager {
     // Transition newly slain units into a 1s fade-out, or immediately dispose stale meshes
     for (const [id, mesh] of this.unitMeshes.entries()) {
       if (!aliveIds.has(id)) {
+        if (this.moveAnim && this.moveAnim.unitId === id) {
+          this.moveAnim = null;
+        }
         this.unitMeshes.delete(id);
         this.unitReactions.delete(id);
         this.attackerLunges.delete(id);
@@ -1063,7 +1120,8 @@ export class TacticalSceneManager {
 
     for (const u of units) {
       if (!u.alive) continue;
-      const meshSig = `${u.unitClass}_${u.team}_${u.aptitude ?? ''}_${u.loadout.mainHand}_${u.loadout.offHand}_${u.loadout.armor}_${u.monsterSubclass ?? ''}`;
+      const unitScale = u.visualScale ?? 1;
+      const meshSig = `${u.unitClass}_${u.team}_${u.profession ?? ''}_${u.loadout.mainHand}_${u.loadout.offHand}_${u.loadout.armor}_${u.monsterSubclass ?? ''}_${unitScale}`;
       let token = this.unitMeshes.get(u.id);
       if (token && token.userData.meshSig !== meshSig) {
         this.unitsGroup.remove(token);
@@ -1077,27 +1135,48 @@ export class TacticalSceneManager {
           u.team,
           this.textures,
           u.monsterSubclass,
-          u.aptitude,
+          u.profession,
           u.loadout,
         );
         token.userData.meshSig = meshSig;
+        if (unitScale !== 1) {
+          token.scale.setScalar(unitScale);
+        }
         this.gridToWorld(u.x, u.z, token.position);
         token.rotation.y = u.facing;
-        // Cache figure materials so hit flash can animate emissive cleanly per-unit
+        // Cache figure materials so hit flash & stealth opacity can animate cleanly per-unit
         const flashMaterials: CachedFlashMat[] = [];
+        const opacityMaterials: Array<{
+          mat: THREE.Material;
+          baseOpacity: number;
+          baseTransparent: boolean;
+        }> = [];
         const fig = token.getObjectByName('token_figure');
         if (fig) {
+          token.userData.baseFigScaleY = fig.scale.y;
           fig.traverse((obj) => {
-            if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
-              flashMaterials.push({
-                mat: obj.material,
-                baseEmissive: obj.material.emissive.clone(),
-                baseIntensity: obj.material.emissiveIntensity,
-              });
+            if (obj instanceof THREE.Mesh) {
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const m of mats) {
+                if (!m) continue;
+                opacityMaterials.push({
+                  mat: m,
+                  baseOpacity: m.opacity ?? 1,
+                  baseTransparent: m.transparent,
+                });
+                if (m instanceof THREE.MeshStandardMaterial) {
+                  flashMaterials.push({
+                    mat: m,
+                    baseEmissive: m.emissive.clone(),
+                    baseIntensity: m.emissiveIntensity,
+                  });
+                }
+              }
             }
           });
         }
         token.userData.flashMaterials = flashMaterials;
+        token.userData.opacityMaterials = opacityMaterials;
         this.unitsGroup.add(token);
         this.unitMeshes.set(u.id, token);
       }
@@ -1109,6 +1188,29 @@ export class TacticalSceneManager {
         token.userData.targetFacing = u.facing;
       }
 
+      // Apply crouching posture and stealth translucency cleanly
+      const figNode = token.getObjectByName('token_figure');
+      if (figNode) {
+        const baseScaleY = (token.userData.baseFigScaleY as number | undefined) ?? 1;
+        figNode.scale.y = u.status.crouching ? baseScaleY * 0.76 : baseScaleY;
+        figNode.position.y = u.status.crouching ? 0.11 : 0.14;
+      }
+      const opacityMats = token.userData.opacityMaterials as
+        | Array<{ mat: THREE.Material; baseOpacity: number; baseTransparent: boolean }>
+        | undefined;
+      if (opacityMats) {
+        const isHidden = (u.status.hiddenTurns ?? 0) > 0;
+        for (const entry of opacityMats) {
+          if (isHidden) {
+            entry.mat.transparent = true;
+            entry.mat.opacity = entry.baseOpacity * 0.28;
+          } else {
+            entry.mat.transparent = entry.baseTransparent;
+            entry.mat.opacity = entry.baseOpacity;
+          }
+        }
+      }
+
       // Toggle status visual indicators
       const bulwarkNode = token.getObjectByName('status_bulwark');
       if (bulwarkNode) {
@@ -1116,10 +1218,19 @@ export class TacticalSceneManager {
           u.status.bulwarkTurns > 0 ||
           u.status.guardStanceTurns > 0 ||
           u.status.shieldBlockActive ||
-          u.status.fortressTurns > 0;
+          u.status.fortressTurns > 0 ||
+          u.status.vigorTurns > 0 ||
+          u.status.magicShieldTurns > 0 ||
+          u.status.preparedReaction;
       }
       const blessedNode = token.getObjectByName('status_blessed');
-      if (blessedNode) blessedNode.visible = u.status.blessedTurns > 0;
+      if (blessedNode) {
+        blessedNode.visible =
+          u.status.blessedTurns > 0 ||
+          u.status.blessingTurns > 0 ||
+          u.status.agiUpTurns > 0 ||
+          u.status.concentrateTurns > 0;
+      }
       const markedNode = token.getObjectByName('status_marked');
       if (markedNode) markedNode.visible = Boolean(u.status.markedByUnitId);
     }
@@ -1151,6 +1262,181 @@ export class TacticalSceneManager {
     }
 
     this.emitProjectedPositions(true);
+  }
+
+  public syncContractObjects(
+    contractRuntime?: CombatContractRuntime | null,
+    units: CombatUnit[] = [],
+  ): void {
+    while (this.contractGroup.children.length > 0) {
+      const child = this.contractGroup.children.pop()!;
+      disposeObjectTree(child);
+    }
+    if (!contractRuntime) return;
+
+    // 1. Safe Zone emerald extraction/escort pads
+    for (const tile of contractRuntime.safeZoneTiles) {
+      const pos = this.gridToWorld(tile.x, tile.z, new THREE.Vector3());
+      const pad = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.86, 0.86),
+        new THREE.MeshBasicMaterial({
+          color: 0x10b981,
+          transparent: true,
+          opacity: 0.34,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      pad.rotation.x = -Math.PI / 2;
+      pad.position.set(pos.x, pos.y + 0.025, pos.z);
+      this.contractGroup.add(pad);
+
+      const border = new THREE.Mesh(
+        new THREE.RingGeometry(0.36, 0.44, 4),
+        new THREE.MeshBasicMaterial({
+          color: 0x34d399,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      border.rotation.x = -Math.PI / 2;
+      border.rotation.z = Math.PI / 4;
+      border.position.set(pos.x, pos.y + 0.032, pos.z);
+      this.contractGroup.add(border);
+    }
+
+    // 2. Uncollected Extraction Cargo packages (gold supply crates)
+    for (const node of contractRuntime.cargoNodes ?? []) {
+      if (node.collected || node.destroyed) continue;
+      const pos = this.gridToWorld(node.x, node.z, new THREE.Vector3());
+      const g = new THREE.Group();
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.36, 0.46),
+        new THREE.MeshStandardMaterial({
+          color: 0xd97706,
+          emissive: 0x92400e,
+          emissiveIntensity: 0.45,
+          roughness: 0.45,
+          metalness: 0.35,
+        }),
+      );
+      box.position.y = 0.18;
+      box.castShadow = true;
+      g.add(box);
+      const strap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.49, 0.08, 0.14),
+        new THREE.MeshStandardMaterial({ color: 0xfef08a, metalness: 0.7, roughness: 0.25 }),
+      );
+      strap.position.y = 0.26;
+      g.add(strap);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.34, 0.42, 24),
+        new THREE.MeshBasicMaterial({
+          color: 0xfbbf24,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      g.add(ring);
+      g.position.copy(pos);
+      this.contractGroup.add(g);
+    }
+
+    // 3. Undestroyed Sabotage Targets (crimson egg/crystal spires)
+    for (const target of contractRuntime.sabotageTargets ?? []) {
+      if (target.destroyed) continue;
+      const pos = this.gridToWorld(target.x, target.z, new THREE.Vector3());
+      const g = new THREE.Group();
+      const spire = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.34, 0),
+        new THREE.MeshStandardMaterial({
+          color: 0xf43f5e,
+          emissive: 0x9f1239,
+          emissiveIntensity: 0.75,
+          roughness: 0.25,
+          metalness: 0.4,
+        }),
+      );
+      spire.scale.set(0.85, 1.45, 0.85);
+      spire.position.y = 0.52;
+      spire.castShadow = true;
+      g.add(spire);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.36, 0.45, 24),
+        new THREE.MeshBasicMaterial({
+          color: 0xfb7185,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.88,
+          depthWrite: false,
+        }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      g.add(ring);
+      g.position.copy(pos);
+      this.contractGroup.add(g);
+    }
+
+    // 4. Undestroyed Defense Supply Crates (fortified amber crates)
+    for (const crate of contractRuntime.defenseCrates ?? []) {
+      if (crate.destroyed) continue;
+      const pos = this.gridToWorld(crate.x, crate.z, new THREE.Vector3());
+      const g = new THREE.Group();
+      const crateMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.52, 0.62),
+        new THREE.MeshStandardMaterial({
+          color: 0xb45309,
+          emissive: 0x78350f,
+          emissiveIntensity: 0.35,
+          roughness: 0.6,
+          metalness: 0.25,
+        }),
+      );
+      crateMesh.position.y = 0.26;
+      crateMesh.castShadow = true;
+      g.add(crateMesh);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.38, 0.46, 24),
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      g.add(ring);
+      g.position.copy(pos);
+      this.contractGroup.add(g);
+    }
+
+    // 5. Golden escort halo under living allied NPCs
+    for (const npc of units) {
+      if (!npc.alive || !npc.isEscortNpc) continue;
+      const pos = this.gridToWorld(npc.x, npc.z, new THREE.Vector3());
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.42, 0.5, 28),
+        new THREE.MeshBasicMaterial({
+          color: npc.npcRescued ? 0x34d399 : 0xfbbf24,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.9,
+          depthWrite: false,
+        }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(pos.x, pos.y + 0.035, pos.z);
+      this.contractGroup.add(ring);
+    }
   }
 
   public animateUnitMove(
@@ -1792,9 +2078,10 @@ export class TacticalSceneManager {
       this.desiredCamTarget.z -= Math.sin(this.camYaw) * panSpeed;
     }
 
-    const bound = this.mapSize * 0.6;
-    this.desiredCamTarget.x = THREE.MathUtils.clamp(this.desiredCamTarget.x, -bound, bound);
-    this.desiredCamTarget.z = THREE.MathUtils.clamp(this.desiredCamTarget.z, -bound, bound);
+    const boundX = this.mapWidth * 0.6;
+    const boundZ = this.mapHeight * 0.6;
+    this.desiredCamTarget.x = THREE.MathUtils.clamp(this.desiredCamTarget.x, -boundX, boundX);
+    this.desiredCamTarget.z = THREE.MathUtils.clamp(this.desiredCamTarget.z, -boundZ, boundZ);
 
     if (dt > 0) {
       this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, this.desiredCamTarget.x, lambda, dt);
@@ -2218,9 +2505,10 @@ export class TacticalSceneManager {
 
     const tick = () => {
       if (this.disposed) return;
-      const rawDt = this.clock.getDelta();
+      this.timer.update();
+      const rawDt = this.timer.getDelta();
       const dt = Math.min(rawDt, 0.05);
-      const elapsed = this.clock.elapsedTime;
+      const elapsed = this.timer.getElapsed();
 
       this.updateCameraTransform(dt);
       this.stepAnimations(dt, elapsed);
@@ -2360,6 +2648,7 @@ export class TacticalSceneManager {
 
   public dispose(): void {
     this.disposed = true;
+    this.timer.dispose();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
 

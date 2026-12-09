@@ -1,0 +1,197 @@
+﻿🏹 ARQUEIRO (Skill Tree — Máx Nvl 3)
+* STR: 2
+* AGI: 3
+* VIT: 2
+* INT: 3
+* DEX: 5 (Atributo Principal)
+* PM: 12
+Equipamentos & Porte
+* Arco Longo (2H): Maior alcance base no grid (até 6 caselas), exige ambas as mãos.
+* Besta (1H): Alcance médio no grid (até 4 caselas), permite equipar Escudo ou Adaga na mão secundária para bônus de Esquiva ou defesa corpo a corpo. Se for usada com Escudo/Adaga na mão secundária, após realizar um disparo, o personagem precisa gastar a ação Recarregar (1 PA ou Movimento) para engatilhar a próxima virote antes de poder atirar novamente! Se for usada com a mão secundária totalmente vazia (usando 2 mãos para manejar), a recarga é automática e gratuita.
+1. Olhos de Coruja (Passiva | Máx Nvl 3):
+* Aumenta a Destreza (DEX). Cada ponto investido concede +1 de Precisão (DC) e +1 de Dano com Arcos/Bestas.
+1. Olhos de Águia (Passiva | Máx Nvl 3 | Requisito: Olhos de Coruja Nvl 1):
+* Aumenta o alcance máximo de Arcos e Bestas em +1 casela no grid por ponto investido (máximo +3 caselas).
+1. Rajada de Flechas (Ativa | 1 PA | 2 PM | Requisito: Olhos de Águia Nvl 1) CD : "1 rodadas":
+* Dispara 2 projéteis consecutivos em um único ataque. Cada nível incrementa o dano de cada disparo.
+1. Disparo Violento (Ativa | 1 PA | 0 PM | Requisito: Rajada de Flechas Nvl 2) CD : "2 rodadas":
+* Dispara um projétil pesado que causa dano físico e empurra o alvo 2 caselas para trás. Se o alvo for empurrado contra um pilar ou obstáculo, fica Atordoado (Stun) por 1 turno.
+1. Chuva de Flechas (Ativa | 1 PA | 3 PM | Requisito: Disparo Violento Nvl 1) CD : "2 rodadas":
+* Dispara uma rajada para o alto atingindo uma área 3x3 no grid, empurrando as unidades afetadas 1 casela para longe do centro.
+1. Concentrar (Ativa | 0 PA | 2 PM | Requisito: Olhos de Coruja Nvl 1) - CD : "2 rodadas":
+* Ativa por 2 rodadas: concede bônus temporário de AGI/DEX (+1 no Nvl 1, +2 no Nvl 2, +3 no Nvl 3) e revela unidades invisíveis/ocultas num raio de 4 caselas.
+1. Fabricar Flechas (Ativa | 1 PA | 1 PM | Requisito: Rajada de Flechas Nvl 1) - CD : "1 rodadas":
+* Desfere um ataque básico disparando uma flecha puramente elemental (Fogo, Água, Vento ou Terra), permitindo explorar vulnerabilidades no grid.
+⚔️ ESPADACHIM (Skill Tree — Máx Nvl 3)
+* STR: 5 (Atributo Principal)
+* AGI: 2
+* VIT: 5 (Atributo Secundário)
+* INT: 1
+* DEX: 2
+* PM: 8
+capazes de utilizar Espadas de 1 mão, Espadas de 2 mãos, adagas, Empunhadura Dupla (2 Espadas), Lanças (1H e 2H), Machados, Martelos, Maças e Escudos
+1. Perícia com Espada de 1 Mão (Passiva | Máx Nvl 3):
+* Cada ponto investido concede +1 na DC de acerto e +1 de Dano Físico ao empunhar espadas de 1 mão.
+1. Perícia com Espada de 2 Mãos (Passiva | Máx Nvl 3):
+* Cada ponto investido concede +1 na DC de acerto e +2 de Dano Físico ao empunhar espadas de 2 mãos.
+1. Aumentar Recuperação de HP (Passiva | Máx Nvl 3):
+* Concede uma pequena regeneração passiva de PV no início de cada rodada de combate (ex: +2 PV no Nvl 1, +4 PV no Nvl 2, +6 PV no Nvl 3).
+1. Golpe Fulminante (Ativa | 1 PA | 1 PM) - CD : "1 rodada":
+* Ataque físico pesado de 1 alvo com 30% de chance direta de aplicar Atordoado (Stun) por 1 turno.
+1. Provocar (Ativa | 0 PA | 1 PM)- CD : "1 rodada":
+* Provoca um inimigo a até 3 caselas. Força o alvo a focar no Espadachim no próximo turno e reduz a RD do inimigo (-1 no Nvl 1, -2 no Nvl 2, -3 no Nvl 3).
+1. Impacto Explosivo (Ativa | 1 PA | 3 PM | Requisito: Golpe Fulminante Nvl 2) - CD : "2 rodadas":
+* Golpeia o solo liberando uma onda de choque de Fogo em área 3x3, empurrando os inimigos 1 casela e encantando a lâmina com Fogo por 2 rodadas.
+1. Vigor (Ativa | 0 PA | 2 PM | Requisito: Provocar Nvl 1) - CD : "2 rodadas":
+* Postura defensiva por 2 rodadas: concede RD adicional (+2 no Nvl 1, +4 no Nvl 2, +6 no Nvl 3) e imunidade total a atordoamento, congelamento e empurrões no grid.
+🗡️ 3. GATUNO (Thief — Skill Tree — Máx Nvl 3)
+* STR: 2
+* AGI: 5 (Atributo Principal)
+* VIT: 2
+* INT: 2
+* DEX: 4 (Atributo Secundário)
+* PM: 10
+Equipamentos & Porte
+* Adaga (1H): Permite o uso de Empunhadura Dupla (2 Adagas) ou combinação com Escudo/Espada de 1 Mão.
+* Besta (1H): Pode disparar à distância (exige recarga se a outra mão estiver ocupada com escudo/adaga).
+Árvore de Habilidades
+1. Perícia em Esquiva (Passiva | Máx Nvl 3):
+* Aumenta a agilidade de esquiva do Gatuno. Cada ponto investido concede +1 no teste permanente de Esquiva (+1 no Nvl 1, +2 no Nvl 2, +3 no Nvl 3).
+1. Ataque Duplo (Passiva | Máx Nvl 3):
+* Concede chance de desferir um segundo ataque básico automático ao atacar com Adagas (15% no Nvl 1, 30% no Nvl 2, 45% no Nvl 3).
+1. Envenenar (Ativa | 1 PA | 1 PM) - CD : "0 rodadas":
+* Ataque ágil com lâmina que causa dano físico e aplica o status Envenenado no alvo por 3 rodadas (causa dano contínuo de Veneno no início do turno do inimigo).
+1. Desintoxicar (Ativa | 0 PA | 1 PM | Requisito: Envenenar Nvl 1)- CD : "0 rodadas":
+* Purifica e remove instantaneamente o status Envenenado do próprio Gatuno ou de um aliado adjacente.
+1. Chutar Areia (Ativa | 0 PA | 1 PM | Requisito: Envenenar Nvl 1)- CD : "1 rodadas":
+* Reduz a Precisão (DC) do alvo em -2 por 2 rodadas.
+1. Esconderijo (Ativa | 0 PA | 2 PM | Requisito: Perícia em Esquiva Nvl 1)- CD : "2 rodadas":
+* Torna-se Oculto/Invisível no grid por até 2 rodadas. Inimigos não podem alvejá-lo diretamente e ataques em área não o acertam. Não pode se mover nem atacar / usar habilidade enquanto estiver escondido.
+1. Recuar (Ativa | 0 PA | 1 PM)- CD : "1 rodadas":
+* Da um salto acrobático de desengajamento, recuando instantaneamente 3 caselas em linha reta para trás no grid sem provocar ataques de oportunidade ou reações.
+🔫 2. JUSTICEIRO (Gunslinger — Skill Tree — Máx Nvl 3)
+* STR: 2
+* AGI: 4 (Atributo Secundário)
+* VIT: 2
+* INT: 2
+* DEX: 5 (Atributo Principal)
+* PM: 10
+Equipamentos & Porte
+* Pistola (1H): Permite empunhadura dupla (2 Pistolas) ou combinação com Escudo/Adaga.
+* Rifle (2H): Exige ambas as mãos, oferece maior alcance e perfuração de armadura (RD).
+Árvore de Habilidades
+1. Olhos de Serpente (Passiva | Máx Nvl 3):
+* Aumenta a visão tática e o alcance com armas de fogo. Cada ponto investido concede +1 casela de alcance máximo para Pistolas e Rifles no grid (máximo +3 caselas).
+1. Aumentar Precisão (Passiva | Máx Nvl 3):
+* Cada ponto investido concede +1 na Precisão (DC) e +1 no dano físico com qualquer arma de fogo.
+1. Cara ou Coroa (Ativa | 0 PA | 1 PM) - CD : "1 rodadas":
+* Joga uma moeda para ativar um bônus de sorte por 2 rodadas: concede +2 de Esquiva se der Cara ou +2 de Dano Físico se der Coroa.
+1. Rajada Certeira / Queima-Roupa (Ativa | 1 PA | 1 PM | Requisito: Olhos de Serpente Nvl 1)- CD : "0 rodadas":
+* Disparo devastador de Pistola. Pode ser executado contra um alvo colado (adjacente) sem sofrer qualquer penalidade de combate próximo, empurrando o alvo 1 casela para trás.
+1. Desperado (Ativa | 1 PA | 3 PM | Requisito: Rajada Certeira Nvl 2)- CD : "2 rodadas":
+* Dispara freneticamente para todos os lados, atingindo uma área 3x3 centrada no Justiceiro. Causa dano físico a todas as unidades inimigas adjacentes.
+1. Ataque Gatling / Tiro Bombinha (Ativa | 1 PA | 3 PM | Requisito: Aumentar Precisão Nvl 1)- CD : "2 rodadas":
+* Dispara uma munição explosiva a até 5 caselas de distância, causando dano de Fogo/Impacto em uma área 3x3 no grid.
+1. Rastrear o Alvo / Ataque Certeiro (Ativa | 1 PA | 2 PM | Requisito: Olhos de Serpente Nvl 2)- CD : "1 rodadas":
+* Disparo de precisão cirúrgica de longa distância (exige Rifle 2H). Tem +2 de precisão (CD) e Ignora 50% da Redução de Dano (RD) do alvo.
+1. Pânico do Justiceiro / Resistência Final (Ativa | 0 PA | 2 PM | Requisito: Cara ou Coroa Nvl 1)- CD : "3 rodadas":
+* Postura de desespero ativável quando os PV do Justiceiro caem abaixo de 40%: concede +4 de Esquiva e +2 Pontos de Movimento por 2 rodadas.
+🔮 5. MAGO (Mage — Skill Tree — Máx Nvl 3)
+* STR: 1
+* AGI: 2
+* VIT: 2
+* INT: 6 (Atributo Principal)
+* DEX: 4 (Necessário para mirar as lanças/projéteis mágicos)
+* PM: 18
+Equipamentos & Porte
+* Cajado (2H): Exige ambas as mãos, mas amplia o dano mágico e reduz o custo de PM das magias em -1.
+* Varinha / Tomo / Adaga (1H): Permite o uso combinado com Escudo na mão secundária para maior segurança defensiva.
+Árvore de Habilidades
+1. Aumentar Recuperação de SP (Passiva | Máx Nvl 3):
+* Concede uma pequena regeneração passiva de PM no início de cada rodada de combate (+1 PM no Nvl 1, +2 PM no Nvl 2, +3 PM no Nvl 3).
+1. Lança Elemental (Fogo / Gelo / Raios) (Ativa | 1 PA | 2 PM | Máx Nvl 3)- CD : "0 rodadas":
+* Disparo mágico de 1 alvo a até 5 caselas no grid. O Mago escolhe o elemento ao conjurar.
+1. Bola de Fogo (Ativa | 1 PA | 3 PM | Máx Nvl 3 | Requisito: Lança Elemental Nvl 1)- CD : "1 rodadas":
+* Dispara uma esfera incandescente que explode em uma área 3x3 no grid, causando dano de Fogo a todas as unidades na área.
+1. Rajada Congelante (Ativa | 1 PA | 3 PM | Máx Nvl 3 | Requisito: Lança Elemental Nvl 1)- CD : "1 rodadas":
+* Ataque de Água/Gelo de 1 alvo que pode aplicar Congelado ou Lento por 1 turno (50% para cada).
+1. Escudo Mágico / Proteção Arcana (Ativa | 0 PA | 3 PM | Máx Nvl 3 | Requisito: Aumentar Recuperação de SP Nvl 1)- CD : "2 rodadas":
+* Ativa uma aura de proteção individual por 2 rodadas: ganha +3 RD por duas rodadas.
+1. Petrificar (Ativa | 0 PA | 3 PM | Máx Nvl 3)- CD : "2 rodadas":
+* Possui 40% + int de chance de aplicar o status Petrificado no alvo em até 3 casas.
+1. Chama Reveladora (Ativa | 0 PA | 1 PM | Máx Nvl 3)- CD : "1 rodadas":
+* Revela unidades ocultas/invisíveis em uma área 3x3 centrada no Mago.
+🛒 6. MERCADOR (Merchant — Skill Tree — Máx Nvl 3)
+* STR: 4 (Atributo Principal)
+* AGI: 2
+* VIT: 4 (Atributo Secundário)
+* INT: 2
+* DEX: 3
+* PM: 10
+Equipamentos & Porte
+* Machado de 2 Mãos (2H): Alto dano contundente/cortante e quebra de postura.
+* Machado de 1 Mão / Maça / Espada (1H): Permite empunhadura combinada com Escudo.
+Árvore de Habilidades
+1. Perícia com Machados & Maças (Passiva | Máx Nvl 3):
+* Cada ponto investido concede +1 na Precisão (DC) e +1 de Dano Físico ao utilizar Machados (1H/2H) ou Maças.
+1. Grito de Guerra (Ativa | 0 PA | 2 PM | Máx Nvl 3)- CD : "2 rodadas":
+* Solta um brado de encorajamento: concede +1 de FOR e +1 de Dano Físico para o Mercador e todos os aliados a até 3 caselas no grid por 2 rodadas.
+1. Mammonita (Ativa | 1 PA | 0 PM + 10 Ouro | Máx Nvl 3)- CD : "0 rodadas":
+* Sacrifica 10 Ouro do inventário para desferir um ataque físico devastador em 1 alvo adjacente (+50% de dano no Nvl 1, +100% no Nvl 2, +150% no Nvl 3).
+1. Usar Carrinho / Carga Pesada (Passiva | Máx Nvl 3):
+* Expande a capacidade de inventário do Mercador e reduz penalidades do Mercador de movimento impostas por terrenos difíceis.
+1. Cavalo-de-Pau (Ativa | 1 PA | 1 PM | Máx Nvl 3 | Requisito: Usar Carrinho Nvl 1)- CD : "1 rodadas":
+* Causando dano físico contundente em todas as casas ao redor do Mercador e empurra todos os inimigos afetados 1 caselas para trás.
+1. Desconto / Superfaturar (Passiva | Máx Nvl 3):
+2. Concede desconto nas compras com o Ferreiro/Mercado e aumenta o Ouro recebido ao vender espólios (10% no Nvl 1, 20% no Nvl 2, 30% no Nvl 3).
+3. A outra face (Ativa | 1 PA | 0 PM | Máx Nvl 1)- CD : "1 rodadas":
+* Realiza 1 ataque básico. Se acertar, realiza outro (rola esquiva só no primeiro - o segundo é garantido).
+✝️ 1. NOVIÇO (Acolyte — Skill Tree — Máx Nvl 3)
+* STR: 2
+* AGI: 2
+* VIT: 3
+* INT: 5 (Atributo Principal)
+* DEX: 3
+* PM: 16
+Equipamentos & Porte
+* Cajado / Bastão (2H): Aumenta a eficiência das curas e o alcance dos milagres no grid.
+* Maça / Símbolo Sagrado (1H): Permite o uso combinado com Escudo na mão secundária para maior RD e bloqueio.
+Árvore de Habilidades
+1. Curar (Ativa | 1 PA | 3 PM | Máx Nvl 3)- CD : "0 rodadas":
+* Restaura PV de um aliado a até 4 caselas no grid (+5 PV no Nvl 1, +10 PV no Nvl 2, +15 PV no Nvl 3). Se alvejado contra um Morto-Vivo, causa dano Sagrado mágico equivalente.
+1. Bênção (Ativa | 0 PA | 2 PM | Máx Nvl 3 | Requisito: Curar Nvl 1)- CD : "1 rodadas":
+* Abençoa um aliado a até 4 caselas por 2 rodadas: concede +1 de FOR, DEX e INT no Nvl 1 (+2 no Nvl 2, +3 no Nvl 3). Se usado contra Mortos-Vivos/Demônios, reduz a Precisão e a RD deles na mesma proporção.
+1. Aumentar Agilidade (Ativa | 0 PA | 2 PM | Máx Nvl 3 | Requisito: Curar Nvl 1)- CD : "1 rodadas":
+* Concede a um aliado +1 Ponto de Movimento no grid e +1 de Esquiva por 2 rodadas (+2 no Nvl 2, +3 no Nvl 3) e cura o status Lento.
+1. Diminuir Agilidade (Ativa | 0 PA | 2 PM | Máx Nvl 3 | Requisito: Aumentar Agilidade Nvl 1)- CD : "1 rodadas":
+* Lança uma maldição em um inimigo a até 4 caselas: reduz em 2 caselas a movimentação do alvo e impõe -2 no teste de Esquiva por 2 rodadas.
+1. Escudo Sagrado / Angelus (Ativa | 1 PA | 3 PM | Máx Nvl 3 | Requisito: Bênção Nvl 1)- CD : "2 rodadas":
+* Convocação no grid: Ergue uma barreira de luz em uma casela por 1 rodada que bloqueia 100% de qualquer ataque disparado à distância (Ranged) que tente passar por ela.
+1. Luz Divina (Ativa | 1 PA | 2 PM | Máx Nvl 3)- CD : "0 rodadas":
+* Dispara um raio de luz sagrada de 1 alvo a até 4 caselas no grid. Causa dano mágico de elemento Sagrado.
+1. Medicar (Ativa | 0 PA | 2 PM | Máx Nvl 3) - CD : "1 rodada":
+2. Purifica e remove instantaneamente 1 status negativo (Cegueira, Veneno, Silêncio ou Envenenado) de um aliado adjacente
+3. Revelação (Ativa | 0 PA | 1 PM | Máx Nvl 3)- CD : "1 rodada":
+* revela inimigos ocultos/invisíveis em uma área 3x3 centrada no Noviço.
+🥋 2. TAEKWON (Taekwondo Fighter — Skill Tree — Máx Nvl 3)
+* STR: 4 (Atributo Secundário)
+* AGI: 4 (Atributo Secundário)
+* VIT: 3
+* INT: 1
+* DEX: 3
+* PM: 8
+Equipamentos & Porte
+* Combate Desarmado (Mãos e Pés Limpos / Manoplas): Não utiliza armas de empunhadura, mantendo os punhos e pés livres para combos.
+Árvore de Habilidades
+1. Kihop & Trégua Rápida (Passiva | Máx Nvl 3):
+* Cada ponto investido concede +1 de Dano Físico para os aliados se o Taekwon estiver no combate.
+1. Corrida & Salto (Ativa | 0 PA | 1 PM | Máx Nvl 3)- CD : "1 rodada":
+* Avança instantaneamente 3 caselas em linha reta no grid ignorando terrenos difíceis. Se colidir com um inimigo durante a corrida, causa dano contundente de impacto e o empurra 1 casela.
+1. Chute do Tornado / Postura do Tornado (Ativa | 1 PA | 2 PM | Máx Nvl 3)- CD : "0 rodada":
+* Um chute giratório devastador em 360° que atinge todas as unidades em uma área 3x3 centrada no Taekwon, causando dano físico a todos os inimigos.
+1. Rasteira / Postura da Rasteira (Ativa | 1 PA | 2 PM | Máx Nvl 3 | Requisito: Chute do Tornado Nvl 1)- CD : "1 rodada":
+* causa dano físico e possui 50%+dex de chance de aplicar o status Caído no alvo adjacente.
+1. Sequência (Ativa | 2 PA | 0 PM | Máx Nvl 3 | Requisito: Rasteira Nvl 1)- CD : "2 rodada":
+* Realiza 3 ataques básicos em sequência no mesmo alvo (rola esquiva as 3x).
+1. Brisa Leve (Ativa | 0 PA | 3 PM | Máx Nvl 3)- CD : "3 rodada":
+* Encanta os próprios punhos pés com a energia dos 4 elementos por 2 rodadas. O jogador escolhe o elemento ao conjurar (Fogo, Água, Vento ou Terra), convertendo todo o dano dos seus chutes para o elemento escolhido para explorar fraquezas do monstro no grid.

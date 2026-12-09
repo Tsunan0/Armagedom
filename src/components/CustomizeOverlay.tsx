@@ -1,18 +1,18 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
-  BookOpen,
   Bot,
   CheckCircle2,
   Dices,
-  Lock,
+  Layers,
   Shuffle,
   Skull,
+  Sparkles,
   Swords,
   UserCheck,
   Wand2,
 } from 'lucide-react';
-import { APTITUDE_COMBAT_PROFILES, computeDerivedUnitStats } from '../game/classes';
+import { computeDerivedUnitStats } from '../game/classes';
 import { ELEMENT_META, ELEMENT_ORDER } from '../game/elements';
 import {
   AMULET_ORDER,
@@ -20,10 +20,11 @@ import {
   ARMOR_ORDER,
   ARMORS,
   generateCoherentLoadout,
-  getActiveProficiencyCategoriesForLoadout,
+  getAllowedMainHandsForProfession,
+  getAllowedOffHandsForProfession,
   getCoherentArmorIds,
-  getCoherentMainHandPoolForAptitude,
-  getCoherentOffHandPoolForAptitude,
+  getCoherentMainHandPoolForProfession,
+  getCoherentOffHandPoolForProfession,
   inferElementForDraft,
   MAIN_HAND_ORDER,
   MAIN_HAND_WEAPONS,
@@ -42,49 +43,57 @@ import {
   MONSTER_SUBCLASSES,
 } from '../game/monsters';
 import {
-  APTITUDE_DEFINITIONS,
-  APTITUDE_ORDER,
-  getActiveLevel4Passives,
-  getProficiencyProgress,
-  getXpForNextLevel,
-  PROFICIENCY_CATEGORIES,
-  PROFICIENCY_XP_THRESHOLDS,
-} from '../game/proficiencies';
-import { ATTRIBUTE_KEYS, RACE_DEFINITIONS, RACE_ORDER } from '../game/races';
+  PROFESSION_DEFINITIONS,
+  PROFESSION_ORDER,
+  resolveProfessionId,
+} from '../game/professions';
+import { ATTRIBUTE_KEYS, getDefaultHumanAttrsForProfession, RACE_DEFINITIONS } from '../game/races';
+import {
+  getHeroPassiveSummaries,
+  getSpentAttributePoints,
+  getSpentSkillPoints,
+  investAttributePointInDraft,
+  investSkillPointInDraft,
+  randomizeDraftLevelAndSkills,
+  RESPEC_GOLD_COST,
+  respecHeroDraftSkills,
+} from '../game/skillTree';
+import { EquipmentSetSynergyList, getItemSetDef } from './EquipmentSetPanel';
 import {
   AmuletId,
-  AptitudeId,
   ArmorId,
   AttributeKey,
   MainHandId,
   MonsterFamilyId,
   MonsterSubclassId,
   OffHandId,
-  ProficiencyBranch,
-  ProficiencyCategoryId,
+  ProfessionId,
   RaceId,
   RingId,
   RunState,
   UnitCustomizationDraft,
 } from '../game/types';
 import { AptitudeIcon, ArchetypeIcon } from './SetupOverlay';
+import { SkillTreePanel } from './SkillTreePanel';
 
 interface CustomizeOverlayProps {
   drafts: UnitCustomizationDraft[];
   isAutoCombat: boolean;
   runState?: RunState | null;
+  towerSetupMode?: boolean;
+  spawnMode?: 'standard' | 'scattered';
+  onChangeSpawnMode?: (mode: 'standard' | 'scattered') => void;
+  onChangeTowerPartySize?: (delta: number) => void;
   onUpdateDraft: (
     draftId: string,
     updater: (d: UnitCustomizationDraft) => UnitCustomizationDraft,
   ) => void;
   onRandomizeAllCoherent: () => void;
   onResetRecommendedAll: () => void;
-  onUseTomeInRun?: (draftId: string, category: ProficiencyCategoryId) => void;
-  onChooseBranchInRun?: (
-    draftId: string,
-    category: ProficiencyCategoryId,
-    branch: ProficiencyBranch,
-  ) => void;
+  onInvestSkillInRun?: (draftId: string, skillId: string) => void;
+  onInvestAttributeInRun?: (draftId: string, attr: AttributeKey) => void;
+  onRespecHeroInRun?: (draftId: string) => void;
+  onUseSkillManualInRun?: (draftId: string) => void;
   onBack: () => void;
   onConfirmStart: () => void;
 }
@@ -93,16 +102,24 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
   drafts,
   isAutoCombat,
   runState,
+  towerSetupMode = false,
+  spawnMode,
+  onChangeSpawnMode,
+  onChangeTowerPartySize,
   onUpdateDraft,
   onRandomizeAllCoherent,
   onResetRecommendedAll,
-  onUseTomeInRun,
-  onChooseBranchInRun,
+  onInvestSkillInRun,
+  onInvestAttributeInRun,
+  onRespecHeroInRun,
+  onUseSkillManualInRun,
   onBack,
   onConfirmStart,
 }) => {
   const isRunMode = Boolean(runState?.active);
+  const lockLevelTo1 = isRunMode || towerSetupMode;
   const [selectedId, setSelectedId] = useState<string>(drafts[0]?.draftId ?? '');
+  const [middleTab, setMiddleTab] = useState<'gear' | 'skills'>('gear');
 
   const selected = drafts.find((d) => d.draftId === selectedId) ?? drafts[0];
   if (!selected) return null;
@@ -119,31 +136,40 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
   const monsterSub = monsterSubclassId ? MONSTER_SUBCLASSES[monsterSubclassId] : null;
   const isLockedRunEnemy = isRunMode && selected.team === 'red';
 
-  const aptitudeDef = APTITUDE_DEFINITIONS[selected.aptitude];
-  const aptitudeProfile = APTITUDE_COMBAT_PROFILES[selected.aptitude];
-  const raceDef = !isMonster ? RACE_DEFINITIONS[selected.race] : null;
+  const profKey = resolveProfessionId(selected.profession);
+  const profDef = PROFESSION_DEFINITIONS[profKey] ?? PROFESSION_DEFINITIONS.swordsman;
+  const raceDef = !isMonster ? (RACE_DEFINITIONS[selected.race] ?? RACE_DEFINITIONS.human) : null;
 
   const derived = !isMonster
     ? computeDerivedUnitStats(
-        selected.aptitude,
-        selected.race,
+        profKey,
+        selected.race ?? 'human',
         selected.loadout,
         selected.humanBonusAttrs,
+        selected.baseAttributesOverride,
+        undefined,
+        selected.skills,
+        selected.allocatedAttributes,
       )
     : null;
 
   const mainHandItem = MAIN_HAND_WEAPONS[selected.loadout.mainHand];
   const isTwoHanded = mainHandItem.hands === 2;
-  const activeProfCategories = !isMonster
-    ? getActiveProficiencyCategoriesForLoadout(selected.loadout)
-    : [];
 
-  const availableMainHands: MainHandId[] =
+  const rawAvailableMainHands: MainHandId[] =
     isRunMode && runState ? Array.from(new Set(runState.unlockedMainHands)) : MAIN_HAND_ORDER;
-  const availableOffHands: OffHandId[] =
+  const rawAvailableOffHands: OffHandId[] =
     isRunMode && runState
       ? Array.from(new Set<OffHandId>(['none', ...runState.unlockedOffHands]))
       : OFF_HAND_ORDER;
+
+  const availableMainHands: MainHandId[] = !isMonster
+    ? getAllowedMainHandsForProfession(profKey, rawAvailableMainHands)
+    : rawAvailableMainHands;
+  const availableOffHands: OffHandId[] = !isMonster
+    ? getAllowedOffHandsForProfession(profKey, selected.loadout.mainHand, rawAvailableOffHands)
+    : rawAvailableOffHands;
+
   const availableArmors: ArmorId[] =
     isRunMode && runState?.unlockedArmors && runState.unlockedArmors.length > 0
       ? Array.from(new Set(runState.unlockedArmors))
@@ -157,43 +183,60 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
       ? Array.from(new Set<AmuletId>(['none', ...(runState.unlockedAmulets ?? [])]))
       : AMULET_ORDER;
 
-  const recMainSet = new Set(
-    getCoherentMainHandPoolForAptitude(selected.aptitude, selected.race),
-  );
+  const recMainSet = new Set(getCoherentMainHandPoolForProfession(profKey));
   const recOffSet = new Set(
-    getCoherentOffHandPoolForAptitude(selected.aptitude, selected.loadout.mainHand),
+    getCoherentOffHandPoolForProfession(profKey, selected.loadout.mainHand),
   );
-  const recArmorSet = new Set(getCoherentArmorIds(selected.aptitude, selected.race));
+  const recArmorSet = new Set(getCoherentArmorIds(profKey));
 
   const unitSkills = getUnitSkills(
     selected.unitClass,
     selected.monsterSubclass,
     selected,
+    isRunMode,
   );
-  const activeLv4Passives = !isMonster
-    ? getActiveLevel4Passives(activeProfCategories, selected.proficiencies)
+  const activePassives = !isMonster
+    ? getHeroPassiveSummaries(profKey, selected.skills)
     : [];
 
   const estDamage =
     !isMonster && derived
       ? mainHandItem.isMagic
-        ? Math.floor(derived.attributes.INT * 4) + derived.magicGearDamage + 6
+        ? Math.floor(derived.attributes.INT * 2.5) + derived.magicGearDamage + 8
         : derived.isRangedWeapon
-          ? Math.floor(derived.attributes.DEX * 3) + derived.weaponDamage
+          ? Math.floor(derived.attributes.DEX * 2.1) + derived.weaponDamage
           : Math.floor(derived.attributes.FOR * 3) + derived.weaponDamage
       : 0;
 
-  const handleAptitudeChange = (aptitude: AptitudeId) => {
-    onUpdateDraft(selected.draftId, (d) => ({
-      ...d,
-      aptitude,
-    }));
+  const handleProfessionChange = (nextProf: ProfessionId) => {
+    onUpdateDraft(selected.draftId, (d) => {
+      if (d.profession === nextProf) return d;
+      const coherent = sanitizeLoadoutForCombatant(
+        generateCoherentLoadout(
+          nextProf,
+          false,
+          isRunMode && runState ? runState.unlockedMainHands : undefined,
+          isRunMode && runState ? runState.unlockedOffHands : undefined,
+        ),
+        nextProf,
+      );
+      const lvl = Math.max(1, d.level ?? 1);
+      return {
+        ...d,
+        profession: nextProf,
+        race: 'human',
+        humanBonusAttrs: getDefaultHumanAttrsForProfession(nextProf),
+        loadout: { ...coherent, armorElement: d.loadout.armorElement },
+        skills: {},
+        skillPoints: lvl,
+      };
+    });
   };
 
-  const handleRaceChange = (race: RaceId) => {
+  const handleRaceChange = (_race: RaceId) => {
     onUpdateDraft(selected.draftId, (d) => ({
       ...d,
-      race,
+      race: 'human',
     }));
   };
 
@@ -215,10 +258,13 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
   const handleMainHandChange = (mainHand: MainHandId) => {
     onUpdateDraft(selected.draftId, (d) => {
       if (d.isMonster) return d;
-      const nextLoadout = sanitizeLoadoutForCombatant({
-        ...d.loadout,
-        mainHand,
-      });
+      const nextLoadout = sanitizeLoadoutForCombatant(
+        {
+          ...d.loadout,
+          mainHand,
+        },
+        d.profession,
+      );
       return { ...d, loadout: nextLoadout };
     });
   };
@@ -233,12 +279,14 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
   const handleApplyRecommendedForUnit = () => {
     onUpdateDraft(selected.draftId, (d) => {
       if (d.isMonster) return d;
-      const loadout = generateCoherentLoadout(
-        d.aptitude,
-        d.race,
-        false,
-        isRunMode && runState ? runState.unlockedMainHands : undefined,
-        isRunMode && runState ? runState.unlockedOffHands : undefined,
+      const loadout = sanitizeLoadoutForCombatant(
+        generateCoherentLoadout(
+          d.profession,
+          false,
+          isRunMode && runState ? runState.unlockedMainHands : undefined,
+          isRunMode && runState ? runState.unlockedOffHands : undefined,
+        ),
+        d.profession,
       );
       const armorElement = d.loadout.armorElement;
       const nextLoadout = { ...loadout, armorElement };
@@ -250,45 +298,75 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
     });
   };
 
-  const handleFreeSetProfLevel = (
-    cat: ProficiencyCategoryId,
-    level: 1 | 2 | 3 | 4 | 5,
-  ) => {
-    if (isRunMode) return;
+  const handleRandomizeUnitFull = () => {
+    if (lockLevelTo1) return;
     onUpdateDraft(selected.draftId, (d) => {
-      const cur = getProficiencyProgress(d.proficiencies, cat);
-      return {
+      if (d.isMonster) return d;
+      const nextProf = PROFESSION_ORDER[Math.floor(Math.random() * PROFESSION_ORDER.length)];
+      const loadout = sanitizeLoadoutForCombatant(
+        generateCoherentLoadout(nextProf, true),
+        nextProf,
+      );
+      const targetLvl = 2 + Math.floor(Math.random() * 6);
+      const weaponCat = MAIN_HAND_WEAPONS[loadout.mainHand]?.weaponCategory;
+      const teamLabel = d.team === 'blue' ? 'Azul' : 'Vermelho';
+      const updated: UnitCustomizationDraft = {
         ...d,
-        proficiencies: {
-          ...d.proficiencies,
-          [cat]: {
-            level,
-            xp: PROFICIENCY_XP_THRESHOLDS[level],
-            branch: level >= 3 ? cur.branch ?? 'A' : undefined,
-          },
-        },
+        profession: nextProf,
+        label: `${PROFESSION_DEFINITIONS[nextProf].name} (${teamLabel})`,
+        humanBonusAttrs: getDefaultHumanAttrsForProfession(nextProf),
+        loadout,
+        element: inferElementForDraft(loadout.armorElement),
       };
+      return randomizeDraftLevelAndSkills(updated, targetLvl, weaponCat);
     });
   };
 
-  const handleFreeSetProfBranch = (
-    cat: ProficiencyCategoryId,
-    branch: ProficiencyBranch,
-  ) => {
-    if (isRunMode) return;
+  const handleInvestSkill = (skillId: string) => {
+    if (isRunMode && onInvestSkillInRun) {
+      onInvestSkillInRun(selected.draftId, skillId);
+      return;
+    }
+    onUpdateDraft(selected.draftId, (d) => investSkillPointInDraft(d, skillId));
+  };
+
+  const handleInvestAttribute = (attr: AttributeKey) => {
+    if (isRunMode && onInvestAttributeInRun) {
+      onInvestAttributeInRun(selected.draftId, attr);
+      return;
+    }
+    onUpdateDraft(selected.draftId, (d) => investAttributePointInDraft(d, attr));
+  };
+
+  const handleRespecSkills = () => {
+    if (isRunMode && onRespecHeroInRun) {
+      onRespecHeroInRun(selected.draftId);
+      return;
+    }
+    onUpdateDraft(selected.draftId, (d) => respecHeroDraftSkills(d));
+  };
+
+  const handleFreeLevelChange = (nextLevel: number) => {
+    if (lockLevelTo1) return;
+    const clamped = Math.max(1, Math.min(10, nextLevel));
+    const totalAttrPts = Math.max(0, clamped - 1);
     onUpdateDraft(selected.draftId, (d) => {
-      const cur = getProficiencyProgress(d.proficiencies, cat);
+      const spent = getSpentSkillPoints(d.skills);
+      const spentAttrs = getSpentAttributePoints(d.allocatedAttributes);
+      const nextSkills = clamped < spent ? {} : d.skills;
+      const nextSkillPts = clamped < spent ? clamped : Math.max(0, clamped - spent);
+      const nextAllocated = totalAttrPts < spentAttrs ? {} : d.allocatedAttributes;
+      const nextAttrPts =
+        totalAttrPts < spentAttrs
+          ? totalAttrPts
+          : Math.max(0, totalAttrPts - spentAttrs);
       return {
         ...d,
-        proficiencies: {
-          ...d.proficiencies,
-          [cat]: {
-            ...cur,
-            level: cur.level < 3 ? 3 : cur.level,
-            xp: Math.max(cur.xp, PROFICIENCY_XP_THRESHOLDS[3]),
-            branch,
-          },
-        },
+        level: clamped,
+        skills: nextSkills,
+        skillPoints: nextSkillPts,
+        allocatedAttributes: nextAllocated,
+        attributePoints: nextAttrPts,
       };
     });
   };
@@ -311,7 +389,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
 
   const blueDrafts = drafts.filter((d) => d.team === 'blue');
   const redDrafts = drafts.filter((d) => d.team === 'red');
-  const selectedColorHex = getArchetypeColorHex(selected.unitClass, selected.aptitude);
+  const selectedColorHex = getArchetypeColorHex(selected.unitClass, profKey);
 
   return (
     <div className="pointer-events-auto fixed inset-0 z-20 flex items-center justify-center bg-[#090706]/82 p-3 sm:p-5">
@@ -319,21 +397,37 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
         {/* Top Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#36281b] bg-[#191410]/95 px-5 py-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-amber-600/45 bg-amber-600/15 text-amber-300">
-              {isAutoCombat ? <Bot className="w-5 h-5" /> : <UserCheck className="w-5 h-5" />}
+            <div
+              className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
+                towerSetupMode
+                  ? 'border-indigo-500/45 bg-indigo-500/15 text-indigo-300'
+                  : 'border-amber-600/45 bg-amber-600/15 text-amber-300'
+              }`}
+            >
+              {towerSetupMode ? (
+                <Layers className="w-5 h-5" />
+              ) : isAutoCombat ? (
+                <Bot className="w-5 h-5" />
+              ) : (
+                <UserCheck className="w-5 h-5" />
+              )}
             </div>
             <div>
               <h2 className="font-display text-base sm:text-lg font-bold tracking-wide text-[#f7f1e3]">
-                {isRunMode && runState
-                  ? `Preparação da Companhia — Ato 1 (${runState.act1Stats.arenasCompleted}/24)`
-                  : 'Forja de Heróis, Proficiências & Equipamentos'}
+                {towerSetupMode
+                  ? 'Torre Infinita — Formação do Grupo Inicial (1 a 6 Heróis)'
+                  : isRunMode && runState
+                    ? `Preparação da Companhia — Ato 1 (${runState.act1Stats.arenasCompleted}/24)`
+                    : 'Forja de Heróis, Árvore de Habilidades & Equipamentos'}
               </h2>
               <p className="text-xs text-[#b7ab98]">
-                {isRunMode
-                  ? 'Personalize seus combatentes com armas liberadas, Tomos e especializações da Run'
-                  : isAutoCombat
-                    ? 'Modo Automático (IA vs. IA) · Ajuste as fichas dos dois lados antes da exibição'
-                    : 'Combatentes livres por Raça, Aptidão, Armas 1M/2M e Árvores de Nível 1 a 5'}
+                {towerSetupMode
+                  ? 'Defina de 1 a 6 combatentes, escolha profissões, equipamentos iniciais e distribua 1 Ponto de Habilidade de Nv 1 antes do Andar 1'
+                  : isRunMode
+                    ? 'Personalize seus combatentes com armas compatíveis, pontos de habilidade e Manuais da Run'
+                    : isAutoCombat
+                      ? 'Modo Automático (IA vs. IA) · Ajuste profissões, habilidades e equipamentos antes da exibição'
+                      : 'Profissões da 1ª Classe, Armas Restritas por Classe e Distribuição Livre de Pontos de Habilidade'}
               </p>
             </div>
           </div>
@@ -349,10 +443,15 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
               </button>
               <button
                 onClick={onRandomizeAllCoherent}
+                title={
+                  towerSetupMode
+                    ? 'Sorteia profissões e kits iniciais para o grupo da Torre (Nv 1)'
+                    : 'Sorteia profissões, níveis equilibrados, pontos de habilidade e equipamentos coerentes'
+                }
                 className="flex items-center gap-1.5 rounded-lg border border-amber-600/50 bg-[#241b13] px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-[#312418] transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Shuffle className="w-3.5 h-3.5" />
-                Aleatorizar Coerente
+                {towerSetupMode ? 'Sortear Grupo' : 'Aleatorizar Coerente'}
               </button>
             </div>
           )}
@@ -362,14 +461,51 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
         <div className="grid flex-1 grid-cols-1 lg:grid-cols-12 overflow-hidden">
           {/* Left Column: Roster Selector */}
           <div className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-[#36281b] bg-[#16120f] overflow-y-auto tactical-scroll p-3 space-y-4">
-            {[
-              { title: 'Companhia Azul', list: blueDrafts, accent: 'text-sky-300' },
-              {
-                title: isRunMode ? 'Guardiões da Sala' : 'Hoste Vermelha',
-                list: redDrafts,
-                accent: 'text-rose-300',
-              },
-            ].map((group) => (
+            {towerSetupMode && onChangeTowerPartySize && (
+              <div className="rounded-lg border border-indigo-500/40 bg-[#181622] p-2.5 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
+                    Tamanho do Grupo
+                  </div>
+                  <div className="text-[10px] text-[#a7a0b8]">
+                    Até 6 combatentes na Torre
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 rounded-lg border border-indigo-500/35 bg-[#100e18] p-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onChangeTowerPartySize(-1)}
+                    disabled={blueDrafts.length <= 1}
+                    className="h-6 w-6 rounded bg-[#211d30] text-xs font-bold text-white hover:bg-[#2c2740] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    -
+                  </button>
+                  <span className="px-1.5 text-xs font-mono font-bold tabular-nums text-indigo-200">
+                    {blueDrafts.length}/6
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onChangeTowerPartySize(1)}
+                    disabled={blueDrafts.length >= 6}
+                    className="h-6 w-6 rounded bg-[#211d30] text-xs font-bold text-white hover:bg-[#2c2740] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(towerSetupMode
+              ? [{ title: 'Grupo da Torre (Nv 1)', list: blueDrafts, accent: 'text-indigo-300' }]
+              : [
+                  { title: 'Companhia Azul', list: blueDrafts, accent: 'text-sky-300' },
+                  {
+                    title: isRunMode ? 'Guardiões da Sala' : 'Hoste Vermelha',
+                    list: redDrafts,
+                    accent: 'text-rose-300',
+                  },
+                ]
+            ).map((group) => (
               <div key={group.title} className="space-y-1.5">
                 <div className={`text-[11px] font-bold uppercase tracking-wider px-1 ${group.accent}`}>
                   {group.title} ({group.list.length})
@@ -377,7 +513,8 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                 {group.list.map((unit) => {
                   const isSel = unit.draftId === selected.draftId;
                   const unitIsMonster = unit.isMonster || isMonsterArchetype(unit.unitClass);
-                  const colorHex = getArchetypeColorHex(unit.unitClass, unit.aptitude);
+                  const unitProf = resolveProfessionId(unit.profession);
+                  const colorHex = getArchetypeColorHex(unit.unitClass, unitProf);
                   const subDef =
                     unitIsMonster && unit.monsterSubclass
                       ? MONSTER_SUBCLASSES[unit.monsterSubclass]
@@ -391,7 +528,8 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     unit.unitClass,
                     unit.monsterSubclass,
                     unit,
-                  ).filter((s) => s.id !== 'dodge');
+                    isRunMode,
+                  ).filter((s) => s.category === 'class_skill' || s.category === 'monster');
 
                   return (
                     <button
@@ -410,7 +548,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                           <span style={{ color: colorHex }}>
                             <ArchetypeIcon
                               classId={unit.unitClass}
-                              aptitude={unit.aptitude}
+                              aptitude={unitProf}
                               className="w-3.5 h-3.5"
                             />
                           </span>
@@ -419,19 +557,19 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                         <span className="text-[10px] font-semibold text-[#b7ab98] shrink-0">
                           {unitIsMonster
                             ? 'Bestiário'
-                            : `${APTITUDE_DEFINITIONS[unit.aptitude].name} · ${RACE_DEFINITIONS[unit.race].name}`}
+                            : `${PROFESSION_DEFINITIONS[unitProf].name} · Nv${unit.level ?? 1}`}
                         </span>
                       </div>
                       <div className="mt-1 text-[10px] text-[#9f917c] truncate">
                         {unitIsMonster && subDef
                           ? `${subDef.roleBadge} · ${subDef.element}`
                           : `${MAIN_HAND_WEAPONS[unit.loadout.mainHand].name}${
-                              unit.startingHp !== undefined ? ` · PV ${unit.startingHp}` : ''
+                              (unit.skillPoints ?? 0) > 0 ? ` · ${unit.skillPoints} pt hab` : ''
                             }`}
                       </div>
                       {rosterSkills.length > 0 && (
                         <div className="mt-1 text-[10px] text-amber-300/85 truncate">
-                          Ações: {rosterSkills.map((sk) => sk.name).join(' · ')}
+                          Hab: {rosterSkills.map((sk) => sk.name).join(' · ')}
                         </div>
                       )}
                     </button>
@@ -442,7 +580,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
           </div>
 
           {/* Middle Column: Combatant Customization OR Monster Subclass */}
-          <div className="lg:col-span-6 overflow-y-auto tactical-scroll p-4 space-y-5">
+          <div className="lg:col-span-6 overflow-y-auto tactical-scroll p-4 space-y-4">
             {/* Banner */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3a2b1d] bg-[#191410] px-4 py-3">
               <div className="flex items-center gap-3">
@@ -452,7 +590,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                 >
                   <ArchetypeIcon
                     classId={selected.unitClass}
-                    aptitude={selected.aptitude}
+                    aptitude={profKey}
                     className="w-5 h-5"
                   />
                 </div>
@@ -462,27 +600,75 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                       {selected.label}
                     </h3>
                     <span className="text-[11px] font-semibold text-amber-300">
-                      {isMonster && monsterSub ? monsterSub.roleBadge : aptitudeDef.roleBadge}
+                      {isMonster && monsterSub ? monsterSub.roleBadge : profDef.roleBadge}
                     </span>
                   </div>
                   <p className="text-[11px] text-[#9f917c]">
                     {isMonster && monsterFamily
                       ? monsterFamily.subtitle
-                      : aptitudeDef.description}
+                      : profDef.description}
                   </p>
                 </div>
               </div>
 
               {!isMonster && (
-                <button
-                  onClick={handleApplyRecommendedForUnit}
-                  className="flex items-center gap-1.5 rounded-md border border-amber-600/45 bg-[#241b13] px-2.5 py-1.5 text-[11px] font-semibold text-amber-300 hover:bg-[#312418] cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Wand2 className="w-3.5 h-3.5" />
-                  Kit Sugerido
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {!lockLevelTo1 && (
+                    <button
+                      onClick={handleRandomizeUnitFull}
+                      title="Sorteia profissão, nível, pontos de habilidade e kit coerente para este combatente"
+                      className="flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-950/30 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-900/40 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      Aleatorizar Herói
+                    </button>
+                  )}
+                  <button
+                    onClick={handleApplyRecommendedForUnit}
+                    className="flex items-center gap-1.5 rounded-md border border-amber-600/45 bg-[#241b13] px-2.5 py-1.5 text-[11px] font-semibold text-amber-300 hover:bg-[#312418] cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    Kit Sugerido
+                  </button>
+                </div>
               )}
             </div>
+
+            {!isMonster && (
+              <div className="flex items-center gap-2 border-b border-[#2e2217] pb-2">
+                <button
+                  type="button"
+                  onClick={() => setMiddleTab('gear')}
+                  className={`flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    middleTab === 'gear'
+                      ? 'border-amber-500 bg-amber-600 text-[#140e09]'
+                      : 'border-[#3a2b1d] bg-[#18130f] text-[#d6cbb8] hover:border-amber-500/60'
+                  }`}
+                >
+                  <Swords className="w-3.5 h-3.5" />
+                  Ficha &amp; Equipamentos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMiddleTab('skills')}
+                  className={`flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    middleTab === 'skills'
+                      ? 'border-amber-500 bg-amber-600 text-[#140e09]'
+                      : (selected.skillPoints ?? 0) > 0
+                        ? 'border-amber-400/70 bg-amber-950/30 text-amber-200 hover:border-amber-400'
+                        : 'border-[#3a2b1d] bg-[#18130f] text-[#d6cbb8] hover:border-amber-500/60'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Habilidades
+                  {(selected.skillPoints ?? 0) > 0 && (
+                    <span className="font-mono text-[11px] tabular-nums">
+                      ({selected.skillPoints} pt{(selected.skillPoints ?? 0) > 1 ? 's' : ''})
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
 
             {isMonster && monsterFamily && monsterSub ? (
               /* Monster Subclass Picker */
@@ -581,22 +767,39 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                   })}
                 </div>
               </div>
+            ) : middleTab === 'skills' ? (
+              <SkillTreePanel
+                draft={selected}
+                isRunMode={isRunMode}
+                respecCostGold={RESPEC_GOLD_COST}
+                canAffordRespec={!isRunMode || (runState?.gold ?? 0) >= RESPEC_GOLD_COST}
+                availableManuals={isRunMode ? runState?.skillManuals ?? 0 : 0}
+                onInvestSkill={handleInvestSkill}
+                onInvestAttribute={handleInvestAttribute}
+                onRespec={handleRespecSkills}
+                onUseManual={
+                  isRunMode && onUseSkillManualInRun
+                    ? () => onUseSkillManualInRun(selected.draftId)
+                    : undefined
+                }
+                onChangeLevel={!lockLevelTo1 ? handleFreeLevelChange : undefined}
+              />
             ) : (
               raceDef && (
                 <>
-                  {/* 1. Aptitude Selector */}
+                  {/* 1. Profession Selector */}
                   <div className="space-y-2">
                     <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                      1. Aptidão Inata (Perfil de Atributos &amp; Bônus de XP)
+                      1. Profissão (1ª Classe — Estilo Ragnarok)
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                      {APTITUDE_ORDER.map((aid) => {
-                        const a = APTITUDE_DEFINITIONS[aid];
-                        const active = selected.aptitude === aid;
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {PROFESSION_ORDER.map((pid) => {
+                        const p = PROFESSION_DEFINITIONS[pid];
+                        const active = profKey === pid;
                         return (
                           <button
-                            key={aid}
-                            onClick={() => handleAptitudeChange(aid)}
+                            key={pid}
+                            onClick={() => handleProfessionChange(pid)}
                             className={`rounded-lg border px-2.5 py-2 text-left transition cursor-pointer ${
                               active
                                 ? 'border-amber-400 bg-amber-600/18 text-white'
@@ -604,13 +807,13 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                             }`}
                           >
                             <div className="flex items-center gap-1.5 text-xs font-bold">
-                              <span style={{ color: a.colorHex }}>
-                                <AptitudeIcon aptitude={aid} className="w-3.5 h-3.5" />
+                              <span style={{ color: p.colorHex }}>
+                                <AptitudeIcon aptitude={pid} className="w-3.5 h-3.5" />
                               </span>
-                              {a.name}
+                              {p.name}
                             </div>
                             <div className="text-[10px] text-[#9f917c] mt-0.5 leading-tight">
-                              +{Math.round((a.xpMultiplier - 1) * 100)}% XP · {a.subtitle}
+                              {p.subtitle}
                             </div>
                           </button>
                         );
@@ -618,26 +821,21 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     </div>
                   </div>
 
-                  {/* 2. Race Selector */}
+                  {/* 2. Race (Human Only for 1st Class Pivot) */}
                   <div className="space-y-2">
                     <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                      2. Raça &amp; Passiva Ancestral
+                      2. Linhagem Humana (Atributos Bônus)
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                      {RACE_ORDER.map((rid) => {
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {(['human'] as RaceId[]).map((rid) => {
                         const r = RACE_DEFINITIONS[rid];
-                        const active = selected.race === rid;
                         return (
                           <button
                             key={rid}
                             onClick={() => handleRaceChange(rid)}
-                            className={`rounded-lg border px-2.5 py-2 text-left transition cursor-pointer ${
-                              active
-                                ? 'border-amber-400 bg-amber-600/18 text-white'
-                                : 'border-[#3a2b1d] bg-[#18130f] text-[#d6cbb8] hover:border-[#5e4730]'
-                            }`}
+                            className="rounded-lg border border-amber-400 bg-amber-600/18 px-2.5 py-2 text-left text-white transition cursor-default"
                           >
-                            <div className="text-xs font-bold">{r.name}</div>
+                            <div className="text-xs font-bold">{r.name} (Padrão)</div>
                             <div className="text-[10px] font-mono text-amber-300/90 mt-0.5 leading-tight">
                               {r.attrSummary}
                             </div>
@@ -723,10 +921,15 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     </div>
                   </div>
 
-                  {/* 4. Equipment (Any weapon unlocked without class locks!) */}
+                  {/* 4. Equipment (Strictly filtered by profession!) */}
                   <div className="space-y-3">
-                    <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                      4. Equipamentos (1M, 2M &amp; Duas Armas)
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                        4. Equipamentos ({profDef.name})
+                      </div>
+                      <span className="text-[10px] text-sky-300/90">
+                        {profDef.weaponRuleSummary}
+                      </span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -742,7 +945,9 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                             onUpdateDraft(selected.draftId, (d) => {
                               const armorElement =
                                 isRunMode && runState
-                                  ? runState.imbuedArmors?.[nextArmor]
+                                  ? runState.itemInstances?.find(
+                                      (i) => i.slot === 'armor' && i.itemId === nextArmor,
+                                    )?.imbuedElement
                                   : d.loadout.armorElement;
                               return {
                                 ...d,
@@ -756,9 +961,10 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                           {availableArmors.map((aid) => {
                             const a = ARMORS[aid];
                             const rec = recArmorSet.has(aid) ? ' ★' : '';
+                            const setTag = getItemSetDef('armor', aid) ? ' · Conj.' : '';
                             return (
                               <option key={aid} value={aid}>
-                                {a.name} ({a.category}){rec}
+                                {a.name} ({a.category}){setTag}{rec}
                               </option>
                             );
                           })}
@@ -776,6 +982,14 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                             <span>· +{ARMORS[selected.loadout.armor].maxPmBonus} PM</span>
                           )}
                         </div>
+                        {(() => {
+                          const s = getItemSetDef('armor', selected.loadout.armor);
+                          return s ? (
+                            <div className="text-[10px] font-semibold text-emerald-300">
+                              Conjunto: {s.name}
+                            </div>
+                          ) : null;
+                        })()}
                       </div>
 
                       {/* Main Hand */}
@@ -785,15 +999,17 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                         </label>
                         <select
                           value={selected.loadout.mainHand}
+                          disabled={availableMainHands.length <= 1}
                           onChange={(e) => handleMainHandChange(e.target.value as MainHandId)}
-                          className="w-full rounded border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1.5 text-xs font-semibold text-white"
+                          className="w-full rounded border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-70"
                         >
                           {availableMainHands.map((wid) => {
                             const w = MAIN_HAND_WEAPONS[wid];
                             const rec = recMainSet.has(wid) ? ' ★' : '';
+                            const setTag = getItemSetDef('mainHand', wid) ? ' · Conj.' : '';
                             return (
                               <option key={wid} value={wid}>
-                                {w.name} ({w.hands}M · {PROFICIENCY_CATEGORIES[w.proficiencyCategory].shortName}){rec}
+                                {w.name} ({w.hands}M · {w.damageTypeLabel}){setTag}{rec}
                               </option>
                             );
                           })}
@@ -812,6 +1028,14 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                             <span>· +{mainHandItem.maxPmBonus} PM</span>
                           )}
                         </div>
+                        {(() => {
+                          const s = getItemSetDef('mainHand', selected.loadout.mainHand);
+                          return s ? (
+                            <div className="text-[10px] font-semibold text-emerald-300">
+                              Conjunto: {s.name}
+                            </div>
+                          ) : null;
+                        })()}
                       </div>
 
                       {/* Off Hand */}
@@ -821,11 +1045,14 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                         </label>
                         <select
                           value={selected.loadout.offHand}
-                          disabled={isTwoHanded}
+                          disabled={isTwoHanded || availableOffHands.length <= 1}
                           onChange={(e) =>
                             onUpdateDraft(selected.draftId, (d) => ({
                               ...d,
-                              loadout: { ...d.loadout, offHand: e.target.value as OffHandId },
+                              loadout: sanitizeLoadoutForCombatant(
+                                { ...d.loadout, offHand: e.target.value as OffHandId },
+                                d.profession,
+                              ),
                             }))
                           }
                           className="w-full rounded border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-45"
@@ -833,9 +1060,10 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                           {availableOffHands.map((oid) => {
                             const o = OFF_HAND_ITEMS[oid];
                             const rec = recOffSet.has(oid) && oid !== 'none' ? ' ★' : '';
+                            const setTag = getItemSetDef('offHand', oid) ? ' · Conj.' : '';
                             return (
                               <option key={oid} value={oid}>
-                                {o.name}{rec}
+                                {o.name}{setTag}{rec}
                               </option>
                             );
                           })}
@@ -845,6 +1073,15 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                             ? 'Bloqueado pela empunhadura de 2 Mãos (-1 Esquiva)'
                             : OFF_HAND_ITEMS[selected.loadout.offHand].effectText}
                         </p>
+                        {!isTwoHanded &&
+                          (() => {
+                            const s = getItemSetDef('offHand', selected.loadout.offHand);
+                            return s ? (
+                              <div className="text-[10px] font-semibold text-emerald-300">
+                                Conjunto: {s.name}
+                              </div>
+                            ) : null;
+                          })()}
                       </div>
 
                       {/* Ring */}
@@ -866,12 +1103,13 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                           {availableRings.map((rid) => {
                             const r = RINGS[rid];
                             const rec =
-                              r.recommendedAptitudes.includes(selected.aptitude) && rid !== 'none'
+                              r.recommendedProfessions.includes(profKey) && rid !== 'none'
                                 ? ' ★'
                                 : '';
+                            const setTag = getItemSetDef('ring', rid) ? ' · Conj.' : '';
                             return (
                               <option key={rid} value={rid}>
-                                {r.name}{rec}
+                                {r.name}{setTag}{rec}
                               </option>
                             );
                           })}
@@ -881,6 +1119,14 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                             ? 'Sem anéis disponíveis na Run'
                             : RINGS[selected.loadout.ring].effectText}
                         </p>
+                        {(() => {
+                          const s = getItemSetDef('ring', selected.loadout.ring);
+                          return s ? (
+                            <div className="text-[10px] font-semibold text-emerald-300">
+                              Conjunto: {s.name}
+                            </div>
+                          ) : null;
+                        })()}
                       </div>
 
                       {/* Amulet */}
@@ -897,12 +1143,13 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                           {availableAmulets.map((aid) => {
                             const am = AMULETS[aid];
                             const rec =
-                              am.recommendedAptitudes.includes(selected.aptitude) && aid !== 'none'
+                              am.recommendedProfessions.includes(profKey) && aid !== 'none'
                                 ? ' ★'
                                 : '';
+                            const setTag = getItemSetDef('amulet', aid) ? ' · Conj.' : '';
                             return (
                               <option key={aid} value={aid}>
-                                {am.name}{rec}
+                                {am.name}{setTag}{rec}
                               </option>
                             );
                           })}
@@ -912,138 +1159,15 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                             ? 'Sem amuletos/colares disponíveis na Run'
                             : AMULETS[selected.loadout.amulet].effectText}
                         </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 5. Active Proficiency Trees (Levels 1-5 & Branch A/B) */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                        5. Proficiências Ativas pelas Armas Equipadas
-                      </span>
-                      <span className="text-[11px] text-[#9f917c]">
-                        {isRunMode
-                          ? 'Evolução da Run (XP & Tomos)'
-                          : 'Modo Livre: ajuste Nível 1–5 e Ramo A/B'}
-                      </span>
-                    </div>
-
-                    <div className="space-y-3">
-                      {activeProfCategories.map((cat) => {
-                        const catDef = PROFICIENCY_CATEGORIES[cat];
-                        const prog = getProficiencyProgress(selected.proficiencies, cat);
-                        const nextThresh = getXpForNextLevel(prog.level);
-                        const tomesForCat = isRunMode && runState ? runState.tomes[cat] ?? 0 : 0;
-                        const activeBranch = prog.branch === 'B' ? catDef.branchB : catDef.branchA;
-
-                        return (
-                          <div
-                            key={cat}
-                            className="rounded-xl border border-[#4a3723] bg-[#191410] p-3.5 space-y-2.5 text-xs"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <div className="font-display text-sm font-bold text-[#f7f1e3]">
-                                  {catDef.name}
-                                </div>
-                                <div className="text-[11px] text-[#9f917c]">
-                                  {catDef.keyStats} · {catDef.tacticalFocus}
-                                </div>
-                              </div>
-
-                              {isRunMode ? (
-                                <div className="flex items-center gap-2">
-                                  <span className="font-mono text-xs font-bold text-amber-300 tabular-nums">
-                                    Nv {prog.level}/5 · {prog.xp}
-                                    {nextThresh ? `/${nextThresh} XP` : ' XP (Máx)'}
-                                  </span>
-                                  {tomesForCat > 0 && prog.level < 5 && onUseTomeInRun && (
-                                    <button
-                                      onClick={() => onUseTomeInRun(selected.draftId, cat)}
-                                      className="flex items-center gap-1 rounded border border-sky-500/50 bg-sky-950/40 px-2 py-1 text-[11px] font-bold text-sky-300 hover:bg-sky-900/50 transition cursor-pointer whitespace-nowrap"
-                                    >
-                                      <BookOpen className="w-3 h-3" />
-                                      Usar Tomo ({tomesForCat})
-                                    </button>
-                                  )}
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-1">
-                                  {([1, 2, 3, 4, 5] as const).map((lvl) => (
-                                    <button
-                                      key={lvl}
-                                      onClick={() => handleFreeSetProfLevel(cat, lvl)}
-                                      className={`rounded border px-2 py-0.5 text-[11px] font-mono font-bold transition cursor-pointer ${
-                                        prog.level === lvl
-                                          ? 'border-amber-400 bg-amber-600 text-[#140e09]'
-                                          : 'border-[#4a3723] bg-[#120e0b] text-[#b7ab98] hover:text-white'
-                                      }`}
-                                    >
-                                      Nv{lvl}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
+                        {(() => {
+                          const s = getItemSetDef('amulet', selected.loadout.amulet);
+                          return s ? (
+                            <div className="text-[10px] font-semibold text-emerald-300">
+                              Conjunto: {s.name}
                             </div>
-
-                            {/* Branch A vs Branch B */}
-                            {prog.level >= 3 ? (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                {([catDef.branchA, catDef.branchB] as const).map((br) => {
-                                  const isPicked = prog.branch === br.id;
-                                  const canPickInRun = isRunMode && !prog.branch && onChooseBranchInRun;
-                                  const lockedInRun = isRunMode && Boolean(prog.branch);
-
-                                  return (
-                                    <button
-                                      key={br.id}
-                                      disabled={lockedInRun && !isPicked}
-                                      onClick={() => {
-                                        if (canPickInRun) {
-                                          onChooseBranchInRun(selected.draftId, cat, br.id);
-                                        } else if (!isRunMode) {
-                                          handleFreeSetProfBranch(cat, br.id);
-                                        }
-                                      }}
-                                      className={`rounded-lg border p-2.5 text-left transition space-y-1 ${
-                                        isPicked
-                                          ? 'border-amber-400 bg-amber-950/30 text-white'
-                                          : 'border-[#36281b] bg-[#120e0b] text-[#b7ab98] hover:border-[#5e4730]'
-                                      } ${lockedInRun ? 'cursor-default opacity-60' : 'cursor-pointer'}`}
-                                    >
-                                      <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
-                                        <span className={isPicked ? 'text-amber-300' : 'text-[#e7ded0]'}>
-                                          Ramo {br.id}: {br.name}
-                                        </span>
-                                        {lockedInRun && isPicked && (
-                                          <Lock className="w-3 h-3 text-amber-400 shrink-0" />
-                                        )}
-                                      </div>
-                                      <div className="text-[10px] text-[#9f917c]">
-                                        Nv 3: {br.level3Skill.name} · Nv 5: {br.level5Skill.name}
-                                      </div>
-                                      <div className="text-[10px] text-emerald-300/90">
-                                        Nv 4 Passiva: {br.level4PassiveName}
-                                      </div>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            ) : (
-                              <div className="text-[11px] text-[#9f917c]">
-                                Bifurcação permanente no Nível 3: Ramo A ({catDef.branchA.name}) ou Ramo B ({catDef.branchB.name}).
-                              </div>
-                            )}
-
-                            {prog.level >= 4 && prog.branch && (
-                              <div className="rounded border border-emerald-600/35 bg-emerald-950/20 px-2.5 py-1.5 text-[11px] text-emerald-200">
-                                <strong>{activeBranch.level4PassiveName}:</strong> {activeBranch.level4PassiveDesc}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
+                          ) : null;
+                        })()}
+                      </div>
                     </div>
                   </div>
                 </>
@@ -1168,6 +1292,18 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                         1d6+{derived.initMod}
                       </div>
                     </div>
+                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
+                      <div className="text-[10px] text-[#9f917c]">PA Máx (FOR)</div>
+                      <div className="text-base font-black text-amber-300">
+                        {derived.maxPa} PA
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
+                      <div className="text-[10px] text-[#9f917c]">Regen PA (AGI)</div>
+                      <div className="text-base font-black text-amber-200">
+                        +{derived.paRegen}/turno
+                      </div>
+                    </div>
                   </div>
 
                   <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-3 text-xs space-y-1">
@@ -1191,12 +1327,17 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     </div>
                   </div>
 
-                  {activeLv4Passives.length > 0 && (
+                  <EquipmentSetSynergyList loadout={selected.loadout} compact />
+
+                  {activePassives.length > 0 && (
                     <div className="rounded-lg border border-emerald-600/35 bg-emerald-950/20 p-3 space-y-1 text-[11px]">
-                      <div className="font-bold text-emerald-300">Passivas de Nível 4</div>
-                      {activeLv4Passives.map((p) => (
+                      <div className="font-bold text-emerald-300">Passivas Aprendidas</div>
+                      {activePassives.map((p) => (
                         <div key={p.id} className="text-[#d6cbb8]">
-                          <strong className="text-emerald-200">{p.name}:</strong> {p.desc}
+                          <strong className="text-emerald-200">
+                            {p.name} Nv{p.level}:
+                          </strong>{' '}
+                          {p.effectText}
                         </div>
                       ))}
                     </div>
@@ -1205,18 +1346,25 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                   <div className="rounded-lg border border-[#3a2b1d] bg-[#18130f] p-3 space-y-1 text-[11px]">
                     <div className="font-bold text-[#f4efe6] flex items-center gap-1.5">
                       <Swords className="w-3.5 h-3.5 text-amber-400" />
-                      Habilidades Liberadas ({unitSkills.length})
+                      Habilidades Ativas ({unitSkills.filter((s) => s.category === 'class_skill').length})
                     </div>
                     {unitSkills
-                      .filter((s) => s.id !== 'dodge')
+                      .filter((s) => s.category === 'class_skill')
                       .map((sk) => (
                         <div key={sk.id} className="text-[#b7ab98]">
-                          <span className="text-[#f4efe6] font-semibold">{sk.name}</span>{' '}
+                          <span className="text-[#f4efe6] font-semibold">
+                            {sk.name} {sk.skillLevel ? `Nv${sk.skillLevel}` : ''}
+                          </span>{' '}
                           <span className="font-mono text-[10px]">
                             ({sk.paCost} PA{sk.pmCost > 0 ? ` · ${sk.pmCost} PM` : ''})
                           </span>
                         </div>
                       ))}
+                    {unitSkills.filter((s) => s.category === 'class_skill').length === 0 && (
+                      <div className="text-[#8b7d69]">
+                        Distribua pontos na aba Habilidades acima!
+                      </div>
+                    )}
                   </div>
                 </>
               )
@@ -1234,17 +1382,55 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
             Voltar ao Menu
           </button>
 
-          <button
-            onClick={onConfirmStart}
-            className="flex items-center gap-2 rounded-lg bg-amber-600 px-6 py-2.5 text-sm font-bold text-[#140e09] shadow-lg hover:bg-amber-500 transition cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Dices className="w-4 h-4" />
-            {isRunMode && runState
-              ? `Iniciar Combate do Ato 1`
-              : isAutoCombat
-                ? 'Iniciar Exibição na Arena'
-                : 'Entrar na Arena e Combater'}
-          </button>
+          <div className="flex flex-wrap items-center gap-3 ml-auto">
+            {!isRunMode && !towerSetupMode && spawnMode && onChangeSpawnMode && (
+              <div className="flex items-center gap-2 rounded-lg border border-[#3a2b1d] bg-[#100d0b] px-2.5 py-1">
+                <span className="text-[11px] font-semibold text-[#b7ab98]">Posições:</span>
+                <div className="flex rounded bg-[#1a1511] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => onChangeSpawnMode('standard')}
+                    className={`rounded px-2 py-0.5 font-semibold transition cursor-pointer whitespace-nowrap ${
+                      spawnMode === 'standard'
+                        ? 'bg-amber-600 text-[#140e09]'
+                        : 'text-[#b7ab98] hover:text-white'
+                    }`}
+                  >
+                    Padrão
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeSpawnMode('scattered')}
+                    className={`rounded px-2 py-0.5 font-semibold transition cursor-pointer whitespace-nowrap ${
+                      spawnMode === 'scattered'
+                        ? 'bg-amber-600 text-[#140e09]'
+                        : 'text-[#b7ab98] hover:text-white'
+                    }`}
+                  >
+                    Aleatórias
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button
+              onClick={onConfirmStart}
+              className={`flex items-center gap-2 rounded-lg px-6 py-2.5 text-sm font-bold shadow-lg transition cursor-pointer whitespace-nowrap shrink-0 ${
+                towerSetupMode
+                  ? 'bg-indigo-500 text-[#0e0c18] hover:bg-indigo-400'
+                  : 'bg-amber-600 text-[#140e09] hover:bg-amber-500'
+              }`}
+            >
+              {towerSetupMode ? <Layers className="w-4 h-4" /> : <Dices className="w-4 h-4" />}
+              {towerSetupMode
+                ? `Iniciar Andar 1 da Torre (${blueDrafts.length} Herói${blueDrafts.length !== 1 ? 's' : ''})`
+                : isRunMode && runState
+                  ? 'Iniciar Combate do Ato 1'
+                  : isAutoCombat
+                    ? 'Iniciar Exibição na Arena'
+                    : 'Entrar na Arena e Combater'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

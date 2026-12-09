@@ -13,11 +13,12 @@ import { WEATHER_META } from '../game/elements';
 import { MAIN_HAND_WEAPONS } from '../game/equipment';
 import { getRelicSanctuaryBonuses } from '../game/metaProgression';
 import { getUnitSkills } from '../game/monsters';
-import { APTITUDE_DEFINITIONS } from '../game/proficiencies';
+import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions';
 import {
   ArenaMissionCard,
   DistrictId,
   MetaProgressState,
+  ProfessionId,
   RunState,
   TileData,
 } from '../game/types';
@@ -146,16 +147,18 @@ export const DeploymentScreen: React.FC<DeploymentScreenProps> = ({
                 {run.reserveSquad.map((hero) => {
                   const isDeployed = run.deployedIds.includes(hero.draftId) && !hero.exhausted;
                   const derived = computeDerivedUnitStats(
-                    hero.aptitude,
+                    resolveProfessionId(hero.profession),
                     hero.race,
                     hero.loadout,
                     hero.humanBonusAttrs,
                     hero.baseAttributesOverride,
                     sanctuary,
+                    hero.skills,
+                    hero.allocatedAttributes,
                   );
                   const curHp = hero.exhausted ? 1 : hero.startingHp ?? derived.maxHp;
-                  const heroSkills = getUnitSkills('combatant', undefined, hero).filter(
-                    (s) => s.id !== 'dodge',
+                  const heroSkills = getUnitSkills('combatant', undefined, hero, true).filter(
+                    (s) => s.category === 'class_skill',
                   );
                   const mainWeapon = MAIN_HAND_WEAPONS[hero.loadout.mainHand];
 
@@ -173,10 +176,13 @@ export const DeploymentScreen: React.FC<DeploymentScreenProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <div className="text-xs font-bold text-[#f7f1e3]">
-                            {hero.label}
+                            {hero.label}{' '}
+                            <span className="font-mono text-[10px] text-amber-300">
+                              Nv {hero.level ?? 1}
+                            </span>
                           </div>
                           <div className="text-[11px] text-[#b7ab98] tabular-nums">
-                            {APTITUDE_DEFINITIONS[hero.aptitude ?? 'balanced'].name} · {hero.element} · {mainWeapon.name} · PV {curHp}/{derived.maxHp} · RD {derived.physicalRd}/{derived.magicRd} · ESQ {derived.baseFlee}
+                            {PROFESSION_DEFINITIONS[resolveProfessionId(hero.profession)].name} · {hero.element} · {mainWeapon?.name ?? 'Arma'} · PV {curHp}/{derived.maxHp} · RD {derived.physicalRd}/{derived.magicRd} · ESQ {derived.baseFlee}
                           </div>
                           <div className="font-mono text-[10px] text-[#cbbfa9] tabular-nums mt-0.5">
                             FOR {derived.attributes.FOR} · DEX {derived.attributes.DEX} · AGI {derived.attributes.AGI} · INT {derived.attributes.INT} · VIG {derived.attributes.VIG}
@@ -247,7 +253,7 @@ export const DeploymentScreen: React.FC<DeploymentScreenProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-sm font-bold text-[#f7f1e3]">
-                  Reconhecimento da Arena — Emboscada Dispersa
+                  Reconhecimento da Arena ({missionGrid[0]?.length ?? mapSize}×{missionGrid.length || mapSize}) — Emboscada Dispersa
                 </h2>
                 <p className="text-xs text-[#b7ab98]">
                   Todas as batalhas dos atos e distritos espalham aliados e inimigos em posições aleatórias por toda a arena.
@@ -263,8 +269,8 @@ export const DeploymentScreen: React.FC<DeploymentScreenProps> = ({
             <div
               className="grid gap-1 mx-auto"
               style={{
-                gridTemplateColumns: `repeat(${mapSize}, minmax(0, 1fr))`,
-                maxWidth: mapSize === 14 ? '620px' : '480px',
+                gridTemplateColumns: `repeat(${missionGrid[0]?.length ?? mapSize}, minmax(0, 1fr))`,
+                maxWidth: (missionGrid[0]?.length ?? mapSize) >= 12 ? '620px' : '480px',
               }}
             >
               {missionGrid.map((row, z) =>
@@ -292,8 +298,11 @@ export const DeploymentScreen: React.FC<DeploymentScreenProps> = ({
                     cellBg = 'bg-purple-900/70 border-purple-400/80 text-purple-200';
                     label = 'T';
                   } else if (tile.terrainEffect === 'ice') {
-                    cellBg = 'bg-cyan-950/60 border-cyan-500/45 text-cyan-200';
-                    label = '~';
+                    const isForest = districtId === 'wind_forest';
+                    cellBg = isForest
+                      ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200'
+                      : 'bg-cyan-950/60 border-cyan-500/45 text-cyan-200';
+                    label = isForest ? '♣' : '~';
                   } else if (tile.elevation >= 2) {
                     cellBg = 'bg-[#2e261f] border-amber-500/45 text-amber-300';
                     label = '+2';
@@ -302,10 +311,17 @@ export const DeploymentScreen: React.FC<DeploymentScreenProps> = ({
                     label = '+1';
                   }
 
+                  const hazardLabel =
+                    tile.terrainEffect === 'ice'
+                      ? districtId === 'wind_forest'
+                        ? ' · Mato / Cipós (AGI 12 ou Caído)'
+                        : ' · Gelo (AGI 12 ou Caído)'
+                      : '';
+
                   return (
                     <div
                       key={key}
-                      title={`(${x}, ${z}) · ${tile.obstacle}${tile.elevation > 0 ? ` · Elevação +${tile.elevation}` : ''}`}
+                      title={`(${x}, ${z}) · ${tile.obstacle}${tile.elevation > 0 ? ` · Elevação +${tile.elevation}` : ''}${hazardLabel}`}
                       className={`aspect-square rounded border flex items-center justify-center font-mono text-[10px] font-bold ${cellBg}`}
                     >
                       <span>{label}</span>

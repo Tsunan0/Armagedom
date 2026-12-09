@@ -4,78 +4,126 @@ import {
   DISTRICT_ORDER,
   MAX_DISTRICT_THREAT,
 } from './act1Data';
-import { APTITUDE_COMBAT_PROFILES, computeDerivedUnitStats } from './classes';
 import {
+  addConsumableToBackpack,
+  addItemInstanceToBackpack,
+  consumeFromHeroBackpack,
+  getHeroBackpackUsage,
+  removeItemInstanceFromBackpack,
+  sanitizeRosterBackpacks,
+  stripCargoFromBackpack,
+} from './backpack';
+import {
+  buildAct1CampaignNodes,
+  buildAct1MiniActArenas,
+  buildAct1SideContracts,
+  getRoadEventAfterNode,
+  getRoadEventById,
+  scaleEnemiesProportionally,
+} from './campaignData';
+import { computeDerivedUnitStats } from './classes';
+import {
+  ADVANCED_HELMETS,
+  ALL_HELMETS,
+  ALL_SET_ITEMS,
   AMULETS,
-  AMULET_ORDER,
   ARMORS,
-  ARMOR_ORDER,
+  COMMON_AMULETS,
+  COMMON_ARMORS,
+  COMMON_RINGS,
   createDefaultUnitDraft,
-  getActiveProficiencyCategoriesForLoadout,
-  getCoherentArmorIds,
-  getCoherentMainHandPoolForAptitude,
-  getCoherentOffHandPoolForAptitude,
+  EQUIPMENT_SETS,
+  generateApprenticeLoadout,
+  getHeroBaseAttributesForRequirements,
+  getSetPiecesForBiome,
+  HELMETS,
   inferElementForDraft,
-  MAIN_HAND_ORDER,
   MAIN_HAND_WEAPONS,
   OFF_HAND_ITEMS,
-  OFF_HAND_ORDER,
   RARE_MAIN_HANDS,
   RARE_OFF_HANDS,
   RINGS,
-  RING_ORDER,
   sanitizeLoadoutForCombatant,
+  STARTER_HELMETS,
   STARTER_MAIN_HANDS,
   STARTER_OFF_HANDS,
 } from './equipment';
 import {
+  addItemInstance,
+  canImbueElementOnItem,
+  equipItemInstanceForRoster,
+  formatItemInstanceLabel,
+  getActRefineCap,
+  getHeroUidForSlot,
+  getRarityBonusSummary,
+  hydrateAndSyncItemInstances,
+  performRefineItemInstance,
+  rollItemRarity,
+  rollRarityBonuses,
+} from './itemInstances';
+import {
   calculateGloryShardsFromStats,
   getRelicSanctuaryBonuses,
-  getUnlockedTavernRaces,
+  removeItemFromSpiritualChest,
+  removePendingLegacyItem,
+  storeItemInSpiritualChest,
 } from './metaProgression';
 import {
-  APTITUDE_DEFINITIONS,
-  APTITUDE_ORDER,
-  addCombatXpToProficiency,
-  applyTrainingTomeToProficiency,
-  createStarterProficiencies,
-  getActiveLevel4Passives,
-  PROFICIENCY_CATEGORIES,
-  PROFICIENCY_ORDER,
-} from './proficiencies';
+  PROFESSION_DEFINITIONS,
+  PROFESSION_ORDER,
+  resolveProfessionId,
+} from './professions';
+import { getDefaultHumanAttrsForProfession, RACE_DEFINITIONS } from './races';
 import {
-  getDefaultHumanAttrsForAptitude,
-  RACE_DEFINITIONS,
-} from './races';
+  addHeroXpToDraft,
+  distributeCombatXpPool,
+  getHeroPassiveSummaries,
+  getMerchantEconomyPctFromSquad,
+  getTotalSkillPointsForLevel,
+  getXpForNextHeroLevel,
+  HERO_XP_THRESHOLDS,
+  investAttributePointInDraft,
+  investSkillPointInDraft,
+  MAX_HERO_LEVEL,
+  RESPEC_GOLD_COST,
+  respecHeroDraftSkills,
+} from './skillTree';
 import {
   Act1MarketOffer,
+  Act1RouteBranch,
+  ActCheckpointSnapshot,
   AmuletId,
-  AptitudeId,
   ArenaMissionCard,
   ArmorId,
   AttributeKey,
+  CampaignActId,
+  CombatContractRuntime,
   CombatUnit,
+  ConsumableId,
   DistrictId,
   ElementType,
+  EquipmentSlotKey,
   GridCoord,
+  HelmetId,
   MainHandId,
   MatchStats,
   MetaProgressState,
   MonsterSubclassId,
   OffHandId,
+  OwnedItemInstance,
   PrimaryAttributes,
-  ProficiencyBranch,
-  ProficiencyCategoryId,
+  ProfessionId,
   RaceId,
   RingId,
   RunRewardOption,
   RunState,
   RunXpGainSummary,
+  SideContractState,
   UnitCustomizationDraft,
 } from './types';
 
-const RUN_STORAGE_KEY = 'bastion_act1_run_v3';
-const LEGACY_RUN_KEYS = ['bastion_grid_run_v1', 'bastion_act1_run_v2'];
+const RUN_STORAGE_KEY = 'bastion_act1_run_v4';
+const LEGACY_RUN_KEYS = ['bastion_grid_run_v1', 'bastion_act1_run_v2', 'bastion_act1_run_v3'];
 
 const HERO_FIRST_NAMES = [
   'Aldric',
@@ -108,7 +156,7 @@ export function loadSavedRun(): RunState | null {
     const raw = localStorage.getItem(RUN_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as RunState;
-    if (!parsed || parsed.version !== 3 || !Array.isArray(parsed.reserveSquad)) {
+    if (!parsed || parsed.version !== 4 || !Array.isArray(parsed.reserveSquad)) {
       return null;
     }
     if (!parsed.active && !parsed.completedRun && !parsed.failedRun) return null;
@@ -130,17 +178,16 @@ export function saveRunState(run: RunState | null): void {
   }
 }
 
-function rollVariedAttributesForAptitude(aptitude: AptitudeId): PrimaryAttributes {
-  const base = { ...APTITUDE_COMBAT_PROFILES[aptitude].baseAttributes };
+function rollVariedAttributesForProfession(profession: ProfessionId): PrimaryAttributes {
+  const safeProf = resolveProfessionId(profession);
+  const base = { ...PROFESSION_DEFINITIONS[safeProf].baseAttributes };
   const keys: AttributeKey[] = ['FOR', 'DEX', 'AGI', 'INT', 'VIG'];
-  // 2 subtle random shifts (+1 one stat, -1 another if > 0) for roguelike character uniqueness
-  for (let i = 0; i < 2; i++) {
-    const inc = pickRandom(keys);
-    const dec = pickRandom(keys.filter((k) => k !== inc && base[k] > 0));
-    if (dec && base[inc] < 5) {
-      base[inc] += 1;
-      base[dec] -= 1;
-    }
+  // 1 subtle random shift (+1 / -1) for roguelike hero individuality while preserving class identity
+  const inc = pickRandom(keys);
+  const dec = pickRandom(keys.filter((k) => k !== inc && base[k] > 1));
+  if (dec && base[inc] < 5) {
+    base[inc] += 1;
+    base[dec] -= 1;
   }
   return base;
 }
@@ -148,41 +195,16 @@ function rollVariedAttributesForAptitude(aptitude: AptitudeId): PrimaryAttribute
 export function rollRandomAct1Hero(
   meta: MetaProgressState,
   usedNames: string[] = [],
-  allowRareGear = false,
+  _allowRareGear = false,
 ): UnitCustomizationDraft {
-  const unlockedRaces = getUnlockedTavernRaces(meta);
-  const aptitude = pickRandom(APTITUDE_ORDER);
-  const race: RaceId = pickRandom(unlockedRaces);
-  const baseAttributesOverride = rollVariedAttributesForAptitude(aptitude);
+  const profession = pickRandom(PROFESSION_ORDER);
+  const race: RaceId = 'human';
+  const baseAttributesOverride = rollVariedAttributesForProfession(profession);
 
   const tavernLvl = meta.buildings.mercenaryTavern ?? 0;
-  const isRareAptitude = tavernLvl >= 2 && Math.random() < 0.35;
-  const xpBonusMult = isRareAptitude ? 1.4 : 1.3;
+  const xpBonusMult = tavernLvl >= 2 ? 1.15 : 1.0;
 
-  const mainPool = getCoherentMainHandPoolForAptitude(
-    aptitude,
-    race,
-    allowRareGear ? MAIN_HAND_ORDER : STARTER_MAIN_HANDS,
-  );
-  const mainHand = pickRandom(mainPool);
-  const offPool = getCoherentOffHandPoolForAptitude(
-    aptitude,
-    mainHand,
-    allowRareGear ? OFF_HAND_ORDER : STARTER_OFF_HANDS,
-  );
-  const offHand = MAIN_HAND_WEAPONS[mainHand].hands === 2 ? 'none' : pickRandom(offPool);
-  const armor = pickRandom(getCoherentArmorIds(aptitude, race));
-
-  const loadout = sanitizeLoadoutForCombatant({
-    armor,
-    mainHand,
-    offHand,
-    ring: 'none',
-    amulet: 'none',
-  });
-
-  const activeCats = getActiveProficiencyCategoriesForLoadout(loadout);
-  const proficiencies = createStarterProficiencies(activeCats, 1, 'A');
+  const loadout = generateApprenticeLoadout(profession, Math.random, true);
 
   const availableNames = HERO_FIRST_NAMES.filter(
     (n) => !usedNames.some((u) => u.startsWith(n)),
@@ -190,163 +212,430 @@ export function rollRandomAct1Hero(
   const firstName = pickRandom(
     availableNames.length > 0 ? availableNames : HERO_FIRST_NAMES,
   );
-  const aptShort = APTITUDE_DEFINITIONS[aptitude].name;
+  const profShort = PROFESSION_DEFINITIONS[profession].name;
 
   return {
     draftId: `hero_${Math.random().toString(36).slice(2, 8)}`,
     team: 'blue',
     unitClass: 'combatant',
     isMonster: false,
-    aptitude,
-    label: `${firstName}, ${aptShort}`,
+    profession,
+    label: `${firstName}, ${profShort}`,
     race,
-    humanBonusAttrs: getDefaultHumanAttrsForAptitude(aptitude),
+    humanBonusAttrs: getDefaultHumanAttrsForProfession(profession),
     baseAttributesOverride,
+    level: 1,
+    xp: 0,
+    skillPoints: 1,
+    skills: {},
     xpBonusMult,
-    isRareAptitude,
     exhausted: false,
     element: inferElementForDraft(loadout.armorElement),
     loadout,
-    proficiencies,
   };
 }
 
 function syncSquadWithReserve(run: RunState): RunState {
+  const workDraftId = run.workContract?.draftId;
   const validDeployed = run.deployedIds
-    .filter((id) => run.reserveSquad.some((h) => h.draftId === id))
-    .slice(0, 4);
+    .filter((id) => id !== workDraftId && run.reserveSquad.some((h) => h.draftId === id))
+    .slice(0, 6);
 
-  const syncedReserve = run.reserveSquad.map((h) => {
-    const armorElem = run.imbuedArmors?.[h.loadout.armor];
+  const normalizedReserve = run.reserveSquad.map((h) => {
+    const prof = resolveProfessionId(h.profession);
+    const cleanLoadout = sanitizeLoadoutForCombatant(h.loadout, prof);
     return {
       ...h,
-      element: inferElementForDraft(armorElem),
-      loadout: {
-        ...h.loadout,
-        imbuedElement: run.imbuedMainHands[h.loadout.mainHand],
-        armorElement: armorElem,
-      },
+      profession: prof,
+      race: 'human' as RaceId,
+      humanBonusAttrs: h.humanBonusAttrs ?? getDefaultHumanAttrsForProfession(prof),
+      level: Math.max(1, h.level ?? 1),
+      xp: Math.max(0, h.xp ?? 0),
+      skillPoints: Math.max(0, h.skillPoints ?? 1),
+      skills: h.skills ?? {},
+      backpack: h.backpack ?? [],
+      loadout: cleanLoadout,
     };
   });
 
-  const squad = syncedReserve.filter((h) => validDeployed.includes(h.draftId));
+  const hydrated = hydrateAndSyncItemInstances({
+    roster: normalizedReserve,
+    existingInstances: run.itemInstances,
+    existingNextUid: run.nextItemUid,
+    legacyMainHands: run.unlockedMainHands,
+    legacyOffHands: run.unlockedOffHands,
+    legacyArmors: run.unlockedArmors,
+    legacyHelmets: run.unlockedHelmets,
+    legacyRings: run.unlockedRings,
+    legacyAmulets: run.unlockedAmulets,
+    legacyImbuedMainHands: run.imbuedMainHands,
+    legacyImbuedArmors: run.imbuedArmors,
+  });
+
+  const sanitizedRoster = sanitizeRosterBackpacks(hydrated.roster, hydrated.itemInstances);
+  const squad = sanitizedRoster.filter((h) => validDeployed.includes(h.draftId));
+
+  const forgeFragments =
+    run.forgeFragments !== undefined
+      ? Math.max(0, run.forgeFragments)
+      : Math.max(0, (run.oridecon ?? 0) + (run.elunium ?? 0));
+
+  const campaignMode = run.campaignMode ?? true;
+  const campaignNodes =
+    run.campaignNodes && run.campaignNodes.length > 0
+      ? run.campaignNodes
+      : buildAct1CampaignNodes(run.seed, run.act1Route ?? null);
+  const sideContracts =
+    run.sideContracts && run.sideContracts.length > 0
+      ? run.sideContracts
+      : buildAct1SideContracts(run.act1Route ?? null);
 
   return {
     ...run,
-    reserveSquad: syncedReserve,
+    campaignMode,
+    currentAct: run.currentAct ?? 1,
+    inActActive: run.inActActive ?? false,
+    currentNodeIndex: run.currentNodeIndex ?? 1,
+    act1Route: run.act1Route ?? null,
+    campaignNodes,
+    sideContracts,
+    forgeFragments,
+    greaterPotions: Math.max(0, run.greaterPotions ?? 0),
+    manaHerbs: Math.max(0, run.manaHerbs ?? 0),
+    elementalOils: Math.max(0, run.elementalOils ?? 0),
+    wardScrolls: Math.max(0, run.wardScrolls ?? 0),
+    resolvedRoadEventIds: run.resolvedRoadEventIds ?? [],
+    pendingRoadEventId: run.pendingRoadEventId ?? null,
+    loreClues: run.loreClues ?? [],
+    miniActProgress: run.miniActProgress ?? null,
+    sabotageBossHpPenaltyPct: run.sabotageBossHpPenaltyPct ?? 0,
+    sabotageEscortReduction: run.sabotageEscortReduction ?? 0,
+    actXpEarnedTotal: run.actXpEarnedTotal ?? 0,
+    skillManuals: Math.max(0, run.skillManuals ?? 0),
+    oridecon: Math.max(0, run.oridecon ?? 0),
+    elunium: Math.max(0, run.elunium ?? 0),
+    nextItemUid: hydrated.nextItemUid,
+    itemInstances: hydrated.itemInstances,
+    unlockedMainHands: hydrated.unlockedMainHands,
+    unlockedOffHands: hydrated.unlockedOffHands,
+    unlockedArmors: hydrated.unlockedArmors,
+    unlockedHelmets: hydrated.unlockedHelmets,
+    unlockedRings: hydrated.unlockedRings,
+    unlockedAmulets: hydrated.unlockedAmulets,
+    reserveSquad: sanitizedRoster,
     deployedIds: validDeployed,
     squad,
   };
 }
 
+export function getEffectiveMarketPrice(run: RunState, basePrice: number): number {
+  const discountPct = getMerchantEconomyPctFromSquad(run.reserveSquad);
+  if (discountPct <= 0) return basePrice;
+  return Math.max(5, Math.round(basePrice * (1 - discountPct / 100)));
+}
+
+export function getSellValueForItem(
+  slot: EquipmentSlotKey,
+  itemId: string,
+  refineLevel = 0,
+): number {
+  let base = 22;
+  if (slot === 'mainHand') {
+    if (itemId === 'unarmed_fists') return 0;
+    const mh = MAIN_HAND_WEAPONS[itemId as MainHandId];
+    base = mh?.isApprentice ? 5 : mh?.rarity === 'rare' ? 28 : 16;
+  } else if (slot === 'offHand') {
+    const oh = OFF_HAND_ITEMS[itemId as OffHandId];
+    base = oh?.isApprentice ? 5 : oh?.rarity === 'rare' ? 22 : 14;
+  } else if (slot === 'armor') {
+    const ar = ARMORS[itemId as ArmorId];
+    base = ar?.isApprentice ? 5 : ar?.physicalRd >= 10 ? 25 : 16;
+  } else if (slot === 'helmet') {
+    base = ADVANCED_HELMETS.includes(itemId as HelmetId) ? 24 : 15;
+  }
+  const lvl = Math.max(0, refineLevel);
+  return Math.round(base * (1 + lvl * 0.15));
+}
+
+export function getEffectiveSellValueForItem(
+  run: RunState,
+  slot: EquipmentSlotKey,
+  itemId: string,
+  refineLevel = 0,
+): number {
+  const base = getSellValueForItem(slot, itemId, refineLevel);
+  if (base <= 0) return 0;
+  const overchargePct = getMerchantEconomyPctFromSquad(run.reserveSquad);
+  return Math.round(base * (1 + overchargePct / 100));
+}
+
 export function generateAct1MarketOffers(
   meta: MetaProgressState,
   seedHint = 1,
+  districtId?: DistrictId,
 ): Act1MarketOffer[] {
   const offers: Act1MarketOffer[] = [];
   const scholarLvl = meta.buildings.scholarGarden ?? 0;
   const tavernLvl = meta.buildings.mercenaryTavern ?? 0;
-  const tomeDiscount = scholarLvl >= 2 ? 0.85 : 1.0;
+  const manualDiscount = scholarLvl >= 2 ? 0.85 : 1.0;
   const mercDiscount = tavernLvl >= 3 ? 0.8 : 1.0;
 
-  // 1. MainHand weapon (45% rare chance)
+  const priceMultForRarity = (r: 'normal' | 'rare' | 'epic') =>
+    r === 'epic' ? 1.85 : r === 'rare' ? 1.35 : 1.0;
+
+  // 1. Common MainHand weapon (guaranteed non-set; 45% rare catalog chance)
   const weaponPool = Math.random() < 0.45 ? RARE_MAIN_HANDS : STARTER_MAIN_HANDS;
   const mhId = pickRandom(weaponPool);
   const mhDef = MAIN_HAND_WEAPONS[mhId];
-  offers.push({
-    id: `mkt_wp_${seedHint}_${mhId}`,
-    kind: 'weapon',
-    title: mhDef.name,
-    subtitle: mhDef.effectText,
-    price: mhDef.rarity === 'rare' ? 58 : 34,
-    mainHandId: mhId,
-  });
+  {
+    const rarity = rollItemRarity(1 + (meta.buildings.ancestralArsenal ?? 0), false);
+    const rBonus = rollRarityBonuses(rarity, 'mainHand', mhId);
+    const rSummary = getRarityBonusSummary('mainHand', mhId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
+    offers.push({
+      id: `mkt_wp_${seedHint}_${mhId}`,
+      kind: 'weapon',
+      title: mhDef.name,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}${mhDef.effectText}`,
+      price: Math.round((mhDef.rarity === 'rare' ? 58 : 34) * priceMultForRarity(rarity)),
+      mainHandId: mhId,
+      rarity,
+      ...rBonus,
+    });
+  }
 
-  // 2. Armor or Offhand
+  // 2. Common Armor or Offhand (guaranteed non-set)
   if (Math.random() < 0.5) {
-    const arId = pickRandom(ARMOR_ORDER);
+    const arId = pickRandom(COMMON_ARMORS);
     const arDef = ARMORS[arId];
+    const rarity = rollItemRarity(1 + (meta.buildings.ancestralArsenal ?? 0), false);
+    const rBonus = rollRarityBonuses(rarity, 'armor', arId);
+    const rSummary = getRarityBonusSummary('armor', arId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
     offers.push({
       id: `mkt_ar_${seedHint}_${arId}`,
       kind: 'armor',
       title: arDef.name,
-      subtitle: arDef.effectText,
-      price: arDef.physicalRd >= 10 ? 52 : 36,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}${arDef.effectText}`,
+      price: Math.round((arDef.physicalRd >= 9 ? 52 : 36) * priceMultForRarity(rarity)),
       armorId: arId,
+      rarity,
+      ...rBonus,
     });
   } else {
-    const ohPool = OFF_HAND_ORDER.filter((id) => id !== 'none');
+    const ohPool = [...STARTER_OFF_HANDS, ...RARE_OFF_HANDS].filter((id) => id !== 'none');
     const ohId = pickRandom(ohPool);
     const ohDef = OFF_HAND_ITEMS[ohId];
+    const rarity = rollItemRarity(1 + (meta.buildings.ancestralArsenal ?? 0), false);
+    const rBonus = rollRarityBonuses(rarity, 'offHand', ohId);
+    const rSummary = getRarityBonusSummary('offHand', ohId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
     offers.push({
       id: `mkt_oh_${seedHint}_${ohId}`,
       kind: 'offhand',
       title: ohDef.name,
-      subtitle: ohDef.effectText,
-      price: ohDef.rarity === 'rare' ? 46 : 28,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}${ohDef.effectText}`,
+      price: Math.round((ohDef.rarity === 'rare' ? 46 : 28) * priceMultForRarity(rarity)),
       offHandId: ohId,
+      rarity,
+      ...rBonus,
     });
   }
 
-  // 3. Accessory (Ring or Amulet)
+  // 3. Common Accessory (Ring or Amulet — guaranteed non-set)
   if (Math.random() < 0.5) {
-    const rgPool = RING_ORDER.filter((id) => id !== 'none');
-    const rgId = pickRandom(rgPool);
+    const rgId = pickRandom(COMMON_RINGS);
     const rgDef = RINGS[rgId];
+    const rarity = rollItemRarity(1 + (meta.buildings.ancestralArsenal ?? 0), false);
+    const rBonus = rollRarityBonuses(rarity, 'ring', rgId);
+    const rSummary = getRarityBonusSummary('ring', rgId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
     offers.push({
       id: `mkt_rg_${seedHint}_${rgId}`,
       kind: 'ring',
       title: rgDef.name,
-      subtitle: rgDef.effectText,
-      price: 44,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}${rgDef.effectText}`,
+      price: Math.round(44 * priceMultForRarity(rarity)),
       ringId: rgId,
+      rarity,
+      ...rBonus,
     });
   } else {
-    const amPool = AMULET_ORDER.filter((id) => id !== 'none');
-    const amId = pickRandom(amPool);
+    const amId = pickRandom(COMMON_AMULETS);
     const amDef = AMULETS[amId];
+    const rarity = rollItemRarity(1 + (meta.buildings.ancestralArsenal ?? 0), false);
+    const rBonus = rollRarityBonuses(rarity, 'amulet', amId);
+    const rSummary = getRarityBonusSummary('amulet', amId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
     offers.push({
       id: `mkt_am_${seedHint}_${amId}`,
       kind: 'amulet',
       title: amDef.name,
-      subtitle: amDef.effectText,
-      price: 48,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}${amDef.effectText}`,
+      price: Math.round(48 * priceMultForRarity(rarity)),
       amuletId: amId,
+      rarity,
+      ...rBonus,
     });
   }
 
-  // 4. Tome(s)
-  const tomeCount = scholarLvl >= 2 ? 2 : 1;
-  const chosenCats: ProficiencyCategoryId[] = [];
-  for (let i = 0; i < tomeCount; i++) {
-    const pool = PROFICIENCY_ORDER.filter((c) => !chosenCats.includes(c));
-    const cat = pickRandom(pool);
-    chosenCats.push(cat);
-    const catDef = PROFICIENCY_CATEGORIES[cat];
+  // 3b. At most 1 Set Piece per shop visit, priced equal to common items of the same category
+  if (districtId || Math.random() < 0.85) {
+    const setPool = districtId ? getSetPiecesForBiome(districtId) : ALL_SET_ITEMS;
+    const pickedSet = pickRandom(setPool);
+    if (pickedSet) {
+      const rarity = rollItemRarity(1 + (meta.buildings.ancestralArsenal ?? 0), false);
+      const rBonus = rollRarityBonuses(rarity, pickedSet.slot, pickedSet.itemId);
+      const rSummary = getRarityBonusSummary(
+        pickedSet.slot,
+        pickedSet.itemId,
+        rarity,
+        rBonus.rarePassive,
+        rBonus.epicTrigger,
+      );
+      if (pickedSet.slot === 'mainHand') {
+        const def = MAIN_HAND_WEAPONS[pickedSet.itemId as MainHandId];
+        offers.push({
+          id: `mkt_set_${seedHint}_${pickedSet.itemId}`,
+          kind: 'weapon',
+          title: def.name,
+          subtitle: `${rSummary ? `${rSummary} · ` : ''}${def.effectText}`,
+          price: Math.round(34 * priceMultForRarity(rarity)),
+          mainHandId: pickedSet.itemId as MainHandId,
+          rarity,
+          ...rBonus,
+        });
+      } else if (pickedSet.slot === 'offHand') {
+        const def = OFF_HAND_ITEMS[pickedSet.itemId as OffHandId];
+        offers.push({
+          id: `mkt_set_${seedHint}_${pickedSet.itemId}`,
+          kind: 'offhand',
+          title: def.name,
+          subtitle: `${rSummary ? `${rSummary} · ` : ''}${def.effectText}`,
+          price: Math.round(28 * priceMultForRarity(rarity)),
+          offHandId: pickedSet.itemId as OffHandId,
+          rarity,
+          ...rBonus,
+        });
+      } else if (pickedSet.slot === 'armor') {
+        const def = ARMORS[pickedSet.itemId as ArmorId];
+        offers.push({
+          id: `mkt_set_${seedHint}_${pickedSet.itemId}`,
+          kind: 'armor',
+          title: def.name,
+          subtitle: `${rSummary ? `${rSummary} · ` : ''}${def.effectText}`,
+          price: Math.round((def.physicalRd >= 9 ? 52 : 36) * priceMultForRarity(rarity)),
+          armorId: pickedSet.itemId as ArmorId,
+          rarity,
+          ...rBonus,
+        });
+      } else if (pickedSet.slot === 'ring') {
+        const def = RINGS[pickedSet.itemId as RingId];
+        offers.push({
+          id: `mkt_set_${seedHint}_${pickedSet.itemId}`,
+          kind: 'ring',
+          title: def.name,
+          subtitle: `${rSummary ? `${rSummary} · ` : ''}${def.effectText}`,
+          price: Math.round(44 * priceMultForRarity(rarity)),
+          ringId: pickedSet.itemId as RingId,
+          rarity,
+          ...rBonus,
+        });
+      } else {
+        const def = AMULETS[pickedSet.itemId as AmuletId];
+        offers.push({
+          id: `mkt_set_${seedHint}_${pickedSet.itemId}`,
+          kind: 'amulet',
+          title: def.name,
+          subtitle: `${rSummary ? `${rSummary} · ` : ''}${def.effectText}`,
+          price: Math.round(48 * priceMultForRarity(rarity)),
+          amuletId: pickedSet.itemId as AmuletId,
+          rarity,
+          ...rBonus,
+        });
+      }
+    }
+  }
+
+  // 4. Skill Manual (+1 Skill Point)
+  const manualCount = scholarLvl >= 2 ? 2 : 1;
+  for (let i = 0; i < manualCount; i++) {
     offers.push({
-      id: `mkt_tm_${seedHint}_${cat}_${i}`,
-      kind: 'tome',
-      title: `Tomo: ${catDef.shortName}`,
-      subtitle: '+1 Nível imediato nesta proficiência.',
-      price: Math.round(40 * tomeDiscount),
-      tomeCategory: cat,
+      id: `mkt_manual_${seedHint}_${i}`,
+      kind: 'skill_manual',
+      title: 'Manual de Técnica',
+      subtitle: '+1 Ponto de Habilidade imediato em qualquer herói da Reserva.',
+      price: Math.round(42 * manualDiscount),
     });
   }
 
-  // 5. Consumables (Potion & Antidote)
+  // 5. Consumables (All 6 stackable backpack consumables)
   offers.push({
     id: `mkt_pot_${seedHint}`,
     kind: 'potion',
     title: 'Poção de Cura',
-    subtitle: 'Restaura +36 PV em combate (0 PA) ou no Acampamento (remove Exaustão).',
+    subtitle: 'Restaura +36 PV em combate (1 PA) ou fora de combate. Empilha até 3/slot.',
     price: 18,
+  });
+  offers.push({
+    id: `mkt_gpot_${seedHint}`,
+    kind: 'greater_potion',
+    title: 'Poção Superior',
+    subtitle: 'Restaura +72 PV em combate (1 PA) ou fora de combate. Empilha até 3/slot.',
+    price: 34,
+  });
+  offers.push({
+    id: `mkt_mana_${seedHint}`,
+    kind: 'mana_herb',
+    title: 'Erva Azul',
+    subtitle: 'Restaura +8 PM em combate (1 PA) ou fora de combate. Ideal para conjuradores.',
+    price: 20,
   });
   offers.push({
     id: `mkt_ant_${seedHint}`,
     kind: 'antidote',
     title: 'Antídoto Purificador',
-    subtitle: 'Remove Veneno, Sangramento e Queimadura em combate (0 PA).',
+    subtitle: 'Remove Veneno, Sangramento, Queimadura e Podridão (1 PA).',
     price: 15,
+  });
+  offers.push({
+    id: `mkt_oil_${seedHint}`,
+    kind: 'elemental_oil',
+    title: 'Óleo Elemental',
+    subtitle: 'Imbui arma em Fogo, Água, Vento ou Terra (+4 dano) por 3 turnos (1 PA).',
+    price: 26,
+  });
+  offers.push({
+    id: `mkt_ward_${seedHint}`,
+    kind: 'ward_scroll',
+    title: 'Pergaminho de Barreira',
+    subtitle: 'Concede +3 RD Física/Mágica e +2 Esquiva por 2 turnos (1 PA).',
+    price: 28,
+  });
+
+  // 5a. Helmet Offer (Elmo, Capuz ou Coroa/Tiara)
+  {
+    const hmPool = Math.random() < 0.4 ? ADVANCED_HELMETS : STARTER_HELMETS;
+    const hmId = pickRandom(hmPool);
+    const hmDef = HELMETS[hmId];
+    const rarity = rollItemRarity(1 + (meta.buildings.ancestralArsenal ?? 0), false);
+    const rBonus = rollRarityBonuses(rarity, 'helmet', hmId);
+    const rSummary = getRarityBonusSummary('helmet', hmId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
+    offers.push({
+      id: `mkt_hm_${seedHint}_${hmId}`,
+      kind: 'helmet',
+      title: hmDef.name,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}${hmDef.effectText}`,
+      price: Math.round((hmDef.requirements.minLevel >= 3 ? 52 : 34) * priceMultForRarity(rarity)),
+      helmetId: hmId,
+      rarity,
+      ...rBonus,
+    });
+  }
+
+  // 5b. Blacksmith Forge Fragments (unified geometric refining material)
+  offers.push({
+    id: `mkt_frag_${seedHint}`,
+    kind: 'forge_fragment',
+    title: 'Fragmento de Forja (×1)',
+    subtitle: 'Material geométrico do Ferreiro (1/2/4/8/16) para armas, armaduras, escudos, capacetes e acessórios.',
+    price: 18,
+    quantity: 1,
   });
 
   // 6. Mercenary Recruit
@@ -356,7 +645,7 @@ export function generateAct1MarketOffers(
     id: `mkt_merc_${seedHint}_${mercDraft.draftId}`,
     kind: 'mercenary',
     title: `Contratar: ${mercDraft.label}`,
-    subtitle: `${raceName}${mercDraft.isRareAptitude ? ' · Aptidão Rara (+40% XP)' : ''} · Equipado`,
+    subtitle: `${raceName} · Nv 1 (1 Pt Hab) · Equipado`,
     price: Math.round(65 * mercDiscount),
     mercenaryDraft: mercDraft,
   });
@@ -364,49 +653,191 @@ export function generateAct1MarketOffers(
   return offers;
 }
 
-export function createNewAct1RunState(meta: MetaProgressState): RunState {
-  const seed = Math.floor(10000 + Math.random() * 89999);
-  const hero1 = rollRandomAct1Hero(meta, [], false);
-  const hero2 = rollRandomAct1Hero(meta, [hero1.label], false);
-  const reserveSquad = [hero1, hero2];
+export function createNewAct1RunState(
+  meta: MetaProgressState,
+  recruitedDrafts?: UnitCustomizationDraft[],
+  startingGoldOverride?: number,
+  seedOverride?: number,
+): RunState {
+  const seed = seedOverride ?? Math.floor(10000 + Math.random() * 89999);
+  const rawSquad: UnitCustomizationDraft[] =
+    recruitedDrafts && recruitedDrafts.length > 0
+      ? recruitedDrafts
+      : (() => {
+          const hero1 = rollRandomAct1Hero(meta, [], false);
+          const hero2 = rollRandomAct1Hero(meta, [hero1.label], false);
+          return [hero1, hero2];
+        })();
 
-  const unlockedMainHands: MainHandId[] = [hero1.loadout.mainHand, hero2.loadout.mainHand];
+  let itemInstances: OwnedItemInstance[] = [];
+  let nextItemUid = 1;
+
+  const unlockedMainHands: MainHandId[] = [];
   const unlockedOffHands: OffHandId[] = ['none'];
-  for (const h of reserveSquad) {
-    if (h.loadout.offHand !== 'none') unlockedOffHands.push(h.loadout.offHand);
-  }
-  const unlockedArmors: ArmorId[] = [hero1.loadout.armor, hero2.loadout.armor];
+  const unlockedArmors: ArmorId[] = [];
+  const unlockedHelmets: HelmetId[] = [];
   const unlockedRings: RingId[] = [];
   const unlockedAmulets: AmuletId[] = [];
-  const tomes: Partial<Record<ProficiencyCategoryId, number>> = {
-    [pickRandom(PROFICIENCY_ORDER)]: 1,
-  };
 
-  let gold = 35;
-  let potions = 1;
-  let antidotes = 0;
+  const reserveSquad: UnitCustomizationDraft[] = rawSquad.map((d, idx) => {
+    const prof = resolveProfessionId(d.profession);
+    const baseLoadout = sanitizeLoadoutForCombatant(d.loadout, prof);
+    const boundLoadout = { ...baseLoadout };
+
+    if (boundLoadout.mainHand !== 'unarmed_fists') {
+      unlockedMainHands.push(boundLoadout.mainHand);
+      const res = addItemInstance(itemInstances, nextItemUid, 'mainHand', boundLoadout.mainHand, {
+        refineLevel: boundLoadout.mainHandRefine ?? 0,
+        imbuedElement: boundLoadout.imbuedElement,
+        rarity: boundLoadout.mainHandRarity,
+        rarePassive: boundLoadout.mainHandRarePassive,
+        epicTrigger: boundLoadout.mainHandEpicTrigger,
+      });
+      itemInstances = res.instances;
+      nextItemUid = res.nextItemUid;
+      boundLoadout.mainHandUid = res.created?.uid;
+    }
+
+    if (boundLoadout.offHand !== 'none') {
+      unlockedOffHands.push(boundLoadout.offHand);
+      const res = addItemInstance(itemInstances, nextItemUid, 'offHand', boundLoadout.offHand, {
+        refineLevel: boundLoadout.offHandRefine ?? 0,
+        rarity: boundLoadout.offHandRarity,
+        rarePassive: boundLoadout.offHandRarePassive,
+        epicTrigger: boundLoadout.offHandEpicTrigger,
+      });
+      itemInstances = res.instances;
+      nextItemUid = res.nextItemUid;
+      boundLoadout.offHandUid = res.created?.uid;
+    }
+
+    unlockedArmors.push(boundLoadout.armor);
+    {
+      const res = addItemInstance(itemInstances, nextItemUid, 'armor', boundLoadout.armor, {
+        refineLevel: boundLoadout.armorRefine ?? 0,
+        imbuedElement: boundLoadout.armorElement,
+        rarity: boundLoadout.armorRarity,
+        rarePassive: boundLoadout.armorRarePassive,
+        epicTrigger: boundLoadout.armorEpicTrigger,
+      });
+      itemInstances = res.instances;
+      nextItemUid = res.nextItemUid;
+      boundLoadout.armorUid = res.created?.uid;
+    }
+
+    if (boundLoadout.helmet && boundLoadout.helmet !== 'none') {
+      unlockedHelmets.push(boundLoadout.helmet);
+      const res = addItemInstance(itemInstances, nextItemUid, 'helmet', boundLoadout.helmet, {
+        refineLevel: boundLoadout.helmetRefine ?? 0,
+        rarity: boundLoadout.helmetRarity,
+        rarePassive: boundLoadout.helmetRarePassive,
+        epicTrigger: boundLoadout.helmetEpicTrigger,
+      });
+      itemInstances = res.instances;
+      nextItemUid = res.nextItemUid;
+      boundLoadout.helmetUid = res.created?.uid;
+    }
+
+    if (boundLoadout.ring !== 'none') {
+      unlockedRings.push(boundLoadout.ring);
+      const res = addItemInstance(itemInstances, nextItemUid, 'ring', boundLoadout.ring, {
+        refineLevel: boundLoadout.ringRefine ?? 0,
+        rarity: boundLoadout.ringRarity,
+        rarePassive: boundLoadout.ringRarePassive,
+        epicTrigger: boundLoadout.ringEpicTrigger,
+      });
+      itemInstances = res.instances;
+      nextItemUid = res.nextItemUid;
+      boundLoadout.ringUid = res.created?.uid;
+    }
+
+    if (boundLoadout.amulet !== 'none') {
+      unlockedAmulets.push(boundLoadout.amulet);
+      const res = addItemInstance(itemInstances, nextItemUid, 'amulet', boundLoadout.amulet, {
+        refineLevel: boundLoadout.amuletRefine ?? 0,
+        rarity: boundLoadout.amuletRarity,
+        rarePassive: boundLoadout.amuletRarePassive,
+        epicTrigger: boundLoadout.amuletEpicTrigger,
+      });
+      itemInstances = res.instances;
+      nextItemUid = res.nextItemUid;
+      boundLoadout.amuletUid = res.created?.uid;
+    }
+
+    const heroLevel = Math.max(1, Math.min(MAX_HERO_LEVEL, d.level ?? 1));
+    const heroXp = d.xp ?? (HERO_XP_THRESHOLDS[heroLevel] ?? 0);
+
+    return {
+      ...d,
+      draftId: d.draftId || `run_hero_${idx + 1}`,
+      team: 'blue' as const,
+      unitClass: 'combatant' as const,
+      isMonster: false,
+      profession: prof,
+      race: d.race ?? ('human' as RaceId),
+      humanBonusAttrs: d.humanBonusAttrs ?? getDefaultHumanAttrsForProfession(prof),
+      level: heroLevel,
+      xp: heroXp,
+      skillPoints: Math.max(0, d.skillPoints ?? 0),
+      skills: { ...(d.skills ?? {}) },
+      backpack: d.backpack ?? [],
+      startingHp: undefined,
+      startingPm: undefined,
+      exhausted: false,
+      element: inferElementForDraft(boundLoadout.armorElement),
+      loadout: boundLoadout,
+    };
+  });
+
+  let gold = startingGoldOverride !== undefined ? Math.max(0, Math.round(startingGoldOverride)) : 35;
+  let potions = 2;
+  let antidotes = 1;
+  let skillManuals = 1;
 
   // Apply Meta-Progression Village Buildings to Starting Chest
   const arsenalLvl = meta.buildings.ancestralArsenal ?? 0;
   if (arsenalLvl >= 1) {
-    const bonusPool = arsenalLvl >= 2 ? MAIN_HAND_ORDER : STARTER_MAIN_HANDS;
-    unlockedMainHands.push(pickRandom(bonusPool));
+    const bonusPool =
+      arsenalLvl >= 2
+        ? [...STARTER_MAIN_HANDS, ...RARE_MAIN_HANDS]
+        : STARTER_MAIN_HANDS;
+    const bonusWeapon = pickRandom(bonusPool);
+    unlockedMainHands.push(bonusWeapon);
+    const res = addItemInstance(itemInstances, nextItemUid, 'mainHand', bonusWeapon);
+    itemInstances = res.instances;
+    nextItemUid = res.nextItemUid;
   }
   if (arsenalLvl >= 2) {
     if (Math.random() < 0.5) {
-      unlockedArmors.push(pickRandom(ARMOR_ORDER));
+      const bonusArmor = pickRandom(COMMON_ARMORS);
+      unlockedArmors.push(bonusArmor);
+      const res = addItemInstance(itemInstances, nextItemUid, 'armor', bonusArmor);
+      itemInstances = res.instances;
+      nextItemUid = res.nextItemUid;
     } else {
-      unlockedOffHands.push(
-        pickRandom(OFF_HAND_ORDER.filter((id) => id !== 'none')),
+      const bonusOff = pickRandom(
+        [...STARTER_OFF_HANDS, ...RARE_OFF_HANDS].filter((id) => id !== 'none'),
       );
+      unlockedOffHands.push(bonusOff);
+      const res = addItemInstance(itemInstances, nextItemUid, 'offHand', bonusOff);
+      itemInstances = res.instances;
+      nextItemUid = res.nextItemUid;
     }
     potions += 1;
   }
   if (arsenalLvl >= 3) {
     if (Math.random() < 0.5) {
-      unlockedRings.push(pickRandom(RING_ORDER.filter((id) => id !== 'none')));
+      const bonusRing = pickRandom(COMMON_RINGS);
+      unlockedRings.push(bonusRing);
+      const res = addItemInstance(itemInstances, nextItemUid, 'ring', bonusRing);
+      itemInstances = res.instances;
+      nextItemUid = res.nextItemUid;
     } else {
-      unlockedAmulets.push(pickRandom(AMULET_ORDER.filter((id) => id !== 'none')));
+      const bonusAmulet = pickRandom(COMMON_AMULETS);
+      unlockedAmulets.push(bonusAmulet);
+      const res = addItemInstance(itemInstances, nextItemUid, 'amulet', bonusAmulet);
+      itemInstances = res.instances;
+      nextItemUid = res.nextItemUid;
     }
     antidotes += 1;
   }
@@ -416,18 +847,42 @@ export function createNewAct1RunState(meta: MetaProgressState): RunState {
   }
 
   const scholarLvl = meta.buildings.scholarGarden ?? 0;
-  if (scholarLvl >= 1) {
-    const c1 = pickRandom(PROFICIENCY_ORDER);
-    tomes[c1] = (tomes[c1] ?? 0) + 1;
-  }
-  if (scholarLvl >= 3) {
-    const c2 = pickRandom(PROFICIENCY_ORDER);
-    tomes[c2] = (tomes[c2] ?? 0) + 1;
-  }
+  if (scholarLvl >= 1) skillManuals += 1;
+  if (scholarLvl >= 3) skillManuals += 1;
 
   const sanctuary = getRelicSanctuaryBonuses(meta);
   gold += sanctuary.extraGold;
   potions += sanctuary.extraPotions;
+
+  // Distribute starting consumables into individual hero backpacks
+  const seededReserve = reserveSquad.map((h) => ({ ...h, backpack: [...(h.backpack ?? [])] }));
+  let remPotions = potions;
+  let remAntidotes = antidotes;
+  for (let i = 0; i < seededReserve.length && remPotions > 0; i++) {
+    const hero = seededReserve[i];
+    const forAttr = getHeroBaseAttributesForRequirements(hero).FOR;
+    const give = i === 0 ? Math.min(2, remPotions) : 1;
+    const nextBp = addConsumableToBackpack(hero.backpack, 'potion', give, forAttr, itemInstances);
+    if (nextBp) {
+      hero.backpack = nextBp;
+      remPotions -= give;
+    }
+  }
+  if (seededReserve.length > 0 && remAntidotes > 0) {
+    const target = seededReserve[seededReserve.length - 1];
+    const forAttr = getHeroBaseAttributesForRequirements(target).FOR;
+    const nextBp = addConsumableToBackpack(
+      target.backpack,
+      'antidote',
+      remAntidotes,
+      forAttr,
+      itemInstances,
+    );
+    if (nextBp) {
+      target.backpack = nextBp;
+      remAntidotes = 0;
+    }
+  }
 
   const shuffledOrder = [...DISTRICT_ORDER];
   for (let i = shuffledOrder.length - 1; i > 0; i--) {
@@ -435,25 +890,37 @@ export function createNewAct1RunState(meta: MetaProgressState): RunState {
     [shuffledOrder[i], shuffledOrder[j]] = [shuffledOrder[j], shuffledOrder[i]];
   }
 
-  const initialRun: RunState = {
-    version: 3,
+  const manualPositions: Record<string, GridCoord> = {};
+  seededReserve.forEach((h, idx) => {
+    manualPositions[h.draftId] = { x: 1, z: Math.min(7, 2 + idx * 2) };
+  });
+
+  const campaignNodes = buildAct1CampaignNodes(seed, null);
+  const sideContracts = buildAct1SideContracts(null);
+
+  const baseRun: RunState = syncSquadWithReserve({
+    version: 4,
     active: true,
     seed,
     gold,
     potions,
     antidotes,
+    skillManuals,
+    oridecon: 1,
+    elunium: 1,
+    forgeFragments: 2,
+    nextItemUid,
+    itemInstances,
+    lastRefineResult: null,
     campActionAvailable: true,
-    reserveSquad,
-    deployedIds: [hero1.draftId, hero2.draftId],
-    manualPositions: {
-      [hero1.draftId]: { x: 1, z: 3 },
-      [hero2.draftId]: { x: 1, z: 5 },
-    },
-    squad: [...reserveSquad],
-    tomes,
+    reserveSquad: seededReserve,
+    deployedIds: seededReserve.map((h) => h.draftId),
+    manualPositions,
+    squad: [...seededReserve],
     unlockedMainHands,
     unlockedOffHands,
     unlockedArmors,
+    unlockedHelmets,
     unlockedRings,
     unlockedAmulets,
     imbuedMainHands: {},
@@ -480,6 +947,23 @@ export function createNewAct1RunState(meta: MetaProgressState): RunState {
       gloryAwarded: 0,
       gloryClaimed: false,
     },
+    campaignMode: true,
+    currentAct: 1,
+    inActActive: false, // Starts at Ponto 0 (Base de Prontera — Spiritual Chest open!)
+    currentNodeIndex: 1,
+    act1Route: null,
+    campaignNodes,
+    sideContracts,
+    sabotageBossHpPenaltyPct: 0,
+    sabotageEscortReduction: 0,
+    workContract: null,
+    actXpEarnedTotal: 0,
+    act2CheckpointUnlocked: false,
+  });
+
+  const initialRun: RunState = {
+    ...baseRun,
+    actCheckpoint: buildActCheckpointSnapshot(baseRun, 1, 'Checkpoint Inicial · Base de Prontera (Ato 1)'),
   };
 
   saveRunState(initialRun);
@@ -489,6 +973,7 @@ export function createNewAct1RunState(meta: MetaProgressState): RunState {
 export function toggleDeployHeroInRun(run: RunState, draftId: string): RunState {
   const hero = run.reserveSquad.find((h) => h.draftId === draftId);
   if (!hero) return run;
+  if (run.workContract?.draftId === draftId) return run;
 
   const isDeployed = run.deployedIds.includes(draftId);
   let nextIds: string[];
@@ -496,7 +981,7 @@ export function toggleDeployHeroInRun(run: RunState, draftId: string): RunState 
     nextIds = run.deployedIds.filter((id) => id !== draftId);
   } else {
     if (hero.exhausted) return run;
-    if (run.deployedIds.length >= 4) return run;
+    if (run.deployedIds.length >= 6) return run;
     nextIds = [...run.deployedIds, draftId];
   }
 
@@ -531,131 +1016,17 @@ export function setManualDeployPositionInRun(
 export function equipItemInRun(
   run: RunState,
   draftId: string,
-  slot: 'mainHand' | 'offHand' | 'armor' | 'ring' | 'amulet',
-  itemId: string,
+  slot: EquipmentSlotKey,
+  targetUidOrNone: number | 'none' | 'unarmed_fists',
 ): RunState {
-  const nextReserve = run.reserveSquad.map((h) => ({
-    ...h,
-    loadout: { ...h.loadout },
-  }));
-
-  const targetIdx = nextReserve.findIndex((h) => h.draftId === draftId);
-  if (targetIdx === -1) return run;
-  const currentHero = nextReserve[targetIdx];
-
-  if (slot === 'mainHand') {
-    const mh = itemId as MainHandId;
-    const ownedCount = run.unlockedMainHands.filter((x) => x === mh).length;
-    if (ownedCount === 0) return run;
-    const otherIdx = nextReserve.findIndex(
-      (h, i) => i !== targetIdx && h.loadout.mainHand === mh,
-    );
-    const otherUsingCount = nextReserve.filter(
-      (h, i) => i !== targetIdx && h.loadout.mainHand === mh,
-    ).length;
-
-    const prevMh = currentHero.loadout.mainHand;
-    currentHero.loadout = sanitizeLoadoutForCombatant({
-      ...currentHero.loadout,
-      mainHand: mh,
-      imbuedElement: run.imbuedMainHands[mh],
-    });
-    if (otherUsingCount >= ownedCount && otherIdx !== -1) {
-      nextReserve[otherIdx].loadout = sanitizeLoadoutForCombatant({
-        ...nextReserve[otherIdx].loadout,
-        mainHand: prevMh,
-        imbuedElement: run.imbuedMainHands[prevMh],
-      });
-    }
-  } else if (slot === 'offHand') {
-    const oh = itemId as OffHandId;
-    if (oh === 'none') {
-      currentHero.loadout.offHand = 'none';
-    } else {
-      const ownedCount = run.unlockedOffHands.filter((x) => x === oh).length;
-      if (ownedCount === 0) return run;
-      const otherIdx = nextReserve.findIndex(
-        (h, i) => i !== targetIdx && h.loadout.offHand === oh,
-      );
-      const otherUsingCount = nextReserve.filter(
-        (h, i) => i !== targetIdx && h.loadout.offHand === oh,
-      ).length;
-
-      const prevOh = currentHero.loadout.offHand;
-      currentHero.loadout = sanitizeLoadoutForCombatant({
-        ...currentHero.loadout,
-        offHand: oh,
-      });
-      if (otherUsingCount >= ownedCount && otherIdx !== -1) {
-        nextReserve[otherIdx].loadout = sanitizeLoadoutForCombatant({
-          ...nextReserve[otherIdx].loadout,
-          offHand: prevOh,
-        });
-      }
-    }
-  } else if (slot === 'armor') {
-    const ar = itemId as ArmorId;
-    const ownedCount = run.unlockedArmors.filter((x) => x === ar).length;
-    if (ownedCount === 0) return run;
-    const otherIdx = nextReserve.findIndex(
-      (h, i) => i !== targetIdx && h.loadout.armor === ar,
-    );
-    const otherUsingCount = nextReserve.filter(
-      (h, i) => i !== targetIdx && h.loadout.armor === ar,
-    ).length;
-
-    const prevArmor = currentHero.loadout.armor;
-    currentHero.loadout.armor = ar;
-    currentHero.loadout.armorElement = run.imbuedArmors?.[ar];
-    currentHero.element = inferElementForDraft(currentHero.loadout.armorElement);
-    if (otherUsingCount >= ownedCount && otherIdx !== -1) {
-      nextReserve[otherIdx].loadout.armor = prevArmor;
-      nextReserve[otherIdx].loadout.armorElement = run.imbuedArmors?.[prevArmor];
-      nextReserve[otherIdx].element = inferElementForDraft(
-        nextReserve[otherIdx].loadout.armorElement,
-      );
-    }
-  } else if (slot === 'ring') {
-    const rg = itemId as RingId;
-    if (rg === 'none') {
-      currentHero.loadout.ring = 'none';
-    } else {
-      const ownedCount = run.unlockedRings.filter((x) => x === rg).length;
-      if (ownedCount === 0) return run;
-      const otherIdx = nextReserve.findIndex(
-        (h, i) => i !== targetIdx && h.loadout.ring === rg,
-      );
-      const otherUsingCount = nextReserve.filter(
-        (h, i) => i !== targetIdx && h.loadout.ring === rg,
-      ).length;
-
-      const prevRing = currentHero.loadout.ring;
-      currentHero.loadout.ring = rg;
-      if (otherUsingCount >= ownedCount && otherIdx !== -1) {
-        nextReserve[otherIdx].loadout.ring = prevRing;
-      }
-    }
-  } else if (slot === 'amulet') {
-    const am = itemId as AmuletId;
-    if (am === 'none') {
-      currentHero.loadout.amulet = 'none';
-    } else {
-      const ownedCount = run.unlockedAmulets.filter((x) => x === am).length;
-      if (ownedCount === 0) return run;
-      const otherIdx = nextReserve.findIndex(
-        (h, i) => i !== targetIdx && h.loadout.amulet === am,
-      );
-      const otherUsingCount = nextReserve.filter(
-        (h, i) => i !== targetIdx && h.loadout.amulet === am,
-      ).length;
-
-      const prevAmulet = currentHero.loadout.amulet;
-      currentHero.loadout.amulet = am;
-      if (otherUsingCount >= ownedCount && otherIdx !== -1) {
-        nextReserve[otherIdx].loadout.amulet = prevAmulet;
-      }
-    }
-  }
+  const nextReserve = equipItemInstanceForRoster(
+    run.reserveSquad,
+    run.itemInstances,
+    draftId,
+    slot,
+    targetUidOrNone,
+  );
+  if (!nextReserve) return run;
 
   const next = syncSquadWithReserve({
     ...run,
@@ -675,12 +1046,14 @@ export function performCampShortRest(
   const sanctuary = getRelicSanctuaryBonuses(meta);
   const nextReserve = run.reserveSquad.map((hero) => {
     const derived = computeDerivedUnitStats(
-      hero.aptitude,
+      resolveProfessionId(hero.profession),
       hero.race,
       hero.loadout,
       hero.humanBonusAttrs,
       hero.baseAttributesOverride,
       sanctuary,
+      hero.skills,
+      hero.allocatedAttributes,
     );
     const curHp = hero.startingHp ?? derived.maxHp;
     const curPm = hero.startingPm ?? derived.maxPm;
@@ -710,23 +1083,167 @@ export function performCampTraining(run: RunState, draftId: string): RunState {
   const hero = run.reserveSquad.find((h) => h.draftId === draftId);
   if (!hero) return run;
 
-  const activeCats = getActiveProficiencyCategoriesForLoadout(hero.loadout);
-  const nextProfs = { ...hero.proficiencies };
-  const mult = hero.xpBonusMult ?? 1.3;
-
-  for (const cat of activeCats) {
-    const prev = nextProfs[cat] ?? { level: 1 as const, xp: 1 };
-    const res = addCombatXpToProficiency(prev, cat, hero.aptitude, mult);
-    nextProfs[cat] = res.next;
-  }
+  const xpGain = Math.round(45 * (hero.xpBonusMult ?? 1.0));
+  const res = addHeroXpToDraft(hero, xpGain);
 
   const nextReserve = run.reserveSquad.map((h) =>
-    h.draftId === draftId ? { ...h, proficiencies: nextProfs } : h,
+    h.draftId === draftId ? res.draft : h,
   );
 
   const next = syncSquadWithReserve({
     ...run,
     campActionAvailable: false,
+    reserveSquad: nextReserve,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function useSkillManualInRun(run: RunState, draftId: string): RunState {
+  if ((run.skillManuals ?? 0) <= 0) return run;
+  const exists = run.reserveSquad.some((h) => h.draftId === draftId);
+  if (!exists) return run;
+
+  const nextReserve = run.reserveSquad.map((h) =>
+    h.draftId === draftId ? { ...h, skillPoints: (h.skillPoints ?? 0) + 1 } : h,
+  );
+
+  const next = syncSquadWithReserve({
+    ...run,
+    skillManuals: run.skillManuals - 1,
+    reserveSquad: nextReserve,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function investSkillPointInRun(
+  run: RunState,
+  draftId: string,
+  skillId: string,
+): RunState {
+  const hero = run.reserveSquad.find((h) => h.draftId === draftId);
+  if (!hero) return run;
+  const updated = investSkillPointInDraft(hero, skillId);
+  if (updated === hero) return run;
+
+  const nextReserve = run.reserveSquad.map((h) =>
+    h.draftId === draftId ? updated : h,
+  );
+  const next = syncSquadWithReserve({
+    ...run,
+    reserveSquad: nextReserve,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function investAttributePointInRun(
+  run: RunState,
+  draftId: string,
+  attr: AttributeKey,
+  meta: MetaProgressState,
+): RunState {
+  const hero = run.reserveSquad.find((h) => h.draftId === draftId);
+  if (!hero) return run;
+  const updated = investAttributePointInDraft(hero, attr);
+  if (updated === hero) return run;
+
+  const sanctuary = getRelicSanctuaryBonuses(meta);
+  const before = computeDerivedUnitStats(
+    resolveProfessionId(hero.profession),
+    hero.race,
+    hero.loadout,
+    hero.humanBonusAttrs,
+    hero.baseAttributesOverride,
+    sanctuary,
+    hero.skills,
+    hero.allocatedAttributes,
+  );
+  const after = computeDerivedUnitStats(
+    resolveProfessionId(updated.profession),
+    updated.race,
+    updated.loadout,
+    updated.humanBonusAttrs,
+    updated.baseAttributesOverride,
+    sanctuary,
+    updated.skills,
+    updated.allocatedAttributes,
+  );
+
+  const hpGain = Math.max(0, after.maxHp - before.maxHp);
+  const pmGain = Math.max(0, after.maxPm - before.maxPm);
+  const adjustedDraft: UnitCustomizationDraft = {
+    ...updated,
+    startingHp:
+      updated.startingHp !== undefined
+        ? Math.min(after.maxHp, updated.startingHp + hpGain) >= after.maxHp
+          ? undefined
+          : Math.min(after.maxHp, updated.startingHp + hpGain)
+        : undefined,
+    startingPm:
+      updated.startingPm !== undefined
+        ? Math.min(after.maxPm, updated.startingPm + pmGain) >= after.maxPm
+          ? undefined
+          : Math.min(after.maxPm, updated.startingPm + pmGain)
+        : undefined,
+  };
+
+  const nextReserve = run.reserveSquad.map((h) =>
+    h.draftId === draftId ? adjustedDraft : h,
+  );
+  const next = syncSquadWithReserve({
+    ...run,
+    reserveSquad: nextReserve,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function respecHeroInRun(
+  run: RunState,
+  draftId: string,
+  meta?: MetaProgressState,
+): RunState {
+  if (run.gold < RESPEC_GOLD_COST) return run;
+  const hero = run.reserveSquad.find((h) => h.draftId === draftId);
+  if (!hero) return run;
+  const updated = respecHeroDraftSkills(hero);
+  if (updated === hero) return run;
+
+  const sanctuary = meta ? getRelicSanctuaryBonuses(meta) : undefined;
+  const after = computeDerivedUnitStats(
+    resolveProfessionId(updated.profession),
+    updated.race,
+    updated.loadout,
+    updated.humanBonusAttrs,
+    updated.baseAttributesOverride,
+    sanctuary,
+    updated.skills,
+    updated.allocatedAttributes,
+  );
+  const clampedDraft: UnitCustomizationDraft = {
+    ...updated,
+    startingHp:
+      updated.startingHp !== undefined
+        ? Math.min(after.maxHp, updated.startingHp) >= after.maxHp
+          ? undefined
+          : Math.min(after.maxHp, updated.startingHp)
+        : undefined,
+    startingPm:
+      updated.startingPm !== undefined
+        ? Math.min(after.maxPm, updated.startingPm) >= after.maxPm
+          ? undefined
+          : Math.min(after.maxPm, updated.startingPm)
+        : undefined,
+  };
+
+  const nextReserve = run.reserveSquad.map((h) =>
+    h.draftId === draftId ? clampedDraft : h,
+  );
+  const next = syncSquadWithReserve({
+    ...run,
+    gold: run.gold - RESPEC_GOLD_COST,
     reserveSquad: nextReserve,
   });
   saveRunState(next);
@@ -765,7 +1282,11 @@ export function enterDistrictStage(
     nextRun = {
       ...nextRun,
       stageMarketUnlocked: true,
-      marketOffers: generateAct1MarketOffers(meta, (run.seed + stage.stageNumber * 37) % 10000),
+      marketOffers: generateAct1MarketOffers(
+        meta,
+        (run.seed + stage.stageNumber * 37) % 10000,
+        districtId,
+      ),
     };
   }
 
@@ -799,12 +1320,14 @@ export function resolveDistrictEventChoice(
     let bestAttrVal = -99;
     for (const h of activePool) {
       const val = computeDerivedUnitStats(
-        h.aptitude,
+        resolveProfessionId(h.profession),
         h.race,
         h.loadout,
         h.humanBonusAttrs,
         h.baseAttributesOverride,
         sanctuary,
+        h.skills,
+        h.allocatedAttributes,
       ).attributes[choice.attrCheck];
       if (val > bestAttrVal) {
         bestAttrVal = val;
@@ -820,20 +1343,22 @@ export function resolveDistrictEventChoice(
   let gold = run.gold;
   let potions = run.potions;
   let antidotes = run.antidotes;
-  const tomes = { ...run.tomes };
-  const imbuedArmors = { ...run.imbuedArmors };
+  let skillManuals = run.skillManuals ?? 0;
+  let itemInstances: OwnedItemInstance[] = [...run.itemInstances];
   let reserveSquad = [...run.reserveSquad];
   let outcomeText = '';
 
   const applyHpDamageToAll = (dmg: number) => {
     reserveSquad = reserveSquad.map((hero) => {
       const derived = computeDerivedUnitStats(
-        hero.aptitude,
+        resolveProfessionId(hero.profession),
         hero.race,
         hero.loadout,
         hero.humanBonusAttrs,
         hero.baseAttributesOverride,
         sanctuary,
+        hero.skills,
+        hero.allocatedAttributes,
       );
       const curHp = hero.startingHp ?? derived.maxHp;
       const nextHp = Math.max(1, curHp - dmg);
@@ -845,7 +1370,7 @@ export function resolveDistrictEventChoice(
   };
 
   if (choice.rewardKind === 'gold') {
-    const amt = choice.goldAmount ?? 25;
+    const amt = choice.goldAmount ?? 15;
     gold += amt;
     outcomeText = `${rollSummary}+${amt} Ouro coletado.`;
   } else if (choice.rewardKind === 'potion') {
@@ -860,12 +1385,14 @@ export function resolveDistrictEventChoice(
       let clearedExhaust = false;
       reserveSquad = reserveSquad.map((hero) => {
         const derived = computeDerivedUnitStats(
-          hero.aptitude,
+          resolveProfessionId(hero.profession),
           hero.race,
           hero.loadout,
           hero.humanBonusAttrs,
           hero.baseAttributesOverride,
           sanctuary,
+          hero.skills,
+          hero.allocatedAttributes,
         );
         const curHp = hero.startingHp ?? derived.maxHp;
         const curPm = hero.startingPm ?? derived.maxPm;
@@ -882,54 +1409,66 @@ export function resolveDistrictEventChoice(
       });
       outcomeText = `${rollSummary}Todo o esquadrão recuperou +40% PV/PM.`;
     } else {
-      gold += 15;
-      outcomeText = `${rollSummary}O vento impediu o repouso completo, mas rendeu +15 Ouro.`;
+      gold += 9;
+      outcomeText = `${rollSummary}O vento impediu o repouso completo, mas rendeu +9 Ouro.`;
     }
-  } else if (choice.rewardKind === 'tome') {
+  } else if (choice.rewardKind === 'skill_manual') {
     if (passed) {
-      const cat = pickRandom(PROFICIENCY_ORDER);
-      tomes[cat] = (tomes[cat] ?? 0) + 1;
+      skillManuals += 1;
       const bonusGold = choice.goldAmount ?? 0;
       gold += bonusGold;
-      outcomeText = `${rollSummary}+1 Tomo de ${PROFICIENCY_CATEGORIES[cat].shortName}${bonusGold > 0 ? ` e +${bonusGold} Ouro` : ''}!`;
+      outcomeText = `${rollSummary}+1 Manual de Técnica (+1 Ponto de Habilidade)${bonusGold > 0 ? ` e +${bonusGold} Ouro` : ''}!`;
     } else {
-      gold += 15;
-      outcomeText = `${rollSummary}Não foi possível decifrar o tomo, mas encontrou +15 Ouro.`;
+      gold += 9;
+      outcomeText = `${rollSummary}Não foi possível decifrar o manual, mas encontrou +9 Ouro.`;
+    }
+  } else if (choice.rewardKind === 'xp_all') {
+    if (passed) {
+      reserveSquad = reserveSquad.map((hero) => addHeroXpToDraft(hero, 30).draft);
+      outcomeText = `${rollSummary}Todo o esquadrão recebeu +30 XP!`;
+    } else {
+      gold += 9;
+      outcomeText = `${rollSummary}Treinamento interrompido, mas rendeu +9 Ouro.`;
     }
   } else if (choice.rewardKind === 'imbue_armor') {
     if (passed) {
       const leader = activePool[0];
       const biomeElem = district.biomeElement;
-      if (leader && imbuedArmors[leader.loadout.armor] !== biomeElem) {
-        imbuedArmors[leader.loadout.armor] = biomeElem;
-        outcomeText = `${rollSummary}${ARMORS[leader.loadout.armor].name} encantada com o elemento ${biomeElem}!`;
+      const leaderArmorUid = leader?.loadout.armorUid;
+      const targetInst =
+        leaderArmorUid !== undefined
+          ? itemInstances.find((i) => i.uid === leaderArmorUid && i.slot === 'armor')
+          : undefined;
+      if (leader && targetInst && targetInst.imbuedElement !== biomeElem) {
+        const updatedInst: OwnedItemInstance = { ...targetInst, imbuedElement: biomeElem };
+        itemInstances = itemInstances.map((i) => (i.uid === targetInst.uid ? updatedInst : i));
+        outcomeText = `${rollSummary}${formatItemInstanceLabel(updatedInst)} encantada com o elemento ${biomeElem}!`;
       } else {
-        const cat = pickRandom(PROFICIENCY_ORDER);
-        tomes[cat] = (tomes[cat] ?? 0) + 1;
-        outcomeText = `${rollSummary}Armadura já sintonizada: recebeu +1 Tomo de ${PROFICIENCY_CATEGORIES[cat].shortName}!`;
+        skillManuals += 1;
+        outcomeText = `${rollSummary}Armadura já sintonizada: recebeu +1 Manual de Técnica!`;
       }
     } else {
       const dmg = choice.hpCost ?? 0;
       if (dmg > 0) applyHpDamageToAll(dmg);
-      const fallbackGold = choice.goldAmount ?? 15;
+      const fallbackGold = choice.goldAmount ?? 9;
       gold += fallbackGold;
       outcomeText = `${rollSummary}${dmg > 0 ? `Sofreu ${dmg} de dano e coletou ` : 'Recebeu '}+${fallbackGold} Ouro.`;
     }
   } else if (choice.rewardKind === 'gold_and_risk') {
     if (passed) {
-      const amt = choice.goldAmount ?? 45;
+      const amt = choice.goldAmount ?? 27;
       gold += amt;
       potions += 1;
       outcomeText = `${rollSummary}+${amt} Ouro e +1 Poção de Cura!`;
     } else {
       const dmg = choice.hpCost ?? 12;
       applyHpDamageToAll(dmg);
-      gold += 15;
-      outcomeText = `${rollSummary}Armadilha ativada: -${dmg} PV na reserva, mas recuperou +15 Ouro.`;
+      gold += 9;
+      outcomeText = `${rollSummary}Armadilha ativada: -${dmg} PV na reserva, mas recuperou +9 Ouro.`;
     }
   } else {
-    gold += 20;
-    outcomeText = `${rollSummary}+20 Ouro.`;
+    gold += 12;
+    outcomeText = `${rollSummary}+12 Ouro.`;
   }
 
   const nextStages = district.stages.map((st, idx) =>
@@ -946,8 +1485,8 @@ export function resolveDistrictEventChoice(
     gold,
     potions,
     antidotes,
-    tomes,
-    imbuedArmors,
+    skillManuals,
+    itemInstances,
     reserveSquad,
     activeEventResultText: outcomeText,
     districts: {
@@ -1030,12 +1569,14 @@ export function usePotionOutsideCombat(
   if (!hero) return run;
   const sanctuary = getRelicSanctuaryBonuses(meta);
   const derived = computeDerivedUnitStats(
-    hero.aptitude,
+    resolveProfessionId(hero.profession),
     hero.race,
     hero.loadout,
     hero.humanBonusAttrs,
     hero.baseAttributesOverride,
     sanctuary,
+    hero.skills,
+    hero.allocatedAttributes,
   );
   const curHp = hero.startingHp ?? derived.maxHp;
   if (!hero.exhausted && curHp >= derived.maxHp) return run;
@@ -1060,252 +1601,270 @@ export function usePotionOutsideCombat(
   return next;
 }
 
-export function applyTrainingTomeInRun(
+export function buyMarketOfferInRun(
   run: RunState,
-  draftId: string,
-  category: ProficiencyCategoryId,
+  offerId: string,
+  targetDraftId?: string,
 ): RunState {
-  const count = run.tomes[category] ?? 0;
-  if (count <= 0) return run;
-
-  let consumed = false;
-  const nextReserve = run.reserveSquad.map((draft) => {
-    if (draft.draftId !== draftId) return draft;
-    const prev = draft.proficiencies[category] ?? { level: 1 as const, xp: 1 };
-    const res = applyTrainingTomeToProficiency(prev);
-    if (!res.applied) return draft;
-    consumed = true;
-    return {
-      ...draft,
-      proficiencies: {
-        ...draft.proficiencies,
-        [category]: res.next,
-      },
-    };
-  });
-
-  if (!consumed) return run;
-
-  const next = syncSquadWithReserve({
-    ...run,
-    reserveSquad: nextReserve,
-    tomes: { ...run.tomes, [category]: count - 1 },
-  });
-  saveRunState(next);
-  return next;
-}
-
-export function setBranchChoiceInRun(
-  run: RunState,
-  draftId: string,
-  category: ProficiencyCategoryId,
-  branch: ProficiencyBranch,
-): RunState {
-  const nextReserve = run.reserveSquad.map((draft) => {
-    if (draft.draftId !== draftId) return draft;
-    const cur = draft.proficiencies[category];
-    if (!cur || cur.level < 3 || cur.branch) return draft;
-    return {
-      ...draft,
-      proficiencies: {
-        ...draft.proficiencies,
-        [category]: {
-          ...cur,
-          branch,
-        },
-      },
-    };
-  });
-  const next = syncSquadWithReserve({ ...run, reserveSquad: nextReserve });
-  saveRunState(next);
-  return next;
-}
-
-export function buyMarketOfferInRun(run: RunState, offerId: string): RunState {
   const offer = run.marketOffers.find((o) => o.id === offerId);
   if (!offer || offer.purchased) return run;
-  if (run.gold < offer.price) return run;
+  const finalPrice = getEffectiveMarketPrice(run, offer.price);
+  if (run.gold < finalPrice) return run;
 
-  const unlockedMainHands = [...run.unlockedMainHands];
-  const unlockedOffHands = [...run.unlockedOffHands];
-  const unlockedArmors = [...run.unlockedArmors];
-  const unlockedRings = [...run.unlockedRings];
-  const unlockedAmulets = [...run.unlockedAmulets];
-  const tomes = { ...run.tomes };
+  let itemInstances = [...run.itemInstances];
+  let nextItemUid = run.nextItemUid;
+  let skillManuals = run.skillManuals ?? 0;
   let potions = run.potions;
   let antidotes = run.antidotes;
-  const reserveSquad = [...run.reserveSquad];
+  let oridecon = run.oridecon ?? 0;
+  let elunium = run.elunium ?? 0;
+  let forgeFragments = run.forgeFragments ?? 0;
+  const reserveSquad = run.reserveSquad.map((h) => ({ ...h, backpack: [...(h.backpack ?? [])] }));
   const deployedIds = [...run.deployedIds];
 
+  const pushInst = (slot: EquipmentSlotKey, itemId: string, useOfferRarity = false) => {
+    const added = addItemInstance(
+      itemInstances,
+      nextItemUid,
+      slot,
+      itemId,
+      useOfferRarity
+        ? {
+            rarity: offer.rarity,
+            rarePassive: offer.rarePassive,
+            epicTrigger: offer.epicTrigger,
+          }
+        : undefined,
+    );
+    itemInstances = added.instances;
+    nextItemUid = added.nextItemUid;
+    return added.created;
+  };
+
+  const tryPlaceConsumableInBackpack = (consumableId: ConsumableId): boolean => {
+    const ordered = targetDraftId
+      ? [
+          ...reserveSquad.filter((h) => h.draftId === targetDraftId),
+          ...reserveSquad.filter((h) => h.draftId !== targetDraftId),
+        ]
+      : reserveSquad;
+    for (const hero of ordered) {
+      if (run.workContract?.draftId === hero.draftId) continue;
+      const forAttr = getHeroBaseAttributesForRequirements(hero).FOR;
+      const nextBp = addConsumableToBackpack(hero.backpack, consumableId, 1, forAttr, itemInstances);
+      if (nextBp) {
+        hero.backpack = nextBp;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let greaterPotions = run.greaterPotions ?? 0;
+  let manaHerbs = run.manaHerbs ?? 0;
+  let elementalOils = run.elementalOils ?? 0;
+  let wardScrolls = run.wardScrolls ?? 0;
+
   if (offer.kind === 'weapon' && offer.mainHandId) {
-    unlockedMainHands.push(offer.mainHandId);
+    pushInst('mainHand', offer.mainHandId, true);
   } else if (offer.kind === 'offhand' && offer.offHandId) {
-    unlockedOffHands.push(offer.offHandId);
+    pushInst('offHand', offer.offHandId, true);
   } else if (offer.kind === 'armor' && offer.armorId) {
-    unlockedArmors.push(offer.armorId);
+    pushInst('armor', offer.armorId, true);
+  } else if (offer.kind === 'helmet' && offer.helmetId) {
+    pushInst('helmet', offer.helmetId, true);
   } else if (offer.kind === 'ring' && offer.ringId) {
-    unlockedRings.push(offer.ringId);
+    pushInst('ring', offer.ringId, true);
   } else if (offer.kind === 'amulet' && offer.amuletId) {
-    unlockedAmulets.push(offer.amuletId);
-  } else if (offer.kind === 'tome' && offer.tomeCategory) {
-    tomes[offer.tomeCategory] = (tomes[offer.tomeCategory] ?? 0) + 1;
+    pushInst('amulet', offer.amuletId, true);
+  } else if (offer.kind === 'skill_manual') {
+    skillManuals += 1;
   } else if (offer.kind === 'potion') {
+    if (run.campaignMode && !tryPlaceConsumableInBackpack('potion')) {
+      return run;
+    }
     potions += 1;
+  } else if (offer.kind === 'greater_potion') {
+    if (run.campaignMode && !tryPlaceConsumableInBackpack('greater_potion')) {
+      return run;
+    }
+    greaterPotions += 1;
+  } else if (offer.kind === 'mana_herb') {
+    if (run.campaignMode && !tryPlaceConsumableInBackpack('mana_herb')) {
+      return run;
+    }
+    manaHerbs += 1;
   } else if (offer.kind === 'antidote') {
+    if (run.campaignMode && !tryPlaceConsumableInBackpack('antidote')) {
+      return run;
+    }
     antidotes += 1;
+  } else if (offer.kind === 'elemental_oil') {
+    if (run.campaignMode && !tryPlaceConsumableInBackpack('elemental_oil')) {
+      return run;
+    }
+    elementalOils += 1;
+  } else if (offer.kind === 'ward_scroll') {
+    if (run.campaignMode && !tryPlaceConsumableInBackpack('ward_scroll')) {
+      return run;
+    }
+    wardScrolls += 1;
+  } else if (offer.kind === 'oridecon') {
+    oridecon += offer.quantity ?? 1;
+    forgeFragments += offer.quantity ?? 1;
+  } else if (offer.kind === 'elunium') {
+    elunium += offer.quantity ?? 1;
+    forgeFragments += offer.quantity ?? 1;
+  } else if (offer.kind === 'forge_fragment') {
+    forgeFragments += offer.quantity ?? 1;
   } else if (offer.kind === 'mercenary' && offer.mercenaryDraft) {
     const m = offer.mercenaryDraft;
-    reserveSquad.push(m);
-    unlockedMainHands.push(m.loadout.mainHand);
-    if (m.loadout.offHand !== 'none') unlockedOffHands.push(m.loadout.offHand);
-    unlockedArmors.push(m.loadout.armor);
-    if (deployedIds.length < 4) deployedIds.push(m.draftId);
+    const mhInst =
+      m.loadout.mainHand !== 'unarmed_fists' ? pushInst('mainHand', m.loadout.mainHand) : null;
+    const ohInst =
+      m.loadout.offHand !== 'none' ? pushInst('offHand', m.loadout.offHand) : null;
+    const arInst = pushInst('armor', m.loadout.armor);
+    const hmInst =
+      m.loadout.helmet && m.loadout.helmet !== 'none' ? pushInst('helmet', m.loadout.helmet) : null;
+    const rgInst = m.loadout.ring !== 'none' ? pushInst('ring', m.loadout.ring) : null;
+    const amInst = m.loadout.amulet !== 'none' ? pushInst('amulet', m.loadout.amulet) : null;
+    reserveSquad.push({
+      ...m,
+      backpack: [],
+      loadout: {
+        ...m.loadout,
+        mainHandUid: mhInst?.uid,
+        offHandUid: ohInst?.uid,
+        armorUid: arInst?.uid,
+        helmetUid: hmInst?.uid,
+        ringUid: rgInst?.uid,
+        amuletUid: amInst?.uid,
+      },
+    });
+    if (deployedIds.length < 6) deployedIds.push(m.draftId);
   }
 
+  const repeatableKinds: Array<Act1MarketOffer['kind']> = [
+    'potion',
+    'greater_potion',
+    'mana_herb',
+    'antidote',
+    'elemental_oil',
+    'ward_scroll',
+    'oridecon',
+    'elunium',
+    'forge_fragment',
+  ];
   const nextOffers = run.marketOffers.map((o) =>
-    o.id === offerId && o.kind !== 'potion' && o.kind !== 'antidote'
+    o.id === offerId && !repeatableKinds.includes(o.kind)
       ? { ...o, purchased: true }
       : o,
   );
 
   const next = syncSquadWithReserve({
     ...run,
-    gold: run.gold - offer.price,
+    gold: run.gold - finalPrice,
     potions,
     antidotes,
-    tomes,
+    greaterPotions,
+    manaHerbs,
+    elementalOils,
+    wardScrolls,
+    skillManuals,
+    oridecon,
+    elunium,
+    forgeFragments,
+    nextItemUid,
+    itemInstances,
     reserveSquad,
     deployedIds,
-    unlockedMainHands,
-    unlockedOffHands,
-    unlockedArmors,
-    unlockedRings,
-    unlockedAmulets,
     marketOffers: nextOffers,
   });
   saveRunState(next);
   return next;
 }
 
-export function getSellValueForItem(
-  slot: 'mainHand' | 'offHand' | 'armor' | 'ring' | 'amulet',
-  itemId: string,
-): number {
-  if (slot === 'mainHand') {
-    return MAIN_HAND_WEAPONS[itemId as MainHandId]?.rarity === 'rare' ? 28 : 16;
-  }
-  if (slot === 'offHand') {
-    return OFF_HAND_ITEMS[itemId as OffHandId]?.rarity === 'rare' ? 22 : 14;
-  }
-  if (slot === 'armor') {
-    return ARMORS[itemId as ArmorId]?.physicalRd >= 10 ? 25 : 16;
-  }
-  return 22;
-}
+export function sellItemInBlacksmith(run: RunState, uid: number): RunState {
+  const inst = run.itemInstances.find((i) => i.uid === uid);
+  if (!inst) return run;
+  const isEquipped = run.reserveSquad.some((h) => getHeroUidForSlot(h, inst.slot) === uid);
+  if (isEquipped) return run;
 
-export function sellItemInBlacksmith(
-  run: RunState,
-  slot: 'mainHand' | 'offHand' | 'armor' | 'ring' | 'amulet',
-  itemId: string,
-): RunState {
-  if (itemId === 'none') return run;
-  const sellValue = getSellValueForItem(slot, itemId);
-
-  const removeOne = <T extends string>(pool: T[], equippedCount: number): T[] | null => {
-    const owned = pool.filter((x) => x === itemId).length;
-    if (owned <= equippedCount) return null;
-    const idx = pool.indexOf(itemId as T);
-    if (idx === -1) return null;
-    const copy = [...pool];
-    copy.splice(idx, 1);
-    return copy;
-  };
-
-  if (slot === 'mainHand') {
-    const eq = run.reserveSquad.filter((h) => h.loadout.mainHand === itemId).length;
-    const updated = removeOne(run.unlockedMainHands, eq);
-    if (!updated) return run;
-    const next = { ...run, gold: run.gold + sellValue, unlockedMainHands: updated };
-    saveRunState(next);
-    return next;
-  }
-  if (slot === 'offHand') {
-    const eq = run.reserveSquad.filter((h) => h.loadout.offHand === itemId).length;
-    const updated = removeOne(run.unlockedOffHands, eq);
-    if (!updated) return run;
-    const next = { ...run, gold: run.gold + sellValue, unlockedOffHands: updated };
-    saveRunState(next);
-    return next;
-  }
-  if (slot === 'armor') {
-    const eq = run.reserveSquad.filter((h) => h.loadout.armor === itemId).length;
-    const updated = removeOne(run.unlockedArmors, eq);
-    if (!updated) return run;
-    const next = { ...run, gold: run.gold + sellValue, unlockedArmors: updated };
-    saveRunState(next);
-    return next;
-  }
-  if (slot === 'ring') {
-    const eq = run.reserveSquad.filter((h) => h.loadout.ring === itemId).length;
-    const updated = removeOne(run.unlockedRings, eq);
-    if (!updated) return run;
-    const next = { ...run, gold: run.gold + sellValue, unlockedRings: updated };
-    saveRunState(next);
-    return next;
-  }
-  const eq = run.reserveSquad.filter((h) => h.loadout.amulet === itemId).length;
-  const updated = removeOne(run.unlockedAmulets, eq);
-  if (!updated) return run;
-  const next = { ...run, gold: run.gold + sellValue, unlockedAmulets: updated };
-  saveRunState(next);
-  return next;
-}
-
-export function imbueWeaponInBlacksmith(
-  run: RunState,
-  mainHandId: MainHandId,
-  element: ElementType,
-): RunState {
-  if (run.lockedDistrictId && !run.stageMarketUnlocked) return run;
-  const cost = MAIN_HAND_WEAPONS[mainHandId].rarity === 'rare' ? 40 : 28;
-  if (run.gold < cost) return run;
-  if (!run.unlockedMainHands.includes(mainHandId)) return run;
-
-  const nextImbued = {
-    ...run.imbuedMainHands,
-    [mainHandId]: element === 'Neutro' ? undefined : element,
-  };
-  if (element === 'Neutro') delete nextImbued[mainHandId];
+  const sellValue = getEffectiveSellValueForItem(run, inst.slot, inst.itemId, inst.refineLevel);
+  if (sellValue <= 0) return run;
 
   const next = syncSquadWithReserve({
     ...run,
-    gold: run.gold - cost,
-    imbuedMainHands: nextImbued,
+    gold: run.gold + sellValue,
+    itemInstances: run.itemInstances.filter((i) => i.uid !== uid),
+    lastRefineResult: null,
   });
   saveRunState(next);
   return next;
 }
 
-export function imbueArmorInBlacksmith(
+export function imbueItemInBlacksmith(
   run: RunState,
-  armorId: ArmorId,
+  uid: number,
   element: ElementType,
 ): RunState {
   if (run.lockedDistrictId && !run.stageMarketUnlocked) return run;
-  const cost = ARMORS[armorId].physicalRd >= 10 ? 35 : 24;
-  if (run.gold < cost) return run;
-  if (!run.unlockedArmors.includes(armorId)) return run;
+  const inst = run.itemInstances.find((i) => i.uid === uid);
+  if (!inst || !canImbueElementOnItem(inst.slot, inst.itemId)) return run;
 
-  const nextImbuedArmors = {
-    ...run.imbuedArmors,
-    [armorId]: element === 'Neutro' ? undefined : element,
-  };
-  if (element === 'Neutro') delete nextImbuedArmors[armorId];
+  const currentElem: ElementType = inst.imbuedElement ?? 'Neutro';
+  if (currentElem === element) return run;
+
+  const baseCost =
+    inst.slot === 'mainHand'
+      ? MAIN_HAND_WEAPONS[inst.itemId as MainHandId]?.rarity === 'rare'
+        ? 40
+        : 28
+      : (ARMORS[inst.itemId as ArmorId]?.physicalRd ?? 0) >= 10
+        ? 35
+        : 24;
+  const cost = getEffectiveMarketPrice(run, baseCost);
+  if (run.gold < cost) return run;
+
+  const nextInstances = run.itemInstances.map((item) =>
+    item.uid === uid
+      ? {
+          ...item,
+          imbuedElement: element === 'Neutro' ? undefined : element,
+        }
+      : item,
+  );
 
   const next = syncSquadWithReserve({
     ...run,
     gold: run.gold - cost,
-    imbuedArmors: nextImbuedArmors,
+    itemInstances: nextInstances,
+    lastRefineResult: null,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function refineItemInBlacksmith(run: RunState, uid: number): RunState {
+  if (!run.campaignMode && run.lockedDistrictId && !run.stageMarketUnlocked) return run;
+  const actCap = getActRefineCap(run.currentAct ?? 1);
+  const res = performRefineItemInstance(
+    run.itemInstances,
+    uid,
+    run.oridecon ?? 0,
+    run.elunium ?? 0,
+    actCap,
+    run.forgeFragments ?? 0,
+  );
+  if (!res) return run;
+
+  const next = syncSquadWithReserve({
+    ...run,
+    oridecon: res.nextOridecon,
+    elunium: res.nextElunium,
+    forgeFragments: res.nextForgeFragments,
+    itemInstances: res.nextInstances,
+    lastRefineResult: res.result,
   });
   saveRunState(next);
   return next;
@@ -1314,8 +1873,17 @@ export function imbueArmorInBlacksmith(
 function maybeUpgradeEnemySubclassForThreat(
   sub: MonsterSubclassId,
 ): MonsterSubclassId {
-  if (sub === 'goblin_salteador') return 'goblin_emboscador';
-  if (sub === 'goblin_mineiro') return 'goblin_emboscador';
+  if (sub === 'poring') return 'drops';
+  if (sub === 'fabre') return 'chonchon';
+  if (sub === 'lunatico') return 'rocker';
+  if (sub === 'besouro_ladrao') return 'besouro_ladrao_femea';
+  if (sub === 'familiar') return 'esqueleto_bestiario';
+  if (sub === 'picky') return 'condor';
+  if (sub === 'sapo_rodda') return 'salgueiro';
+  if (sub === 'filhote_lobo_deserto') return 'condor';
+  if (sub === 'chonchon') return 'zangao';
+  // Legacy fallback
+  if (sub === 'goblin_salteador' || sub === 'goblin_mineiro') return 'goblin_emboscador';
   if (sub === 'skeleton_combatente') return 'skeleton_necromante';
   if (sub === 'orc_berserker') return 'orc_devastador';
   if (sub === 'slime_criogenico') return 'slime_caustico';
@@ -1356,8 +1924,18 @@ export function buildAct1MissionContext(
   if (blueDrafts.length === 0) return null;
 
   let upgradesRemaining = (threat >= 4 ? 1 : 0) + (tier >= 3 ? 1 : 0);
+  // Counter-horde variety: deterministically convert ~25% of non-boss arenas into a lean
+  // "Vanguarda Blindada" (2-3 durable Blindado/Colossal enemies, normal damage, larger scale)
+  const isArmoredCounterHorde =
+    !card.isBossArena &&
+    card.enemies.length >= 4 &&
+    ((run.seed + stageIndex * 31 + card.indexInDistrict * 17) % 4 === 0);
 
-  const redDrafts: UnitCustomizationDraft[] = card.enemies.map((spec) => {
+  const sourceEnemies = isArmoredCounterHorde
+    ? card.enemies.slice(0, Math.min(3, Math.max(2, blueDrafts.length)))
+    : card.enemies;
+
+  const redDrafts: UnitCustomizationDraft[] = sourceEnemies.map((spec, idx) => {
     let sub = spec.subclass;
     let eliteSuffix = '';
     if (!spec.isBoss && upgradesRemaining > 0) {
@@ -1368,15 +1946,44 @@ export function buildAct1MissionContext(
         upgradesRemaining--;
       }
     }
+
+    if (isArmoredCounterHorde && !spec.isBoss) {
+      const isColossal = idx === 0;
+      const variant: 'armored' | 'colossal' = isColossal ? 'colossal' : 'armored';
+      const variantTag = isColossal ? ' [Colossal]' : ' [Blindado]';
+      const cleanBaseLabel = spec.label.replace(/\s*\[Alfa\]/i, '');
+      const d = createDefaultUnitDraft('red', spec.family, `${cleanBaseLabel}${variantTag}`, false);
+      d.monsterSubclass = sub;
+      d.monsterVariant = variant;
+      d.visualScale = isColossal ? 1.25 : 1.18;
+      // Durable counter-horde: high HP (+68%/+82%) & +2 RD, standard 1.0x damage
+      d.hpScale = Number(Math.max(1.45, hpScale * (isColossal ? 1.82 : 1.68)).toFixed(2));
+      d.damageScale = 1.0;
+      d.rdBonus = Math.max(2, tierRdBonus + (spec.rdBonus ?? 0) + 2);
+      d.dcBonus = Math.max(0, spec.dcBonus ?? 0);
+      d.isBoss = false;
+      d.forcedPos = spec.forcedPos;
+      return d;
+    }
+
     const d = createDefaultUnitDraft('red', spec.family, `${spec.label}${eliteSuffix}`, false);
     d.monsterSubclass = sub;
-    d.hpScale = hpScale;
-    d.rdBonus = tierRdBonus;
+    d.hpScale = Number(Math.max(0.38, hpScale * (spec.hpScale ?? 1)).toFixed(2));
+    d.damageScale = spec.damageScale ?? 1;
+    d.rdBonus = Math.max(0, tierRdBonus + (spec.rdBonus ?? 0));
+    d.dcBonus = Math.max(0, spec.dcBonus ?? 0);
+    d.isBoss = Boolean(spec.isBoss);
     d.forcedPos = spec.forcedPos;
     return d;
   });
 
-  return { card, threatLevel: Math.min(MAX_DISTRICT_THREAT, threat + (tier - 1)), stageIndex, blueDrafts, redDrafts };
+  return {
+    card,
+    threatLevel: Math.min(MAX_DISTRICT_THREAT, threat + (tier - 1)),
+    stageIndex,
+    blueDrafts,
+    redDrafts,
+  };
 }
 
 function evaluateSecondaryChallenge(
@@ -1399,94 +2006,235 @@ function evaluateSecondaryChallenge(
   }
 }
 
+function buildBiomeSetRewardOption(
+  run: RunState,
+  districtId: DistrictId | undefined,
+  isBoss: boolean,
+  excludeItemIds: string[] = [],
+): RunRewardOption | null {
+  const tier = run.globalTier ?? 1;
+  const biomePool = getSetPiecesForBiome(districtId).filter(
+    (p) => !excludeItemIds.includes(p.itemId),
+  );
+  if (biomePool.length === 0) return null;
+
+  const ownedIds = new Set(run.itemInstances.map((i) => i.itemId));
+  const unowned = biomePool.filter((p) => !ownedIds.has(p.itemId));
+  const picked = pickRandom(unowned.length > 0 ? unowned : biomePool);
+  const setName = EQUIPMENT_SETS[picked.setId].name;
+  const rarity = rollItemRarity(tier, isBoss);
+  const rBonus = rollRarityBonuses(rarity, picked.slot, picked.itemId);
+  const rSummary = getRarityBonusSummary(
+    picked.slot,
+    picked.itemId,
+    rarity,
+    rBonus.rarePassive,
+    rBonus.epicTrigger,
+  );
+
+  if (picked.slot === 'mainHand') {
+    const def = MAIN_HAND_WEAPONS[picked.itemId as MainHandId];
+    return {
+      id: `rw_set_${picked.itemId}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'weapon',
+      title: def.name,
+      subtitle: `Conjunto: ${setName}${rSummary ? ` · ${rSummary}` : ''} · ${def.effectText}`,
+      mainHandId: picked.itemId as MainHandId,
+      rarity,
+      ...rBonus,
+    };
+  }
+  if (picked.slot === 'offHand') {
+    const def = OFF_HAND_ITEMS[picked.itemId as OffHandId];
+    return {
+      id: `rw_set_${picked.itemId}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'offhand',
+      title: def.name,
+      subtitle: `Conjunto: ${setName}${rSummary ? ` · ${rSummary}` : ''} · ${def.effectText}`,
+      offHandId: picked.itemId as OffHandId,
+      rarity,
+      ...rBonus,
+    };
+  }
+  if (picked.slot === 'armor') {
+    const def = ARMORS[picked.itemId as ArmorId];
+    return {
+      id: `rw_set_${picked.itemId}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'armor',
+      title: def.name,
+      subtitle: `Conjunto: ${setName}${rSummary ? ` · ${rSummary}` : ''} · ${def.effectText}`,
+      armorId: picked.itemId as ArmorId,
+      rarity,
+      ...rBonus,
+    };
+  }
+  if (picked.slot === 'ring') {
+    const def = RINGS[picked.itemId as RingId];
+    return {
+      id: `rw_set_${picked.itemId}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'ring',
+      title: def.name,
+      subtitle: `Conjunto: ${setName}${rSummary ? ` · ${rSummary}` : ''} · ${def.effectText}`,
+      ringId: picked.itemId as RingId,
+      rarity,
+      ...rBonus,
+    };
+  }
+  const def = AMULETS[picked.itemId as AmuletId];
+  return {
+    id: `rw_set_${picked.itemId}_${Math.random().toString(36).slice(2, 5)}`,
+    kind: 'amulet',
+    title: def.name,
+    subtitle: `Conjunto: ${setName}${rSummary ? ` · ${rSummary}` : ''} · ${def.effectText}`,
+    amuletId: picked.itemId as AmuletId,
+    rarity,
+    ...rBonus,
+  };
+}
+
 function pickRandomLootReward(
   run: RunState,
   excludeKinds: Array<RunRewardOption['kind']> = [],
+  isBoss = false,
+  districtId?: DistrictId,
+  forceSetPiece = false,
 ): RunRewardOption {
-  const slots: Array<'weapon' | 'offhand' | 'armor' | 'ring' | 'amulet' | 'tome'> = [
-    'weapon',
-    'offhand',
-    'armor',
-    'ring',
-    'amulet',
-    'tome',
-  ];
+  const tier = run.globalTier ?? 1;
+  const setDropChance = forceSetPiece ? 1.0 : isBoss ? 0.65 : tier >= 2 ? 0.4 : 0.28;
+  if (Math.random() < setDropChance) {
+    const setOpt = buildBiomeSetRewardOption(run, districtId, isBoss);
+    if (setOpt && !excludeKinds.includes(setOpt.kind)) {
+      return setOpt;
+    }
+  }
+
+  const slots: Array<
+    'weapon' | 'offhand' | 'armor' | 'helmet' | 'ring' | 'amulet' | 'skill_manual' | 'forge_fragment'
+  > = ['weapon', 'offhand', 'armor', 'helmet', 'ring', 'amulet', 'skill_manual', 'forge_fragment'];
   const filtered = slots.filter((s) => !excludeKinds.includes(s));
   const chosen = pickRandom(filtered.length > 0 ? filtered : slots);
 
+  if (chosen === 'forge_fragment') {
+    const qty = isBoss ? 4 : tier >= 2 ? 3 : 2;
+    return {
+      id: `rw_frag_${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'forge_fragment',
+      title: `Fragmentos de Forja ×${qty}`,
+      subtitle: 'Material geométrico do Ferreiro (custo 1/2/4/8/16 · sem risco de quebra).',
+      quantity: qty,
+    };
+  }
+  if (chosen === 'helmet') {
+    const pool = isBoss || tier >= 2 ? ALL_HELMETS : STARTER_HELMETS;
+    const helmetId = pickRandom(pool);
+    const def = HELMETS[helmetId];
+    const rarity = rollItemRarity(tier, isBoss);
+    const rBonus = rollRarityBonuses(rarity, 'helmet', helmetId);
+    const rSummary = getRarityBonusSummary('helmet', helmetId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
+    return {
+      id: `rw_hm_${helmetId}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'helmet',
+      title: def.name,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}Capacete · ${def.effectText}`,
+      helmetId,
+      rarity,
+      ...rBonus,
+    };
+  }
   if (chosen === 'ring') {
-    const pool = RING_ORDER.filter((id) => id !== 'none' && !run.unlockedRings.includes(id));
-    const ringId = pickRandom(pool.length > 0 ? pool : RING_ORDER.filter((id) => id !== 'none'));
+    const pool = COMMON_RINGS.filter((id) => !run.unlockedRings.includes(id));
+    const ringId = pickRandom(pool.length > 0 ? pool : COMMON_RINGS);
     const def = RINGS[ringId];
+    const rarity = rollItemRarity(tier, isBoss);
+    const rBonus = rollRarityBonuses(rarity, 'ring', ringId);
+    const rSummary = getRarityBonusSummary('ring', ringId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
     return {
       id: `rw_rg_${ringId}_${Math.random().toString(36).slice(2, 5)}`,
       kind: 'ring',
       title: def.name,
-      subtitle: `Anel · ${def.effectText}`,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}Anel · ${def.effectText}`,
       ringId,
+      rarity,
+      ...rBonus,
     };
   }
   if (chosen === 'amulet') {
-    const pool = AMULET_ORDER.filter((id) => id !== 'none' && !run.unlockedAmulets.includes(id));
-    const amuletId = pickRandom(
-      pool.length > 0 ? pool : AMULET_ORDER.filter((id) => id !== 'none'),
-    );
+    const pool = COMMON_AMULETS.filter((id) => !run.unlockedAmulets.includes(id));
+    const amuletId = pickRandom(pool.length > 0 ? pool : COMMON_AMULETS);
     const def = AMULETS[amuletId];
+    const rarity = rollItemRarity(tier, isBoss);
+    const rBonus = rollRarityBonuses(rarity, 'amulet', amuletId);
+    const rSummary = getRarityBonusSummary('amulet', amuletId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
     return {
       id: `rw_am_${amuletId}_${Math.random().toString(36).slice(2, 5)}`,
       kind: 'amulet',
       title: def.name,
-      subtitle: `Amuleto · ${def.effectText}`,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}Amuleto · ${def.effectText}`,
       amuletId,
+      rarity,
+      ...rBonus,
     };
   }
   if (chosen === 'armor') {
-    const pool = ARMOR_ORDER.filter((id) => !run.unlockedArmors.includes(id));
-    const armorId = pickRandom(pool.length > 0 ? pool : ARMOR_ORDER);
+    const pool = COMMON_ARMORS.filter((id) => !run.unlockedArmors.includes(id));
+    const armorId = pickRandom(pool.length > 0 ? pool : COMMON_ARMORS);
     const def = ARMORS[armorId];
+    const rarity = rollItemRarity(tier, isBoss);
+    const rBonus = rollRarityBonuses(rarity, 'armor', armorId);
+    const rSummary = getRarityBonusSummary('armor', armorId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
     return {
       id: `rw_ar_${armorId}_${Math.random().toString(36).slice(2, 5)}`,
       kind: 'armor',
       title: def.name,
-      subtitle: `Armadura · ${def.effectText}`,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}Armadura · ${def.effectText}`,
       armorId,
+      rarity,
+      ...rBonus,
     };
   }
   if (chosen === 'offhand') {
-    const pool = OFF_HAND_ORDER.filter((id) => id !== 'none' && !run.unlockedOffHands.includes(id));
+    const commonOffs = [...STARTER_OFF_HANDS, ...RARE_OFF_HANDS].filter((id) => id !== 'none');
+    const pool = commonOffs.filter((id) => !run.unlockedOffHands.includes(id));
     const offHandId = pickRandom(pool.length > 0 ? pool : RARE_OFF_HANDS);
     const def = OFF_HAND_ITEMS[offHandId];
+    const rarity = rollItemRarity(tier, isBoss);
+    const rBonus = rollRarityBonuses(rarity, 'offHand', offHandId);
+    const rSummary = getRarityBonusSummary('offHand', offHandId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
     return {
       id: `rw_oh_${offHandId}_${Math.random().toString(36).slice(2, 5)}`,
       kind: 'offhand',
       title: def.name,
-      subtitle: `Mão Secundária · ${def.effectText}`,
+      subtitle: `${rSummary ? `${rSummary} · ` : ''}Mão Secundária · ${def.effectText}`,
       offHandId,
+      rarity,
+      ...rBonus,
     };
   }
-  if (chosen === 'tome') {
-    const tomeCategory = pickRandom(PROFICIENCY_ORDER);
-    const catDef = PROFICIENCY_CATEGORIES[tomeCategory];
+  if (chosen === 'skill_manual') {
     return {
-      id: `rw_tm_${tomeCategory}_${Math.random().toString(36).slice(2, 5)}`,
-      kind: 'tome',
-      title: `Tomo: ${catDef.shortName}`,
-      subtitle: '+1 Nível imediato em qualquer herói da Reserva.',
-      tomeCategory,
+      id: `rw_manual_${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'skill_manual',
+      title: 'Manual de Técnica',
+      subtitle: '+1 Ponto de Habilidade livre para investir na Árvore de qualquer herói.',
     };
   }
 
   const unownedRare = RARE_MAIN_HANDS.filter((id) => !run.unlockedMainHands.includes(id));
   const mainHandId = pickRandom(
-    unownedRare.length > 0 ? unownedRare : MAIN_HAND_ORDER,
+    unownedRare.length > 0 ? unownedRare : STARTER_MAIN_HANDS,
   );
   const def = MAIN_HAND_WEAPONS[mainHandId];
+  const rarity = rollItemRarity(tier, isBoss);
+  const rBonus = rollRarityBonuses(rarity, 'mainHand', mainHandId);
+  const rSummary = getRarityBonusSummary('mainHand', mainHandId, rarity, rBonus.rarePassive, rBonus.epicTrigger);
   return {
     id: `rw_wp_${mainHandId}_${Math.random().toString(36).slice(2, 5)}`,
     kind: 'weapon',
     title: def.name,
-    subtitle: `Arma · ${def.effectText}`,
+    subtitle: `${rSummary ? `${rSummary} · ` : ''}Arma · ${def.effectText}`,
     mainHandId,
+    rarity,
+    ...rBonus,
   };
 }
 
@@ -1506,88 +2254,177 @@ export function finalizeAct1CombatVictory(
   if (!district || !card) return run;
 
   const xpSummaries: RunXpGainSummary[] = [];
+  const scholarXpMult = (meta.buildings.scholarGarden ?? 0) >= 2 ? 1.2 : 1.0;
+  const baseArenaXp = card.isBossArena ? 65 : 35;
+  const sanctuary = getRelicSanctuaryBonuses(meta);
 
-  const updatedReserve = run.reserveSquad.map((draft) => {
-    const unit = blueUnits.find(
+  const findUnitForDraft = (draft: UnitCustomizationDraft) =>
+    blueUnits.find(
       (u) => u.draftId === draft.draftId || u.name === draft.label,
     );
-    if (!unit) return draft;
 
-    const nextProfs = { ...draft.proficiencies };
-    const mult = draft.xpBonusMult ?? 1.3;
-    const usedCats =
-      unit.usedProficiencies.length > 0
-        ? unit.usedProficiencies
-        : getActiveProficiencyCategoriesForLoadout(draft.loadout);
+  const findSummaryForUnit = (unit: CombatUnit) => {
+    if (!stats.unitSummaries) return undefined;
+    return (
+      stats.unitSummaries[unit.id] ??
+      Object.values(stats.unitSummaries).find(
+        (s) =>
+          s.team === 'blue' &&
+          ((unit.draftId && s.draftId === unit.draftId) || s.name === unit.name),
+      )
+    );
+  };
 
-    for (const cat of usedCats) {
-      const prev = nextProfs[cat] ?? { level: 1 as const, xp: 1 };
-      const res = addCombatXpToProficiency(prev, cat, draft.aptitude, mult);
-      nextProfs[cat] = res.next;
-      xpSummaries.push({
-        draftId: draft.draftId,
-        unitName: draft.label,
-        category: cat,
-        xpAdded: res.xpAdded,
-        prevLevel: prev.level,
-        newLevel: res.next.level,
-        needsBranchChoice: res.next.level >= 3 && !res.next.branch,
-      });
+  // Only heroes who participated in this combat share the room's XP budget
+  const participatingEntries = run.reserveSquad
+    .map((draft) => {
+      const unit = findUnitForDraft(draft);
+      return unit ? { draftId: draft.draftId, summary: findSummaryForUnit(unit) } : null;
+    })
+    .filter((e): e is NonNullable<typeof e> => e !== null);
+
+  const roomXpBudget = baseArenaXp * Math.max(1, participatingEntries.length);
+  const xpAllocations = distributeCombatXpPool(roomXpBudget, participatingEntries);
+
+  const POST_COMBAT_HP_RECOVERY_PCT = 0.3;
+  const POST_COMBAT_PM_RECOVERY_PCT = 0.6;
+
+  const updatedReserve: UnitCustomizationDraft[] = run.reserveSquad.map((draft) => {
+    const unit = findUnitForDraft(draft);
+    if (!unit) {
+      const reserveDerived = computeDerivedUnitStats(
+        resolveProfessionId(draft.profession),
+        draft.race,
+        draft.loadout,
+        draft.humanBonusAttrs,
+        draft.baseAttributesOverride,
+        sanctuary,
+        draft.skills,
+        draft.allocatedAttributes,
+      );
+      const curHp = draft.startingHp ?? reserveDerived.maxHp;
+      const curPm = draft.startingPm ?? reserveDerived.maxPm;
+      const recoveredHp = draft.exhausted
+        ? curHp
+        : Math.min(
+            reserveDerived.maxHp,
+            curHp + Math.ceil(reserveDerived.maxHp * POST_COMBAT_HP_RECOVERY_PCT),
+          );
+      const recoveredPm = Math.min(
+        reserveDerived.maxPm,
+        curPm + Math.ceil(reserveDerived.maxPm * POST_COMBAT_PM_RECOVERY_PCT),
+      );
+      return {
+        ...draft,
+        startingHp: recoveredHp >= reserveDerived.maxHp ? undefined : recoveredHp,
+        startingPm: recoveredPm >= reserveDerived.maxPm ? undefined : recoveredPm,
+      };
     }
 
-    const sanctuary = getRelicSanctuaryBonuses(meta);
+    const alloc = xpAllocations[draft.draftId];
+    const mult = scholarXpMult * (draft.xpBonusMult ?? 1.0);
+    const baseEarned = alloc ? alloc.totalXp : baseArenaXp;
+    const xpEarned = Math.round(baseEarned * mult);
+    const floorXp = alloc ? Math.round(alloc.floorXp * mult) : undefined;
+    const impactBonusXp =
+      floorXp !== undefined ? Math.max(0, xpEarned - floorXp) : undefined;
+    const xpRes = addHeroXpToDraft(draft, xpEarned);
+
+    xpSummaries.push({
+      draftId: draft.draftId,
+      unitName: draft.label,
+      xpAdded: xpEarned,
+      prevLevel: xpRes.prevLevel,
+      newLevel: xpRes.newLevel,
+      skillPointsGained: xpRes.skillPointsGained,
+      currentXp: xpRes.draft.xp,
+      nextLevelXp: getXpForNextHeroLevel(xpRes.newLevel),
+      impactScore: alloc?.impactScore,
+      impactPct: alloc?.impactPct,
+      floorXp,
+      impactBonusXp,
+    });
+
     const derived = computeDerivedUnitStats(
-      draft.aptitude,
-      draft.race,
-      draft.loadout,
-      draft.humanBonusAttrs,
-      draft.baseAttributesOverride,
+      resolveProfessionId(xpRes.draft.profession),
+      xpRes.draft.race,
+      xpRes.draft.loadout,
+      xpRes.draft.humanBonusAttrs,
+      xpRes.draft.baseAttributesOverride,
       sanctuary,
+      xpRes.draft.skills,
+      xpRes.draft.allocatedAttributes,
+    );
+
+    const recoveredPm = Math.min(
+      derived.maxPm,
+      Math.max(0, unit.pm) + Math.ceil(derived.maxPm * POST_COMBAT_PM_RECOVERY_PCT),
     );
 
     if (!unit.alive) {
       return {
-        ...draft,
-        proficiencies: nextProfs,
+        ...xpRes.draft,
         exhausted: true,
         startingHp: 1,
-        startingPm: Math.max(0, unit.pm),
+        startingPm: recoveredPm >= derived.maxPm ? undefined : recoveredPm,
       };
     }
 
+    const recoveredHp = Math.min(
+      derived.maxHp,
+      Math.max(1, unit.hp) + Math.ceil(derived.maxHp * POST_COMBAT_HP_RECOVERY_PCT),
+    );
+
     return {
-      ...draft,
-      proficiencies: nextProfs,
+      ...xpRes.draft,
       exhausted: false,
-      startingHp: unit.hp >= derived.maxHp ? undefined : unit.hp,
-      startingPm: unit.pm >= derived.maxPm ? undefined : unit.pm,
+      startingHp: recoveredHp >= derived.maxHp ? undefined : recoveredHp,
+      startingPm: recoveredPm >= derived.maxPm ? undefined : recoveredPm,
     };
   });
 
-  // Evaluate Secondary Challenge & Gold
+  // Evaluate Secondary Challenge & Gold (deduct Mammonita gold spent during battle)
   const secondaryDone = evaluateSecondaryChallenge(card, stats);
   const secondaryGold = secondaryDone ? card.secondaryGoldBonus : 0;
   const totalGoldEarned = card.guaranteedGold + secondaryGold;
+  const goldSpentInBattle = stats.goldSpentInCombat ?? 0;
 
-  // Rescue Mission Reward
+  // Rescue Mission Reward & Item Instances
   let rescuedHero: UnitCustomizationDraft | null = null;
-  const nextUnlockedMain = [...run.unlockedMainHands];
-  const nextUnlockedOff = [...run.unlockedOffHands];
-  const nextUnlockedArmor = [...run.unlockedArmors];
+  let nextInstances = [...run.itemInstances];
+  let nextItemUid = run.nextItemUid;
   const nextDeployedIds = [...run.deployedIds];
 
+  const pushInst = (slot: EquipmentSlotKey, itemId: string) => {
+    const added = addItemInstance(nextInstances, nextItemUid, slot, itemId);
+    nextInstances = added.instances;
+    nextItemUid = added.nextItemUid;
+    return added.created;
+  };
+
   if (card.rescueHeroReward) {
-    rescuedHero = rollRandomAct1Hero(
+    const rolled = rollRandomAct1Hero(
       meta,
       updatedReserve.map((h) => h.label),
       true,
     );
+    const mhInst =
+      rolled.loadout.mainHand !== 'unarmed_fists'
+        ? pushInst('mainHand', rolled.loadout.mainHand)
+        : null;
+    const ohInst =
+      rolled.loadout.offHand !== 'none' ? pushInst('offHand', rolled.loadout.offHand) : null;
+    const arInst = pushInst('armor', rolled.loadout.armor);
+    rescuedHero = {
+      ...rolled,
+      loadout: {
+        ...rolled.loadout,
+        mainHandUid: mhInst?.uid,
+        offHandUid: ohInst?.uid,
+        armorUid: arInst?.uid,
+      },
+    };
     updatedReserve.push(rescuedHero);
-    nextUnlockedMain.push(rescuedHero.loadout.mainHand);
-    if (rescuedHero.loadout.offHand !== 'none') {
-      nextUnlockedOff.push(rescuedHero.loadout.offHand);
-    }
-    nextUnlockedArmor.push(rescuedHero.loadout.armor);
     if (nextDeployedIds.length < 4) {
       nextDeployedIds.push(rescuedHero.draftId);
     }
@@ -1598,6 +2435,23 @@ export function finalizeAct1CombatVictory(
   const nextClearedCount = run.clearedDistrictsCount + (districtBossCleared ? 1 : 0);
   const nextGlobalTier = Math.min(4, 1 + nextClearedCount) as 1 | 2 | 3 | 4;
   const nextLockedDistrictId = districtBossCleared ? null : activeMission.districtId;
+
+  // Oridecon & Elunium combat drops (higher guaranteed yield on Boss arenas)
+  let orideconEarned = 0;
+  let eluniumEarned = 0;
+  if (districtBossCleared) {
+    const bossYield = 2 + Math.floor((run.globalTier ?? 1) / 2);
+    orideconEarned = bossYield;
+    eluniumEarned = bossYield;
+  } else {
+    if (Math.random() < 0.5) {
+      orideconEarned = 1;
+      if (Math.random() < 0.45) eluniumEarned = 1;
+    } else {
+      eluniumEarned = 1;
+      if (Math.random() < 0.45) orideconEarned = 1;
+    }
+  }
 
   const nextDistricts = { ...run.districts };
   for (const dId of DISTRICT_ORDER) {
@@ -1621,7 +2475,6 @@ export function finalizeAct1CombatVictory(
         completed: districtBossCleared || nextStageIdx >= d.stages.length,
       };
     } else if (districtBossCleared && !d.completed) {
-      // Escalate remaining districts when a Mini-Boss is defeated
       nextDistricts[dId] = {
         ...d,
         threatLevel: Math.min(MAX_DISTRICT_THREAT, d.threatLevel + 1),
@@ -1642,14 +2495,26 @@ export function finalizeAct1CombatVictory(
   const completedRun = nextClearedCount >= DISTRICT_ORDER.length;
   const rewardChoices: RunRewardOption[] = [];
   if (!completedRun) {
-    const opt1 = pickRandomLootReward(run);
-    const opt2 = pickRandomLootReward(run, [opt1.kind]);
+    const opt1 = pickRandomLootReward(
+      run,
+      [],
+      districtBossCleared,
+      activeMission.districtId,
+      districtBossCleared,
+    );
+    const opt2 = pickRandomLootReward(
+      run,
+      [opt1.kind],
+      districtBossCleared,
+      activeMission.districtId,
+      false,
+    );
     const opt3: RunRewardOption = {
       id: `rw_gold_cache_${Date.now().toString(36)}`,
       kind: 'gold',
-      title: districtBossCleared ? 'Tesouro do Chefe: 75 Ouro' : 'Baú de 45 Moedas de Ouro',
+      title: districtBossCleared ? 'Tesouro do Chefe: 45 Ouro' : 'Baú de 27 Moedas de Ouro',
       subtitle: 'Ouro extra para o Ferreiro & Mercado do Acampamento.',
-      goldAmount: districtBossCleared ? 75 : 45,
+      goldAmount: districtBossCleared ? 45 : 27,
     };
     rewardChoices.push(opt1, opt2, opt3);
   }
@@ -1657,8 +2522,15 @@ export function finalizeAct1CombatVictory(
   const nextRun = syncSquadWithReserve({
     ...run,
     active: !completedRun,
-    gold: run.gold + totalGoldEarned,
+    gold: Math.max(0, run.gold - goldSpentInBattle + totalGoldEarned),
     lastGoldEarned: totalGoldEarned,
+    oridecon: (run.oridecon ?? 0) + orideconEarned,
+    elunium: (run.elunium ?? 0) + eluniumEarned,
+    lastOrideconEarned: orideconEarned,
+    lastEluniumEarned: eluniumEarned,
+    lastRefineResult: null,
+    nextItemUid,
+    itemInstances: nextInstances,
     campActionAvailable: districtBossCleared ? true : run.campActionAvailable,
     lockedDistrictId: nextLockedDistrictId,
     clearedDistrictsCount: nextClearedCount,
@@ -1669,12 +2541,9 @@ export function finalizeAct1CombatVictory(
     activeEventResultText: null,
     reserveSquad: updatedReserve,
     deployedIds: nextDeployedIds,
-    unlockedMainHands: nextUnlockedMain,
-    unlockedOffHands: nextUnlockedOff,
-    unlockedArmors: nextUnlockedArmor,
     districts: nextDistricts,
     marketOffers: districtBossCleared
-      ? generateAct1MarketOffers(meta, Date.now() % 10000)
+      ? generateAct1MarketOffers(meta, Date.now() % 10000, activeMission.districtId)
       : run.marketOffers,
     lastXpGains: xpSummaries,
     rewardChoices,
@@ -1715,40 +2584,62 @@ export function selectRunReward(run: RunState, optionId: string): RunState {
   const opt = run.rewardChoices.find((r) => r.id === optionId);
   if (!opt) return run;
 
-  const unlockedMainHands = [...run.unlockedMainHands];
-  const unlockedOffHands = [...run.unlockedOffHands];
-  const unlockedArmors = [...run.unlockedArmors];
-  const unlockedRings = [...run.unlockedRings];
-  const unlockedAmulets = [...run.unlockedAmulets];
-  const tomes = { ...run.tomes };
+  let itemInstances = [...run.itemInstances];
+  let nextItemUid = run.nextItemUid;
+  let skillManuals = run.skillManuals ?? 0;
   let gold = run.gold;
+  let oridecon = run.oridecon ?? 0;
+  let elunium = run.elunium ?? 0;
+  let forgeFragments = run.forgeFragments ?? 0;
+
+  const pushInst = (slot: EquipmentSlotKey, itemId: string) => {
+    const added = addItemInstance(itemInstances, nextItemUid, slot, itemId, {
+      rarity: opt.rarity,
+      rarePassive: opt.rarePassive,
+      epicTrigger: opt.epicTrigger,
+    });
+    itemInstances = added.instances;
+    nextItemUid = added.nextItemUid;
+  };
 
   if (opt.kind === 'gold') {
-    gold += opt.goldAmount ?? 45;
+    gold += opt.goldAmount ?? 27;
   } else if (opt.kind === 'weapon' && opt.mainHandId) {
-    unlockedMainHands.push(opt.mainHandId);
+    pushInst('mainHand', opt.mainHandId);
   } else if (opt.kind === 'offhand' && opt.offHandId) {
-    unlockedOffHands.push(opt.offHandId);
+    pushInst('offHand', opt.offHandId);
   } else if (opt.kind === 'armor' && opt.armorId) {
-    unlockedArmors.push(opt.armorId);
+    pushInst('armor', opt.armorId);
+  } else if (opt.kind === 'helmet' && opt.helmetId) {
+    pushInst('helmet', opt.helmetId);
   } else if (opt.kind === 'ring' && opt.ringId) {
-    unlockedRings.push(opt.ringId);
+    pushInst('ring', opt.ringId);
   } else if (opt.kind === 'amulet' && opt.amuletId) {
-    unlockedAmulets.push(opt.amuletId);
-  } else if (opt.kind === 'tome' && opt.tomeCategory) {
-    tomes[opt.tomeCategory] = (tomes[opt.tomeCategory] ?? 0) + 1;
+    pushInst('amulet', opt.amuletId);
+  } else if (opt.kind === 'skill_manual') {
+    skillManuals += 1;
+  } else if (opt.kind === 'oridecon') {
+    oridecon += opt.quantity ?? 2;
+    forgeFragments += opt.quantity ?? 2;
+  } else if (opt.kind === 'elunium') {
+    elunium += opt.quantity ?? 2;
+    forgeFragments += opt.quantity ?? 2;
+  } else if (opt.kind === 'forge_fragment') {
+    forgeFragments += opt.quantity ?? 2;
   }
 
   const next = syncSquadWithReserve({
     ...run,
     gold,
     lastGoldEarned: undefined,
-    unlockedMainHands,
-    unlockedOffHands,
-    unlockedArmors,
-    unlockedRings,
-    unlockedAmulets,
-    tomes,
+    oridecon,
+    elunium,
+    forgeFragments,
+    lastOrideconEarned: undefined,
+    lastEluniumEarned: undefined,
+    skillManuals,
+    nextItemUid,
+    itemInstances,
     rewardChoices: [],
     lastRescuedHero: null,
     lastSecondaryCompleted: undefined,
@@ -1759,7 +2650,1634 @@ export function selectRunReward(run: RunState, optionId: string): RunState {
   return next;
 }
 
-export function getDraftLevel4PassiveSummary(draft: UnitCustomizationDraft): string[] {
-  const cats = getActiveProficiencyCategoriesForLoadout(draft.loadout);
-  return getActiveLevel4Passives(cats, draft.proficiencies).map((p) => p.name);
+export function getDraftPassiveSummaryNames(draft: UnitCustomizationDraft): string[] {
+  return getHeroPassiveSummaries(draft.profession, draft.skills).map(
+    (p) => `${p.name} Nv ${p.level}`,
+  );
+}
+
+// ============================================================================
+// 4-ACT CAMPAIGN, CHECKPOINTS, SPIRITUAL CHEST, LEGACY, BACKPACKS & 7 CONTRACTS
+// ============================================================================
+
+export function buildActCheckpointSnapshot(
+  run: RunState,
+  actId: CampaignActId,
+  label: string,
+): ActCheckpointSnapshot {
+  return {
+    actId,
+    savedAtLabel: label,
+    gold: run.gold,
+    potions: run.potions,
+    antidotes: run.antidotes,
+    greaterPotions: run.greaterPotions ?? 0,
+    manaHerbs: run.manaHerbs ?? 0,
+    elementalOils: run.elementalOils ?? 0,
+    wardScrolls: run.wardScrolls ?? 0,
+    skillManuals: run.skillManuals,
+    forgeFragments: run.forgeFragments ?? 0,
+    nextItemUid: run.nextItemUid,
+    itemInstances: JSON.parse(JSON.stringify(run.itemInstances)) as OwnedItemInstance[],
+    reserveSquad: JSON.parse(JSON.stringify(run.reserveSquad)) as UnitCustomizationDraft[],
+    deployedIds: [...run.deployedIds],
+    act1Route: run.act1Route ?? null,
+    currentNodeIndex: run.currentNodeIndex ?? 1,
+    campaignNodes: JSON.parse(JSON.stringify(run.campaignNodes ?? [])),
+    sideContracts: JSON.parse(JSON.stringify(run.sideContracts ?? [])),
+    resolvedRoadEventIds: [...(run.resolvedRoadEventIds ?? [])],
+    loreClues: JSON.parse(JSON.stringify(run.loreClues ?? [])),
+    miniActProgress: run.miniActProgress ? { ...run.miniActProgress } : null,
+  };
+}
+
+/**
+ * Starts the active march into Act 1 from Ponto 0 (Base de Prontera):
+ * locks the Spiritual Chest until the Act 2 Checkpoint is reached and saves the Act 1 Checkpoint.
+ */
+export function startAct1MarchFromBase(run: RunState): RunState {
+  const checkpoint = buildActCheckpointSnapshot(
+    run,
+    run.currentAct ?? 1,
+    `Checkpoint · Início do Ato ${run.currentAct ?? 1}`,
+  );
+  const next = syncSquadWithReserve({
+    ...run,
+    inActActive: true,
+    actCheckpoint: checkpoint,
+    lastContractSummary: null,
+  });
+  saveRunState(next);
+  return next;
+}
+
+/**
+ * Defeat Hook #1 — "Coração de Ymir (Rebobinar Destino)":
+ * Restores the saved Act Checkpoint snapshot so the player can retry the Act without losing their run.
+ */
+export function rewindRunToActCheckpoint(run: RunState): RunState {
+  const cp = run.actCheckpoint;
+  if (!cp) return run;
+
+  const restoredSquad = (JSON.parse(JSON.stringify(cp.reserveSquad)) as UnitCustomizationDraft[]).map(
+    (h) => ({
+      ...h,
+      exhausted: false,
+    }),
+  );
+
+  const next = syncSquadWithReserve({
+    ...run,
+    active: true,
+    failedRun: false,
+    completedRun: false,
+    awaitingReward: false,
+    activeMission: undefined,
+    activeCampaignTarget: undefined,
+    gold: cp.gold,
+    potions: cp.potions,
+    antidotes: cp.antidotes,
+    greaterPotions: cp.greaterPotions ?? 0,
+    manaHerbs: cp.manaHerbs ?? 0,
+    elementalOils: cp.elementalOils ?? 0,
+    wardScrolls: cp.wardScrolls ?? 0,
+    skillManuals: cp.skillManuals,
+    forgeFragments: cp.forgeFragments,
+    nextItemUid: cp.nextItemUid,
+    itemInstances: JSON.parse(JSON.stringify(cp.itemInstances)) as OwnedItemInstance[],
+    reserveSquad: restoredSquad,
+    deployedIds: [...cp.deployedIds],
+    act1Route: cp.act1Route,
+    currentNodeIndex: cp.currentNodeIndex,
+    campaignNodes: JSON.parse(JSON.stringify(cp.campaignNodes)),
+    sideContracts: JSON.parse(JSON.stringify(cp.sideContracts)),
+    resolvedRoadEventIds: [...(cp.resolvedRoadEventIds ?? [])],
+    pendingRoadEventId: null,
+    loreClues: JSON.parse(JSON.stringify(cp.loreClues ?? [])),
+    miniActProgress: cp.miniActProgress ? { ...cp.miniActProgress } : null,
+    sabotageBossHpPenaltyPct: 0,
+    sabotageEscortReduction: 0,
+    workContract: null,
+    inActActive: false, // Re-opens Ponto 0 so player can adjust gear/chest before marching again
+    lastContractSummary: 'Coração de Ymir ativado: o destino rebobinou para o último Checkpoint do Ato!',
+  });
+  saveRunState(next);
+  return next;
+}
+
+/**
+ * Collects all party items (equipped on heroes + stored in hero backpacks + loose run inventory)
+ * for archiving as "Herança da Geração Anterior" upon run abandon or defeat.
+ */
+export function collectPartyItemsForLegacy(run: RunState): OwnedItemInstance[] {
+  const seen = new Set<number>();
+  const collected: OwnedItemInstance[] = [];
+
+  for (const inst of run.itemInstances) {
+    if (!seen.has(inst.uid)) {
+      seen.add(inst.uid);
+      collected.push({ ...inst });
+    }
+  }
+  return collected;
+}
+
+/**
+ * Spiritual Chest & Legacy transfers — STRICTLY forbidden while inside an active Act (`run.inActActive === true`).
+ */
+export function withdrawSpiritualChestItemIntoRun(
+  run: RunState,
+  meta: MetaProgressState,
+  chestUid: number,
+  targetDraftId?: string,
+): { run: RunState; meta: MetaProgressState } | null {
+  if (run.inActActive) return null;
+  const found = (meta.spiritualChest ?? []).find((i) => i.uid === chestUid);
+  if (!found) return null;
+
+  const added = addItemInstance(run.itemInstances, run.nextItemUid, found.slot, found.itemId, {
+    refineLevel: found.refineLevel,
+    imbuedElement: found.imbuedElement,
+    rarity: found.rarity,
+    rarePassive: found.rarePassive,
+    epicTrigger: found.epicTrigger,
+  });
+  if (!added.created) return null;
+
+  const nextReserve = run.reserveSquad.map((h) => {
+    if (!targetDraftId || h.draftId !== targetDraftId) return h;
+    const forAttr = getHeroBaseAttributesForRequirements(h).FOR;
+    const bp = addItemInstanceToBackpack(h.backpack, added.created!.uid, forAttr, added.instances);
+    return bp ? { ...h, backpack: bp } : h;
+  });
+
+  const nextMeta = removeItemFromSpiritualChest(meta, chestUid);
+  const nextRun = syncSquadWithReserve({
+    ...run,
+    itemInstances: added.instances,
+    nextItemUid: added.nextItemUid,
+    reserveSquad: nextReserve,
+  });
+  saveRunState(nextRun);
+  return { run: nextRun, meta: nextMeta };
+}
+
+export function depositRunItemToSpiritualChest(
+  run: RunState,
+  meta: MetaProgressState,
+  itemUid: number,
+): { run: RunState; meta: MetaProgressState } | null {
+  if (run.inActActive) return null;
+  const inst = run.itemInstances.find((i) => i.uid === itemUid);
+  if (!inst) return null;
+  const isEquipped = run.reserveSquad.some((h) => getHeroUidForSlot(h, inst.slot) === itemUid);
+  if (isEquipped) return null;
+
+  const nextMeta = storeItemInSpiritualChest(meta, inst);
+  const nextReserve = run.reserveSquad.map((h) => ({
+    ...h,
+    backpack: removeItemInstanceFromBackpack(h.backpack, itemUid),
+  }));
+  const nextRun = syncSquadWithReserve({
+    ...run,
+    itemInstances: run.itemInstances.filter((i) => i.uid !== itemUid),
+    reserveSquad: nextReserve,
+  });
+  saveRunState(nextRun);
+  return { run: nextRun, meta: nextMeta };
+}
+
+export function claimLegacyItemIntoRun(
+  run: RunState,
+  meta: MetaProgressState,
+  legacyUid: number,
+  targetDraftId?: string,
+): { run: RunState; meta: MetaProgressState } | null {
+  if (run.inActActive) return null;
+  const found = (meta.pendingLegacyItems ?? []).find((i) => i.uid === legacyUid);
+  if (!found) return null;
+
+  const added = addItemInstance(run.itemInstances, run.nextItemUid, found.slot, found.itemId, {
+    refineLevel: found.refineLevel,
+    imbuedElement: found.imbuedElement,
+    rarity: found.rarity,
+    rarePassive: found.rarePassive,
+    epicTrigger: found.epicTrigger,
+  });
+  if (!added.created) return null;
+
+  const nextReserve = run.reserveSquad.map((h) => {
+    if (!targetDraftId || h.draftId !== targetDraftId) return h;
+    const forAttr = getHeroBaseAttributesForRequirements(h).FOR;
+    const bp = addItemInstanceToBackpack(h.backpack, added.created!.uid, forAttr, added.instances);
+    return bp ? { ...h, backpack: bp } : h;
+  });
+
+  const nextMeta = removePendingLegacyItem(meta, legacyUid);
+  const nextRun = syncSquadWithReserve({
+    ...run,
+    itemInstances: added.instances,
+    nextItemUid: added.nextItemUid,
+    reserveSquad: nextReserve,
+  });
+  saveRunState(nextRun);
+  return { run: nextRun, meta: nextMeta };
+}
+
+/**
+ * Individual Hero Backpack Management (transfers ONLY outside combat).
+ */
+export function transferBackpackEntryBetweenHeroes(
+  run: RunState,
+  fromDraftId: string,
+  toDraftId: string,
+  entryId: string,
+): RunState {
+  if (fromDraftId === toDraftId) return run;
+  const fromHero = run.reserveSquad.find((h) => h.draftId === fromDraftId);
+  const toHero = run.reserveSquad.find((h) => h.draftId === toDraftId);
+  if (!fromHero || !toHero) return run;
+  if (run.workContract?.draftId === fromDraftId || run.workContract?.draftId === toDraftId) {
+    return run;
+  }
+
+  const entry = (fromHero.backpack ?? []).find((e) => e.id === entryId);
+  if (!entry) return run;
+
+  const toFor = getHeroBaseAttributesForRequirements(toHero).FOR;
+  let nextFromBp = [...(fromHero.backpack ?? [])];
+  let nextToBp: typeof nextFromBp | null = null;
+
+  if (entry.kind === 'consumable' && entry.consumableId) {
+    nextToBp = addConsumableToBackpack(
+      toHero.backpack,
+      entry.consumableId,
+      1,
+      toFor,
+      run.itemInstances,
+      false,
+    );
+    if (!nextToBp) return run;
+    nextFromBp = consumeFromHeroBackpack(fromHero.backpack, entry.consumableId).backpack;
+  } else if (entry.kind === 'item' && entry.itemUid !== undefined) {
+    nextToBp = addItemInstanceToBackpack(
+      toHero.backpack,
+      entry.itemUid,
+      toFor,
+      run.itemInstances,
+      false,
+    );
+    if (!nextToBp) return run;
+    nextFromBp = removeItemInstanceFromBackpack(fromHero.backpack, entry.itemUid);
+  } else {
+    return run;
+  }
+
+  const nextReserve = run.reserveSquad.map((h) => {
+    if (h.draftId === fromDraftId) return { ...h, backpack: nextFromBp };
+    if (h.draftId === toDraftId) return { ...h, backpack: nextToBp! };
+    return h;
+  });
+
+  const next = syncSquadWithReserve({
+    ...run,
+    reserveSquad: nextReserve,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function storeItemInHeroBackpack(
+  run: RunState,
+  draftId: string,
+  itemUid: number,
+): RunState {
+  const hero = run.reserveSquad.find((h) => h.draftId === draftId);
+  if (!hero) return run;
+  const inst = run.itemInstances.find((i) => i.uid === itemUid);
+  if (!inst) return run;
+  const isEquipped = run.reserveSquad.some((h) => getHeroUidForSlot(h, inst.slot) === itemUid);
+  if (isEquipped) return run;
+
+  const forAttr = getHeroBaseAttributesForRequirements(hero).FOR;
+  const nextBp = addItemInstanceToBackpack(hero.backpack, itemUid, forAttr, run.itemInstances);
+  if (!nextBp) return run;
+
+  const nextReserve = run.reserveSquad.map((h) =>
+    h.draftId === draftId
+      ? { ...h, backpack: nextBp }
+      : { ...h, backpack: removeItemInstanceFromBackpack(h.backpack, itemUid) },
+  );
+  const next = syncSquadWithReserve({
+    ...run,
+    reserveSquad: nextReserve,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function useConsumableFromBackpackOutsideCombat(
+  run: RunState,
+  draftId: string,
+  consumableId: 'potion' | 'greater_potion' | 'mana_herb',
+  meta: MetaProgressState,
+): RunState {
+  const hero = run.reserveSquad.find((h) => h.draftId === draftId);
+  if (!hero) return run;
+
+  const sanctuary = getRelicSanctuaryBonuses(meta);
+  const derived = computeDerivedUnitStats(
+    resolveProfessionId(hero.profession),
+    hero.race,
+    hero.loadout,
+    hero.humanBonusAttrs,
+    hero.baseAttributesOverride,
+    sanctuary,
+    hero.skills,
+    hero.allocatedAttributes,
+  );
+  const curHp = hero.startingHp ?? derived.maxHp;
+  const curPm = hero.startingPm ?? derived.maxPm;
+
+  if (consumableId === 'mana_herb') {
+    if (curPm >= derived.maxPm) return run;
+  } else {
+    if (!hero.exhausted && curHp >= derived.maxHp) return run;
+  }
+
+  const getCountFor = (h: UnitCustomizationDraft) => {
+    const usage = getHeroBackpackUsage(h.backpack, run.itemInstances, 0);
+    if (consumableId === 'greater_potion') return usage.greaterPotionCount;
+    if (consumableId === 'mana_herb') return usage.manaHerbCount;
+    return usage.potionCount;
+  };
+
+  let donorId: string | null = null;
+  if (getCountFor(hero) > 0) {
+    donorId = hero.draftId;
+  } else {
+    const other = run.reserveSquad.find(
+      (h) => h.draftId !== run.workContract?.draftId && getCountFor(h) > 0,
+    );
+    if (other) donorId = other.draftId;
+  }
+
+  const globalPool =
+    consumableId === 'greater_potion'
+      ? (run.greaterPotions ?? 0)
+      : consumableId === 'mana_herb'
+        ? (run.manaHerbs ?? 0)
+        : run.potions;
+  if (!donorId && globalPool <= 0) return run;
+
+  const healedHp =
+    consumableId === 'greater_potion'
+      ? Math.min(derived.maxHp, curHp + 72)
+      : consumableId === 'potion'
+        ? Math.min(derived.maxHp, curHp + 36)
+        : curHp;
+  const restoredPm =
+    consumableId === 'mana_herb' ? Math.min(derived.maxPm, curPm + 8) : curPm;
+
+  const nextReserve = run.reserveSquad.map((h) => {
+    let nextBp = h.backpack ?? [];
+    if (donorId && h.draftId === donorId) {
+      nextBp = consumeFromHeroBackpack(h.backpack, consumableId).backpack;
+    }
+    if (h.draftId === draftId) {
+      return {
+        ...h,
+        backpack: nextBp,
+        exhausted: consumableId === 'mana_herb' ? h.exhausted : false,
+        startingHp: healedHp >= derived.maxHp ? undefined : healedHp,
+        startingPm: restoredPm >= derived.maxPm ? undefined : restoredPm,
+      };
+    }
+    return donorId && h.draftId === donorId ? { ...h, backpack: nextBp } : h;
+  });
+
+  const next = syncSquadWithReserve({
+    ...run,
+    potions: consumableId === 'potion' ? Math.max(0, run.potions - 1) : run.potions,
+    greaterPotions:
+      consumableId === 'greater_potion'
+        ? Math.max(0, (run.greaterPotions ?? 0) - 1)
+        : (run.greaterPotions ?? 0),
+    manaHerbs:
+      consumableId === 'mana_herb'
+        ? Math.max(0, (run.manaHerbs ?? 0) - 1)
+        : (run.manaHerbs ?? 0),
+    reserveSquad: nextReserve,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function usePotionFromBackpackOutsideCombat(
+  run: RunState,
+  draftId: string,
+  meta: MetaProgressState,
+): RunState {
+  return useConsumableFromBackpackOutsideCombat(run, draftId, 'potion', meta);
+}
+
+/**
+ * Act 1 Node 2 — Random Route Bifurcation (Campos & Bosque de Prontera vs Esgotos de Prontera)
+ */
+export function resolveAct1Node2Bifurcation(
+  run: RunState,
+  meta: MetaProgressState,
+): RunState {
+  const nodes = run.campaignNodes ?? buildAct1CampaignNodes(run.seed, run.act1Route ?? null);
+  const node2 = nodes.find((n) => n.index === 2);
+  if (!node2 || node2.completed) return run;
+
+  const chosenRoute: Act1RouteBranch =
+    Math.random() < 0.5 ? 'prontera_woods' : 'prontera_sewers';
+  const freshNodes = buildAct1CampaignNodes(run.seed, chosenRoute).map((n) => {
+    const prev = nodes.find((p) => p.index === n.index);
+    if (n.index <= 2) {
+      return { ...n, completed: true };
+    }
+    return prev ? { ...n, completed: prev.completed, recruited: prev.recruited } : n;
+  });
+
+  const freshContracts = buildAct1SideContracts(chosenRoute).map((c) => {
+    const prev = (run.sideContracts ?? []).find((p) => p.id === c.id);
+    return prev ? { ...c, completed: prev.completed, failed: prev.failed } : c;
+  });
+
+  const routeLabel =
+    chosenRoute === 'prontera_sewers'
+      ? 'Esgotos de Prontera (Chefe: Matriarca dos Esgotos)'
+      : 'Campos & Bosque de Prontera (Chefe: Salgueiro Ancião)';
+
+  const next = syncSquadWithReserve({
+    ...run,
+    inActActive: true,
+    act1Route: chosenRoute,
+    currentNodeIndex: Math.max(3, run.currentNodeIndex ?? 3),
+    campaignNodes: freshNodes,
+    sideContracts: freshContracts,
+    marketOffers: generateAct1MarketOffers(
+      meta,
+      (run.seed + 202) % 10000,
+      chosenRoute === 'prontera_sewers' ? 'cavern_depths' : 'wind_forest',
+    ),
+    lastContractSummary: `Bifurcação sorteada: Rota ${routeLabel}! Contratos de Extração e Sabotagem liberados no Quadro.`,
+  });
+  saveRunState(next);
+  return next;
+}
+
+/**
+ * Act 1 Node 4 — Posto Avançado (Recruit 4th/5th hero up to 6 max roster, Blacksmith +2, Market, Contracts 2)
+ */
+export function rollOutpostRecruitCandidates(
+  run: RunState,
+  meta: MetaProgressState,
+): UnitCustomizationDraft[] {
+  const usedNames = run.reserveSquad.map((h) => h.label);
+  const avgLvl = Math.max(
+    1,
+    Math.min(
+      5,
+      Math.round(
+        run.reserveSquad.reduce((s, h) => s + (h.level ?? 1), 0) /
+          Math.max(1, run.reserveSquad.length),
+      ),
+    ),
+  );
+  const c1 = rollRandomAct1Hero(meta, usedNames, false);
+  const c2 = rollRandomAct1Hero(meta, [...usedNames, c1.label], false);
+  return [c1, c2].map((c) => ({
+    ...c,
+    level: avgLvl,
+    xp: HERO_XP_THRESHOLDS[avgLvl] ?? 0,
+    skillPoints: getTotalSkillPointsForLevel(avgLvl),
+  }));
+}
+
+export function recruitOutpostHeroInRun(
+  run: RunState,
+  candidate: UnitCustomizationDraft,
+  cost = 55,
+): RunState {
+  if (run.gold < cost) return run;
+  if (run.reserveSquad.length >= 6) return run;
+
+  let itemInstances = [...run.itemInstances];
+  let nextItemUid = run.nextItemUid;
+  const pushInst = (slot: EquipmentSlotKey, itemId: string) => {
+    const added = addItemInstance(itemInstances, nextItemUid, slot, itemId);
+    itemInstances = added.instances;
+    nextItemUid = added.nextItemUid;
+    return added.created;
+  };
+
+  const mhInst =
+    candidate.loadout.mainHand !== 'unarmed_fists'
+      ? pushInst('mainHand', candidate.loadout.mainHand)
+      : null;
+  const ohInst =
+    candidate.loadout.offHand !== 'none' ? pushInst('offHand', candidate.loadout.offHand) : null;
+  const arInst = pushInst('armor', candidate.loadout.armor);
+
+  const recruited: UnitCustomizationDraft = {
+    ...candidate,
+    backpack: [],
+    loadout: {
+      ...candidate.loadout,
+      mainHandUid: mhInst?.uid,
+      offHandUid: ohInst?.uid,
+      armorUid: arInst?.uid,
+    },
+  };
+
+  const nextDeployed =
+    run.deployedIds.length < 6 ? [...run.deployedIds, recruited.draftId] : [...run.deployedIds];
+  const nextNodes = (run.campaignNodes ?? []).map((n) =>
+    n.index === 4 ? { ...n, recruited: true } : n,
+  );
+
+  const next = syncSquadWithReserve({
+    ...run,
+    gold: run.gold - cost,
+    itemInstances,
+    nextItemUid,
+    reserveSquad: [...run.reserveSquad, recruited],
+    deployedIds: nextDeployed,
+    campaignNodes: nextNodes,
+    lastContractSummary: `${recruited.label} juntou-se à companhia no Posto Avançado!`,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function completeAct1Node4Outpost(run: RunState, meta: MetaProgressState): RunState {
+  const nextNodes = (run.campaignNodes ?? []).map((n) =>
+    n.index === 4 ? { ...n, completed: true } : n,
+  );
+  // Short rest recovery (+40% HP / +60% PM) on leaving Outpost
+  const sanctuary = getRelicSanctuaryBonuses(meta);
+  const restedReserve = run.reserveSquad.map((hero) => {
+    const derived = computeDerivedUnitStats(
+      resolveProfessionId(hero.profession),
+      hero.race,
+      hero.loadout,
+      hero.humanBonusAttrs,
+      hero.baseAttributesOverride,
+      sanctuary,
+      hero.skills,
+      hero.allocatedAttributes,
+    );
+    const curHp = hero.startingHp ?? derived.maxHp;
+    const curPm = hero.startingPm ?? derived.maxPm;
+    const nextHp = Math.min(derived.maxHp, curHp + Math.ceil(derived.maxHp * 0.4));
+    const nextPm = Math.min(derived.maxPm, curPm + Math.ceil(derived.maxPm * 0.6));
+    return {
+      ...hero,
+      exhausted: false,
+      startingHp: nextHp >= derived.maxHp ? undefined : nextHp,
+      startingPm: nextPm >= derived.maxPm ? undefined : nextPm,
+    };
+  });
+
+  const next = syncSquadWithReserve({
+    ...run,
+    currentNodeIndex: Math.max(5, run.currentNodeIndex ?? 5),
+    campaignNodes: nextNodes,
+    reserveSquad: restedReserve,
+    marketOffers: generateAct1MarketOffers(
+      meta,
+      (run.seed + 404) % 10000,
+      run.act1Route === 'prontera_sewers' ? 'cavern_depths' : 'wind_forest',
+    ),
+    lastContractSummary:
+      'Posto Avançado concluído: grupo descansou (+40% PV / +60% PM) e liberou Contratos de Escolta, Resgate e Trabalho!',
+  });
+  saveRunState(next);
+  return next;
+}
+
+/**
+ * Side Contract #5 — Contrato de Trabalho (dispatch 1 reserve hero for the rest of the Act).
+ */
+export function dispatchHeroOnWorkContract(run: RunState, draftId: string): RunState {
+  if (run.workContract) return run;
+  const hero = run.reserveSquad.find((h) => h.draftId === draftId);
+  if (!hero) return run;
+  // Must keep at least 1 other active hero available for combat
+  const remainingActive = run.reserveSquad.filter((h) => h.draftId !== draftId && !h.exhausted);
+  if (remainingActive.length === 0) return run;
+
+  const forAttr = getHeroBaseAttributesForRequirements(hero).FOR;
+  const level = Math.max(1, hero.level ?? 1);
+  const expectedGold = 55 + level * 15 + forAttr * 8;
+  const expectedForgeFragments = Math.max(2, Math.floor((level + forAttr) / 2));
+
+  const nextDeployed = run.deployedIds.filter((id) => id !== draftId);
+  if (nextDeployed.length === 0 && remainingActive.length > 0) {
+    nextDeployed.push(remainingActive[0].draftId);
+  }
+
+  const nextContracts = (run.sideContracts ?? []).map((c) =>
+    c.kind === 'work' ? { ...c, completed: true } : c,
+  );
+
+  const next = syncSquadWithReserve({
+    ...run,
+    deployedIds: nextDeployed,
+    sideContracts: nextContracts,
+    workContract: {
+      draftId: hero.draftId,
+      heroLabel: hero.label,
+      actId: run.currentAct ?? 1,
+      expectedGold,
+      expectedForgeFragments,
+    },
+    lastContractSummary: `${hero.label} partiu em Contrato de Trabalho! Retornará no Checkpoint do Ato 2 com +${expectedGold} Ouro, +${expectedForgeFragments} Fragmentos e 80% do XP do Ato.`,
+  });
+  saveRunState(next);
+  return next;
+}
+
+function buildInitialContractRuntime(
+  contract: SideContractState,
+  mapSize: number,
+  isSewers: boolean,
+): CombatContractRuntime {
+  const safeZoneTiles: GridCoord[] = [
+    { x: 0, z: Math.floor(mapSize / 2) - 1 },
+    { x: 0, z: Math.floor(mapSize / 2) },
+    { x: 0, z: Math.floor(mapSize / 2) + 1 },
+    { x: 1, z: Math.floor(mapSize / 2) },
+  ];
+
+  if (contract.kind === 'extraction') {
+    return {
+      contractId: contract.id,
+      kind: 'extraction',
+      title: contract.title,
+      objectiveText: 'Colete pacotes (2 slots na mochila) e pise na Zona Segura ou clique em Recuar/Extrair.',
+      safeZoneTiles,
+      cargoNodes: [
+        { id: 'cargo_1', label: 'Minério de Forja I', x: Math.floor(mapSize * 0.5), z: 2, pos: { x: Math.floor(mapSize * 0.5), z: 2 }, collected: false, extracted: false },
+        { id: 'cargo_2', label: 'Minério de Forja II', x: Math.floor(mapSize * 0.65), z: Math.floor(mapSize * 0.5), pos: { x: Math.floor(mapSize * 0.65), z: Math.floor(mapSize * 0.5) }, collected: false, extracted: false },
+        { id: 'cargo_3', label: 'Minério de Forja III', x: Math.floor(mapSize * 0.55), z: mapSize - 3, pos: { x: Math.floor(mapSize * 0.55), z: mapSize - 3 }, collected: false, extracted: false },
+        { id: 'cargo_4', label: 'Baú de Suprimentos', x: mapSize - 3, z: Math.floor(mapSize * 0.5), pos: { x: mapSize - 3, z: Math.floor(mapSize * 0.5) }, collected: false, extracted: false },
+      ],
+      cargoExtracted: 0,
+      cargoTotal: 4,
+      cargoTarget: 4,
+      canRetreat: true,
+      reinforcementWave: 0,
+      reinforcementInterval: 3,
+      nextReinforcementRound: 3,
+      reinforcementsSpawned: 0,
+      reinforcementPool: isSewers
+        ? [
+            { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro Saqueador' },
+            { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Familiar das Galerias' },
+          ]
+        : [
+            { family: 'campos_prontera', subclass: 'chonchon', label: 'ChonChon Saqueador' },
+            { family: 'campos_prontera', subclass: 'lunatico', label: 'Lunático Emboscador' },
+          ],
+    };
+  }
+
+  if (contract.kind === 'sabotage') {
+    return {
+      contractId: contract.id,
+      kind: 'sabotage',
+      title: contract.title,
+      objectiveText: 'Destrua os 2 Alvos de Sabotagem em até 5 rodadas e evacue pela Zona Segura!',
+      safeZoneTiles,
+      maxRounds: 5,
+      sabotageTargets: [
+        {
+          id: 'sab_1',
+          label: isSewers ? 'Ninhada de Ovos I' : 'Cristal de Seiva I',
+          name: isSewers ? 'Ninhada de Ovos I' : 'Cristal de Seiva I',
+          x: Math.floor(mapSize * 0.65),
+          z: 2,
+          pos: { x: Math.floor(mapSize * 0.65), z: 2 },
+          hp: 28,
+          maxHp: 28,
+          destroyed: false,
+        },
+        {
+          id: 'sab_2',
+          label: isSewers ? 'Ninhada de Ovos II' : 'Cristal de Seiva II',
+          name: isSewers ? 'Ninhada de Ovos II' : 'Cristal de Seiva II',
+          x: Math.floor(mapSize * 0.7),
+          z: mapSize - 3,
+          pos: { x: Math.floor(mapSize * 0.7), z: mapSize - 3 },
+          hp: 28,
+          maxHp: 28,
+          destroyed: false,
+        },
+      ],
+      canRetreat: true,
+      reinforcementWave: 0,
+      reinforcementInterval: 3,
+      nextReinforcementRound: 3,
+      reinforcementsSpawned: 0,
+      reinforcementPool: isSewers
+        ? [{ family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Reforço Besouro' }]
+        : [{ family: 'floresta_pantano', subclass: 'zangao', label: 'Reforço Zangão' }],
+    };
+  }
+
+  if (contract.kind === 'escort') {
+    const exitTiles: GridCoord[] = [
+      { x: mapSize - 1, z: Math.floor(mapSize / 2) - 1 },
+      { x: mapSize - 1, z: Math.floor(mapSize / 2) },
+      { x: mapSize - 1, z: Math.floor(mapSize / 2) + 1 },
+    ];
+    return {
+      contractId: contract.id,
+      kind: 'escort',
+      title: contract.title,
+      objectiveText: 'Proteja os 2 Emissários (avançam 2 caselas/rodada) até a Zona Segura à direita.',
+      safeZoneTiles: exitTiles,
+      escortTotal: 2,
+      escortTotalNpcs: 2,
+      escortEscaped: 0,
+      escortEscapedCount: 0,
+      escortDied: 0,
+      escortDeadCount: 0,
+      canRetreat: false,
+      reinforcementWave: 0,
+      reinforcementInterval: 3,
+      nextReinforcementRound: 3,
+      reinforcementsSpawned: 0,
+      reinforcementPool: [
+        { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Emboscador da Estrada' },
+        { family: 'campos_prontera', subclass: 'rocker', label: 'Rocker Saqueador' },
+      ],
+    };
+  }
+
+  if (contract.kind === 'rescue') {
+    return {
+      contractId: contract.id,
+      kind: 'rescue',
+      title: contract.title,
+      objectiveText: 'Alcance o Batedor Cativo (<= 1 casela) para libertá-lo e leve-o à Zona Segura!',
+      safeZoneTiles,
+      escortTotal: 1,
+      escortTotalNpcs: 1,
+      escortEscaped: 0,
+      escortEscapedCount: 0,
+      escortDied: 0,
+      escortDeadCount: 0,
+      rescueAlarmTriggered: false,
+      canRetreat: true,
+      reinforcementWave: 0,
+      reinforcementInterval: 2,
+      nextReinforcementRound: 2,
+      reinforcementsSpawned: 0,
+      reinforcementPool: isSewers
+        ? [{ family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Guarda de Alerta' }]
+        : [{ family: 'campos_prontera', subclass: 'yoyo', label: 'Batedor de Alerta' }],
+    };
+  }
+
+  if (contract.kind === 'defense') {
+    return {
+      contractId: contract.id,
+      kind: 'defense',
+      title: contract.title,
+      objectiveText: 'Defenda ao menos 1 Caixa de Suprimentos por 4 rodadas contra as ondas!',
+      safeZoneTiles: [],
+      surviveRounds: 4,
+      defenseCrates: [
+        {
+          id: 'crate_1',
+          label: 'Caixa de Suprimentos I',
+          name: 'Caixa de Suprimentos I',
+          x: 2,
+          z: Math.floor(mapSize / 2) - 1,
+          pos: { x: 2, z: Math.floor(mapSize / 2) - 1 },
+          hp: 40,
+          maxHp: 40,
+          destroyed: false,
+        },
+        {
+          id: 'crate_2',
+          label: 'Caixa de Suprimentos II',
+          name: 'Caixa de Suprimentos II',
+          x: 2,
+          z: Math.floor(mapSize / 2) + 1,
+          pos: { x: 2, z: Math.floor(mapSize / 2) + 1 },
+          hp: 40,
+          maxHp: 40,
+          destroyed: false,
+        },
+      ],
+      canRetreat: false,
+      reinforcementWave: 0,
+      nextReinforcementRound: 2,
+      reinforcementPool: [
+        { family: 'floresta_pantano', subclass: 'esporo', label: 'Onda Esporo' },
+        { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Onda Zumbi' },
+      ],
+    };
+  }
+
+  // Arena (1–2 heroes)
+  return {
+    contractId: contract.id,
+    kind: 'arena',
+    title: contract.title,
+    objectiveText: 'Duelo Restrito (1–2 Heróis): Derrote a Dupla de Elites para ganhar Peça de Conjunto Rara!',
+    safeZoneTiles: [],
+    canRetreat: false,
+  };
+}
+
+function buildRedDraftsFromSpecs(
+  specs: ArenaMissionCard['enemies'],
+  hpScaleMult = 1.0,
+): UnitCustomizationDraft[] {
+  return specs.map((spec) => {
+    const d = createDefaultUnitDraft('red', spec.family, spec.label, false);
+    d.monsterSubclass = spec.subclass;
+    d.hpScale = Number(Math.max(0.4, hpScaleMult * (spec.hpScale ?? 1)).toFixed(2));
+    d.damageScale = spec.damageScale ?? 1;
+    d.rdBonus = Math.max(0, spec.rdBonus ?? 0);
+    d.dcBonus = Math.max(0, spec.dcBonus ?? 0);
+    d.isBoss = Boolean(spec.isBoss);
+    d.forcedPos = spec.forcedPos;
+    return d;
+  });
+}
+
+export function buildCampaignNodeCombatContext(
+  run: RunState,
+  nodeId: string,
+): {
+  card: ArenaMissionCard;
+  nodeIndex: number;
+  blueDrafts: UnitCustomizationDraft[];
+  redDrafts: UnitCustomizationDraft[];
+} | null {
+  const synced = syncSquadWithReserve(run);
+  const node = (synced.campaignNodes ?? []).find((n) => n.id === nodeId);
+  if (!node || !node.arenaCard) return null;
+
+  const blueDrafts = synced.squad.filter((h) => !h.exhausted);
+  if (blueDrafts.length === 0) return null;
+
+  const scaledEnemies = scaleEnemiesProportionally(node.arenaCard.enemies, blueDrafts.length, {
+    bossHpPenaltyPct: node.kind === 'boss' ? (synced.sabotageBossHpPenaltyPct ?? 0) : 0,
+    bossEscortReduction: node.kind === 'boss' ? (synced.sabotageEscortReduction ?? 0) : 0,
+  });
+
+  return {
+    card: { ...node.arenaCard, enemies: scaledEnemies },
+    nodeIndex: node.index,
+    blueDrafts,
+    redDrafts: buildRedDraftsFromSpecs(scaledEnemies),
+  };
+}
+
+export function buildSideContractCombatContext(
+  run: RunState,
+  contractId: string,
+): {
+  contract: SideContractState;
+  card: ArenaMissionCard;
+  blueDrafts: UnitCustomizationDraft[];
+  redDrafts: UnitCustomizationDraft[];
+  contractRuntime: CombatContractRuntime;
+} | null {
+  const synced = syncSquadWithReserve(run);
+  const contract = (synced.sideContracts ?? []).find((c) => c.id === contractId);
+  if (!contract || !contract.arenaCard || contract.completed) return null;
+
+  const blueDrafts = synced.squad.filter((h) => !h.exhausted);
+  if (blueDrafts.length < (contract.minDeployed ?? 1)) return null;
+  if (contract.maxDeployed && blueDrafts.length > contract.maxDeployed) return null;
+
+  const scaledEnemies = scaleEnemiesProportionally(contract.arenaCard.enemies, blueDrafts.length, {
+    isArenaContract: contract.kind === 'arena',
+  });
+
+  const isSewers = synced.act1Route === 'prontera_sewers';
+  const contractRuntime = buildInitialContractRuntime(
+    contract,
+    contract.arenaCard.mapSize,
+    isSewers,
+  );
+
+  return {
+    contract,
+    card: { ...contract.arenaCard, enemies: scaledEnemies },
+    blueDrafts,
+    redDrafts: buildRedDraftsFromSpecs(scaledEnemies),
+    contractRuntime,
+  };
+}
+
+export function buildMiniActCombatContext(
+  run: RunState,
+  stage: 1 | 2,
+): {
+  stage: 1 | 2;
+  card: ArenaMissionCard;
+  blueDrafts: UnitCustomizationDraft[];
+  redDrafts: UnitCustomizationDraft[];
+} | null {
+  const synced = syncSquadWithReserve(run);
+  const progress = synced.miniActProgress;
+  if (!progress || progress.status === 'locked' || progress.status === 'completed') return null;
+  if (stage === 1 && progress.status !== 'available') return null;
+  if (stage === 2 && progress.status !== 'between_stages') return null;
+
+  const blueDrafts = synced.squad.filter((h) => !h.exhausted);
+  if (blueDrafts.length === 0) return null;
+
+  const arenas = buildAct1MiniActArenas(progress.routeBranch ?? synced.act1Route ?? 'prontera_woods');
+  const baseCard = stage === 1 ? arenas.stage1 : arenas.stage2;
+  const scaledEnemies = scaleEnemiesProportionally(baseCard.enemies, blueDrafts.length);
+
+  return {
+    stage,
+    card: { ...baseCard, enemies: scaledEnemies },
+    blueDrafts,
+    redDrafts: buildRedDraftsFromSpecs(scaledEnemies),
+  };
+}
+
+export function abortMiniActBetweenStages(run: RunState): RunState {
+  const progress = run.miniActProgress;
+  if (!progress || progress.status !== 'between_stages') return run;
+
+  const next = syncSquadWithReserve({
+    ...run,
+    miniActProgress: {
+      ...progress,
+      status: 'completed',
+    },
+    lastContractSummary: `Mini-Ato encerrado após a Etapa 1: espólio garantido (+${progress.stage1GoldEarned ?? 0} Ouro, +${progress.stage1FragmentsEarned ?? 0} Fragmentos) guardado em segurança.`,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function resolveRoadEventChoice(
+  run: RunState,
+  eventId: string,
+  choiceId: string,
+  meta: MetaProgressState,
+): RunState {
+  const ev = getRoadEventById(eventId);
+  if (!ev) return run;
+  const choice = ev.choices.find((c) => c.id === choiceId);
+  if (!choice) return run;
+
+  const sanctuary = getRelicSanctuaryBonuses(meta);
+  let gold = run.gold + (choice.goldGain ?? 0);
+  let forgeFragments = (run.forgeFragments ?? 0) + (choice.fragmentsGain ?? 0);
+  let potions = run.potions;
+  let antidotes = run.antidotes;
+  let greaterPotions = run.greaterPotions ?? 0;
+  let manaHerbs = run.manaHerbs ?? 0;
+  let elementalOils = run.elementalOils ?? 0;
+  let wardScrolls = run.wardScrolls ?? 0;
+  let itemInstances = [...run.itemInstances];
+  let nextItemUid = run.nextItemUid;
+  let reserveSquad: UnitCustomizationDraft[] = run.reserveSquad.map((h) => ({
+    ...h,
+    backpack: [...(h.backpack ?? [])],
+  }));
+  const deployedIds = [...run.deployedIds];
+  let summary = `${ev.title}: pista registrada no Diário de Rumores (${ev.clue.regionTag}).`;
+
+  const placeConsumable = (cId: ConsumableId, qty: number) => {
+    for (let i = 0; i < qty; i++) {
+      for (const h of reserveSquad) {
+        if (run.workContract?.draftId === h.draftId) continue;
+        const nextBp = addConsumableToBackpack(
+          h.backpack,
+          cId,
+          1,
+          getHeroBaseAttributesForRequirements(h).FOR,
+          itemInstances,
+        );
+        if (nextBp) {
+          h.backpack = nextBp;
+          break;
+        }
+      }
+      if (cId === 'potion') potions += 1;
+      else if (cId === 'greater_potion') greaterPotions += 1;
+      else if (cId === 'mana_herb') manaHerbs += 1;
+      else if (cId === 'antidote') antidotes += 1;
+      else if (cId === 'elemental_oil') elementalOils += 1;
+      else if (cId === 'ward_scroll') wardScrolls += 1;
+    }
+  };
+
+  if (choice.kind === 'recruit_hero') {
+    if (reserveSquad.length < 6) {
+      const rolled = rollRandomAct1Hero(
+        meta,
+        reserveSquad.map((h) => h.label),
+        false,
+      );
+      const pushInst = (slot: EquipmentSlotKey, itemId: string) => {
+        const added = addItemInstance(itemInstances, nextItemUid, slot, itemId);
+        itemInstances = added.instances;
+        nextItemUid = added.nextItemUid;
+        return added.created;
+      };
+      const mhInst =
+        rolled.loadout.mainHand !== 'unarmed_fists'
+          ? pushInst('mainHand', rolled.loadout.mainHand)
+          : null;
+      const ohInst =
+        rolled.loadout.offHand !== 'none' ? pushInst('offHand', rolled.loadout.offHand) : null;
+      const arInst = pushInst('armor', rolled.loadout.armor);
+      const derived = computeDerivedUnitStats(
+        resolveProfessionId(rolled.profession),
+        rolled.race,
+        rolled.loadout,
+        rolled.humanBonusAttrs,
+        rolled.baseAttributesOverride,
+        sanctuary,
+        rolled.skills,
+        rolled.allocatedAttributes,
+      );
+      const recruited: UnitCustomizationDraft = {
+        ...rolled,
+        level: 1,
+        xp: 0,
+        skillPoints: 1,
+        backpack: [],
+        startingHp: Math.max(1, Math.round(derived.maxHp * 0.6)),
+        loadout: {
+          ...rolled.loadout,
+          mainHandUid: mhInst?.uid,
+          offHandUid: ohInst?.uid,
+          armorUid: arInst?.uid,
+        },
+      };
+      reserveSquad.push(recruited);
+      if (deployedIds.length < 6) deployedIds.push(recruited.draftId);
+      summary = `${recruited.label} juntou-se à companhia (Evento de Recrutamento 1 · ferido com 60% PV)! Pista de ${ev.clue.regionTag} anotada.`;
+    } else {
+      forgeFragments += 2;
+      gold += 25;
+      summary = `Companhia já completa (6/6): batedor entregou +25 Ouro e +2 Fragmentos de Forja! Pista de ${ev.clue.regionTag} anotada.`;
+    }
+  } else if (choice.kind === 'supplies' && choice.consumables) {
+    for (const [cKey, qty] of Object.entries(choice.consumables)) {
+      if (qty && qty > 0) {
+        placeConsumable(cKey as ConsumableId, qty);
+      }
+    }
+    summary = `${ev.title}: ${choice.effectHint}. Pista de ${ev.clue.regionTag} anotada no Diário.`;
+  } else if (choice.kind === 'fragments_gold') {
+    summary = `${ev.title}: ${choice.effectHint}. Pista de ${ev.clue.regionTag} anotada no Diário.`;
+  } else if (choice.kind === 'party_recovery') {
+    const hpPct = choice.hpRecoverPct ?? 0.25;
+    const pmPct = choice.pmRecoverPct ?? 0.25;
+    reserveSquad = reserveSquad.map((hero) => {
+      if (run.workContract?.draftId === hero.draftId) return hero;
+      const derived = computeDerivedUnitStats(
+        resolveProfessionId(hero.profession),
+        hero.race,
+        hero.loadout,
+        hero.humanBonusAttrs,
+        hero.baseAttributesOverride,
+        sanctuary,
+        hero.skills,
+        hero.allocatedAttributes,
+      );
+      const curHp = hero.startingHp ?? derived.maxHp;
+      const curPm = hero.startingPm ?? derived.maxPm;
+      const nextHp = Math.min(derived.maxHp, curHp + Math.ceil(derived.maxHp * hpPct));
+      const nextPm = Math.min(derived.maxPm, curPm + Math.ceil(derived.maxPm * pmPct));
+      return {
+        ...hero,
+        exhausted: false,
+        startingHp: nextHp >= derived.maxHp ? undefined : nextHp,
+        startingPm: nextPm >= derived.maxPm ? undefined : nextPm,
+      };
+    });
+    summary = `${ev.title}: grupo revigorado (+${Math.round(hpPct * 100)}% PV / +${Math.round(pmPct * 100)}% PM)! Pista de ${ev.clue.regionTag} anotada.`;
+  } else if (choice.kind === 'tactical_xp') {
+    const xpGain = choice.xpGain ?? 35;
+    reserveSquad = reserveSquad.map((hero) =>
+      run.workContract?.draftId === hero.draftId ? hero : addHeroXpToDraft(hero, xpGain).draft,
+    );
+    summary = `${ev.title}: todo o esquadrão recebeu +${xpGain} XP! Pista de ${ev.clue.regionTag} anotada.`;
+  }
+
+  const prevClues = run.loreClues ?? [];
+  const nextClues = prevClues.some((c) => c.id === ev.clue.id)
+    ? prevClues
+    : [...prevClues, ev.clue];
+  const prevResolved = run.resolvedRoadEventIds ?? [];
+  const nextResolved = prevResolved.includes(eventId)
+    ? prevResolved
+    : [...prevResolved, eventId];
+
+  const next = syncSquadWithReserve({
+    ...run,
+    gold,
+    forgeFragments,
+    potions,
+    antidotes,
+    greaterPotions,
+    manaHerbs,
+    elementalOils,
+    wardScrolls,
+    itemInstances,
+    nextItemUid,
+    reserveSquad,
+    deployedIds,
+    loreClues: nextClues,
+    resolvedRoadEventIds: nextResolved,
+    pendingRoadEventId: null,
+    lastContractSummary: summary,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function finalizeCampaignCombatOutcome(
+  run: RunState,
+  meta: MetaProgressState,
+  blueUnits: CombatUnit[],
+  stats: MatchStats,
+  contractRuntime?: CombatContractRuntime | null,
+): RunState {
+  const target = run.activeCampaignTarget;
+  if (!target) {
+    return finalizeAct1CombatVictory(run, meta, blueUnits, stats);
+  }
+
+  const isNode = target.kind === 'node';
+  const isMiniAct = target.kind === 'mini_act';
+  const miniActStage = isMiniAct ? (run.activeMission?.miniActStage ?? (target.targetId === 'mini_act_stage_2' ? 2 : 1)) : undefined;
+  const node = isNode
+    ? (run.campaignNodes ?? []).find((n) => n.id === target.targetId)
+    : undefined;
+  const contract = !isNode && !isMiniAct
+    ? (run.sideContracts ?? []).find((c) => c.id === target.targetId)
+    : undefined;
+  const miniActArenas = isMiniAct
+    ? buildAct1MiniActArenas(run.miniActProgress?.routeBranch ?? run.act1Route ?? 'prontera_woods')
+    : undefined;
+  const card =
+    node?.arenaCard ??
+    contract?.arenaCard ??
+    (miniActStage === 2 ? miniActArenas?.stage2 : miniActArenas?.stage1);
+  if (!card) return run;
+
+  const xpSummaries: RunXpGainSummary[] = [];
+  const scholarXpMult = (meta.buildings.scholarGarden ?? 0) >= 2 ? 1.2 : 1.0;
+  const baseArenaXp =
+    node?.kind === 'boss'
+      ? 75
+      : miniActStage === 2
+        ? 62
+        : node?.kind === 'elite' || contract?.kind === 'arena' || contract?.kind === 'defense'
+          ? 55
+          : miniActStage === 1
+            ? 38
+            : 40;
+  const sanctuary = getRelicSanctuaryBonuses(meta);
+
+  const findUnitForDraft = (draft: UnitCustomizationDraft) =>
+    blueUnits.find((u) => !u.isEscortNpc && (u.draftId === draft.draftId || u.name === draft.label));
+
+  const findSummaryForUnit = (unit: CombatUnit) => {
+    if (!stats.unitSummaries) return undefined;
+    return (
+      stats.unitSummaries[unit.id] ??
+      Object.values(stats.unitSummaries).find(
+        (s) =>
+          s.team === 'blue' &&
+          ((unit.draftId && s.draftId === unit.draftId) || s.name === unit.name),
+      )
+    );
+  };
+
+  const participatingEntries = run.reserveSquad
+    .map((draft) => {
+      const unit = findUnitForDraft(draft);
+      return unit ? { draftId: draft.draftId, summary: findSummaryForUnit(unit) } : null;
+    })
+    .filter((e): e is NonNullable<typeof e> => e !== null);
+
+  const roomXpBudget = baseArenaXp * Math.max(1, participatingEntries.length);
+  const xpAllocations = distributeCombatXpPool(roomXpBudget, participatingEntries);
+
+  const POST_COMBAT_HP_RECOVERY_PCT = 0.3;
+  const POST_COMBAT_PM_RECOVERY_PCT = 0.6;
+  let roomXpEarnedSum = 0;
+
+  let updatedReserve: UnitCustomizationDraft[] = run.reserveSquad.map((draft) => {
+    const unit = findUnitForDraft(draft);
+    if (!unit) {
+      if (run.workContract?.draftId === draft.draftId) return draft;
+      const reserveDerived = computeDerivedUnitStats(
+        resolveProfessionId(draft.profession),
+        draft.race,
+        draft.loadout,
+        draft.humanBonusAttrs,
+        draft.baseAttributesOverride,
+        sanctuary,
+        draft.skills,
+        draft.allocatedAttributes,
+      );
+      const curHp = draft.startingHp ?? reserveDerived.maxHp;
+      const curPm = draft.startingPm ?? reserveDerived.maxPm;
+      const recoveredHp = draft.exhausted
+        ? curHp
+        : Math.min(
+            reserveDerived.maxHp,
+            curHp + Math.ceil(reserveDerived.maxHp * POST_COMBAT_HP_RECOVERY_PCT),
+          );
+      const recoveredPm = Math.min(
+        reserveDerived.maxPm,
+        curPm + Math.ceil(reserveDerived.maxPm * POST_COMBAT_PM_RECOVERY_PCT),
+      );
+      return {
+        ...draft,
+        startingHp: recoveredHp >= reserveDerived.maxHp ? undefined : recoveredHp,
+        startingPm: recoveredPm >= reserveDerived.maxPm ? undefined : recoveredPm,
+      };
+    }
+
+    const alloc = xpAllocations[draft.draftId];
+    const mult = scholarXpMult * (draft.xpBonusMult ?? 1.0);
+    const baseEarned = alloc ? alloc.totalXp : baseArenaXp;
+    const xpEarned = Math.round(baseEarned * mult);
+    roomXpEarnedSum += xpEarned;
+    const xpRes = addHeroXpToDraft(draft, xpEarned);
+
+    xpSummaries.push({
+      draftId: draft.draftId,
+      unitName: draft.label,
+      xpAdded: xpEarned,
+      prevLevel: xpRes.prevLevel,
+      newLevel: xpRes.newLevel,
+      skillPointsGained: xpRes.skillPointsGained,
+      currentXp: xpRes.draft.xp,
+      nextLevelXp: getXpForNextHeroLevel(xpRes.newLevel),
+      impactScore: alloc?.impactScore,
+      impactPct: alloc?.impactPct,
+    });
+
+    const derived = computeDerivedUnitStats(
+      resolveProfessionId(xpRes.draft.profession),
+      xpRes.draft.race,
+      xpRes.draft.loadout,
+      xpRes.draft.humanBonusAttrs,
+      xpRes.draft.baseAttributesOverride,
+      sanctuary,
+      xpRes.draft.skills,
+      xpRes.draft.allocatedAttributes,
+    );
+    const syncedBackpack = stripCargoFromBackpack(unit.backpack ?? draft.backpack);
+    const recoveredPm = Math.min(
+      derived.maxPm,
+      Math.max(0, unit.pm) + Math.ceil(derived.maxPm * POST_COMBAT_PM_RECOVERY_PCT),
+    );
+    if (!unit.alive) {
+      return {
+        ...xpRes.draft,
+        backpack: syncedBackpack,
+        exhausted: true,
+        startingHp: 1,
+        startingPm: recoveredPm >= derived.maxPm ? undefined : recoveredPm,
+      };
+    }
+    const recoveredHp = Math.min(
+      derived.maxHp,
+      Math.max(1, unit.hp) + Math.ceil(derived.maxHp * POST_COMBAT_HP_RECOVERY_PCT),
+    );
+    return {
+      ...xpRes.draft,
+      backpack: syncedBackpack,
+      exhausted: false,
+      startingHp: recoveredHp >= derived.maxHp ? undefined : recoveredHp,
+      startingPm: recoveredPm >= derived.maxPm ? undefined : recoveredPm,
+    };
+  });
+
+  const avgHeroXpEarned = Math.round(roomXpEarnedSum / Math.max(1, participatingEntries.length));
+  const nextActXpTotal = (run.actXpEarnedTotal ?? 0) + avgHeroXpEarned;
+
+  const secondaryDone = evaluateSecondaryChallenge(card, stats);
+  const secondaryGold = secondaryDone ? card.secondaryGoldBonus : 0;
+  let totalGoldEarned = card.guaranteedGold + secondaryGold;
+  const goldSpentInBattle = stats.goldSpentInCombat ?? 0;
+
+  let nextInstances = [...run.itemInstances];
+  let nextItemUid = run.nextItemUid;
+  const nextDeployedIds = [...run.deployedIds];
+  let forgeFragmentsEarned =
+    node?.kind === 'boss'
+      ? 4
+      : miniActStage === 2
+        ? 3
+        : node?.kind === 'elite' || miniActStage === 1
+          ? 2
+          : 1;
+  let bonusPotions = 0;
+  let bonusAntidotes = 0;
+  let bonusGreaterPotions = 0;
+  let bonusManaHerbs = 0;
+  let bonusElementalOils = 0;
+  let bonusWardScrolls = 0;
+  let sabotageBossHpPenaltyPct = run.sabotageBossHpPenaltyPct ?? 0;
+  let sabotageEscortReduction = run.sabotageEscortReduction ?? 0;
+  let lastContractSummary: string | null = null;
+  let rescuedHero: UnitCustomizationDraft | null = null;
+  let nextMiniActProgress = run.miniActProgress ? { ...run.miniActProgress } : null;
+
+  const pushInst = (slot: EquipmentSlotKey, itemId: string, forceRare = false) => {
+    const rarity = forceRare ? 'rare' : rollItemRarity(1, Boolean(node?.kind === 'boss' || miniActStage === 2));
+    const rBonus = rollRarityBonuses(rarity, slot, itemId);
+    const added = addItemInstance(nextInstances, nextItemUid, slot, itemId, {
+      rarity,
+      ...rBonus,
+    });
+    nextInstances = added.instances;
+    nextItemUid = added.nextItemUid;
+    return added.created;
+  };
+
+  const awardConsumableToBackpacks = (cId: ConsumableId, qty: number) => {
+    for (let i = 0; i < qty; i++) {
+      for (const h of updatedReserve) {
+        if (run.workContract?.draftId === h.draftId) continue;
+        const bp = addConsumableToBackpack(
+          h.backpack,
+          cId,
+          1,
+          getHeroBaseAttributesForRequirements(h).FOR,
+          nextInstances,
+        );
+        if (bp) {
+          h.backpack = bp;
+          break;
+        }
+      }
+    }
+  };
+
+  // Mini-Act Stages 1 & 2
+  if (isMiniAct && miniActStage === 1) {
+    nextMiniActProgress = {
+      status: 'between_stages',
+      stage1Cleared: true,
+      stage2Cleared: false,
+      routeBranch: run.miniActProgress?.routeBranch ?? run.act1Route ?? 'prontera_woods',
+      stage1GoldEarned: totalGoldEarned,
+      stage1FragmentsEarned: forgeFragmentsEarned,
+    };
+    lastContractSummary = `Mini-Ato Etapa 1 vencida (+${totalGoldEarned} Ouro, +${forgeFragmentsEarned} Fragmentos · +30% PV / +60% PM)! Decida no Quadro: Enfrentar o Mini-Chefe (Etapa 2) ou Encerrar com o Espólio.`;
+  } else if (isMiniAct && miniActStage === 2) {
+    const pickedSet = pickRandom(ALL_SET_ITEMS);
+    const created = pushInst(pickedSet.slot, pickedSet.itemId, true);
+    nextMiniActProgress = {
+      status: 'completed',
+      stage1Cleared: true,
+      stage2Cleared: true,
+      routeBranch: run.miniActProgress?.routeBranch ?? run.act1Route ?? 'prontera_woods',
+      stage1GoldEarned: run.miniActProgress?.stage1GoldEarned,
+      stage1FragmentsEarned: run.miniActProgress?.stage1FragmentsEarned,
+    };
+    lastContractSummary = `Mini-Chefe derrotado! Mini-Ato concluído: Peça Rara de Conjunto garantida (${created ? formatItemInstanceLabel(created) : pickedSet.itemId}), +${forgeFragmentsEarned} Fragmentos e +${totalGoldEarned} Ouro!`;
+  }
+
+  // Side Contract Specific Rewards
+  if (contract) {
+    if (contract.kind === 'extraction') {
+      const extracted = Math.max(1, contractRuntime?.cargoExtracted ?? 1);
+      forgeFragmentsEarned = extracted * 2 + 1;
+      totalGoldEarned = extracted * 20 + secondaryGold;
+      lastContractSummary = `Extração concluída (${extracted}/${contractRuntime?.cargoTarget ?? 4} pacotes): +${forgeFragmentsEarned} Fragmentos de Forja e +${totalGoldEarned} Ouro!`;
+    } else if (contract.kind === 'sabotage') {
+      sabotageBossHpPenaltyPct += contract.sabotageBossHpPenaltyPct ?? 15;
+      sabotageEscortReduction += contract.sabotageEscortReduction ?? 1;
+      forgeFragmentsEarned = 2;
+      lastContractSummary = `Sabotagem bem-sucedida! Chefe do Ato 1 enfraquecido (-${sabotageBossHpPenaltyPct}% PV e -${sabotageEscortReduction} escolta).`;
+    } else if (contract.kind === 'escort') {
+      const survivors = contractRuntime?.escortEscapedCount ?? 1;
+      if (survivors >= 2) {
+        totalGoldEarned = 85 + secondaryGold;
+        forgeFragmentsEarned = 3;
+        const hm = pushInst('helmet', pickRandom(ALL_HELMETS));
+        lastContractSummary = `Escolta perfeita (2/2 Emissários salvos): +${totalGoldEarned} Ouro, +3 Fragmentos e ${hm ? formatItemInstanceLabel(hm) : 'Capacete'}!`;
+      } else {
+        totalGoldEarned = 45;
+        forgeFragmentsEarned = 1;
+        lastContractSummary = `Escolta parcial (1/2 Emissário salvo): +45 Ouro e +1 Fragmento de Forja.`;
+      }
+    } else if (contract.kind === 'rescue') {
+      totalGoldEarned = 60 + secondaryGold;
+      forgeFragmentsEarned = 2;
+      const hm = pushInst('helmet', pickRandom(ALL_HELMETS));
+      lastContractSummary = `Batedor resgatado com sucesso! +${totalGoldEarned} Ouro, +2 Fragmentos e ${hm ? formatItemInstanceLabel(hm) : 'Equipamento'}!`;
+    } else if (contract.kind === 'defense') {
+      bonusPotions = 1;
+      bonusGreaterPotions = 1;
+      bonusManaHerbs = 1;
+      bonusAntidotes = 1;
+      bonusElementalOils = 1;
+      bonusWardScrolls = 1;
+      forgeFragmentsEarned = 2;
+      awardConsumableToBackpacks('greater_potion', 1);
+      awardConsumableToBackpacks('mana_herb', 1);
+      awardConsumableToBackpacks('elemental_oil', 1);
+      awardConsumableToBackpacks('ward_scroll', 1);
+      awardConsumableToBackpacks('potion', 1);
+      awardConsumableToBackpacks('antidote', 1);
+      lastContractSummary = `Última Barricada resistiu às 4 rodadas! +1 Poção Superior, +1 Erva Azul, +1 Óleo Elemental, +1 Perg. Barreira, +1 Poção, +1 Antídoto e +2 Fragmentos!`;
+    } else if (contract.kind === 'arena') {
+      const pickedSet = pickRandom(ALL_SET_ITEMS);
+      const created = pushInst(pickedSet.slot, pickedSet.itemId, true);
+      forgeFragmentsEarned = 2;
+      lastContractSummary = `Prova de Campeão vencida! Peça de Conjunto Rara garantida: ${created ? formatItemInstanceLabel(created) : pickedSet.itemId}!`;
+    }
+  }
+
+  // Rescue hero on Node 6 (if roster < 6)
+  if (card.rescueHeroReward && updatedReserve.length < 6) {
+    const rolled = rollRandomAct1Hero(
+      meta,
+      updatedReserve.map((h) => h.label),
+      true,
+    );
+    const mhInst =
+      rolled.loadout.mainHand !== 'unarmed_fists'
+        ? pushInst('mainHand', rolled.loadout.mainHand)
+        : null;
+    const ohInst =
+      rolled.loadout.offHand !== 'none' ? pushInst('offHand', rolled.loadout.offHand) : null;
+    const arInst = pushInst('armor', rolled.loadout.armor);
+    rescuedHero = {
+      ...rolled,
+      backpack: [],
+      loadout: {
+        ...rolled.loadout,
+        mainHandUid: mhInst?.uid,
+        offHandUid: ohInst?.uid,
+        armorUid: arInst?.uid,
+      },
+    };
+    updatedReserve.push(rescuedHero);
+    if (nextDeployedIds.length < 6) {
+      nextDeployedIds.push(rescuedHero.draftId);
+    }
+  }
+
+  const nextNodes = (run.campaignNodes ?? []).map((n) =>
+    node && n.id === node.id ? { ...n, completed: true } : n,
+  );
+  const nextContracts = (run.sideContracts ?? []).map((c) =>
+    contract && c.id === contract.id ? { ...c, completed: true } : c,
+  );
+
+  // Trigger Act 1 Road Lore Events after Nodes 1, 3, and 5
+  let pendingRoadEventId = run.pendingRoadEventId ?? null;
+  if (node) {
+    const roadEv = getRoadEventAfterNode(node.index);
+    if (roadEv && !(run.resolvedRoadEventIds ?? []).includes(roadEv.id)) {
+      pendingRoadEventId = roadEv.id;
+    }
+  }
+
+  // Unlock Mini-Act upon reaching/clearing Node 6 (or clearing Boss if somehow not initialized)
+  if ((node && (node.index >= 6 || node.kind === 'boss')) && !nextMiniActProgress) {
+    nextMiniActProgress = {
+      status: 'available',
+      stage1Cleared: false,
+      stage2Cleared: false,
+      routeBranch: run.act1Route ?? 'prontera_woods',
+    };
+  }
+
+  const act1BossCleared = Boolean(node && node.kind === 'boss');
+  let nextWorkContract = run.workContract ?? null;
+  let workReturnBonusGold = 0;
+  let workReturnBonusFrags = 0;
+
+  if (act1BossCleared && nextWorkContract) {
+    const workerId = nextWorkContract.draftId;
+    const workerXp = Math.max(80, Math.round(nextActXpTotal * 0.8));
+    workReturnBonusGold = nextWorkContract.expectedGold;
+    workReturnBonusFrags = nextWorkContract.expectedForgeFragments;
+    updatedReserve = updatedReserve.map((h) =>
+      h.draftId === workerId ? addHeroXpToDraft(h, workerXp).draft : h,
+    );
+    lastContractSummary = `Ato 1 Concluído & Checkpoint do Ato 2 (Glastheim) gravado! ${nextWorkContract.heroLabel} retornou do Contrato de Trabalho trazendo +${workReturnBonusGold} Ouro, +${workReturnBonusFrags} Fragmentos e +${workerXp} XP!`;
+    nextWorkContract = null;
+  } else if (act1BossCleared) {
+    lastContractSummary =
+      'Chefe do Ato 1 derrotado! Checkpoint do Ato 2 (Glastheim) gravado e Baú Espiritual reaberto na Base de Prontera.';
+  }
+
+  const nextAct1Stats = {
+    arenasCompleted: run.act1Stats.arenasCompleted + 1,
+    bossesDefeated: run.act1Stats.bossesDefeated + (act1BossCleared ? 1 : 0),
+    secondaryChallengesCompleted:
+      run.act1Stats.secondaryChallengesCompleted + (secondaryDone ? 1 : 0),
+    gloryAwarded: 0,
+    gloryClaimed: run.act1Stats.gloryClaimed,
+  };
+  nextAct1Stats.gloryAwarded = calculateGloryShardsFromStats(nextAct1Stats);
+
+  const rewardChoices: RunRewardOption[] = [];
+  if (!act1BossCleared && !(isMiniAct && miniActStage === 1)) {
+    const opt1 = pickRandomLootReward(
+      run,
+      [],
+      Boolean(node?.kind === 'elite' || miniActStage === 2),
+      card.districtId,
+      false,
+    );
+    const opt2 = pickRandomLootReward(run, [opt1.kind], false, card.districtId, false);
+    const opt3: RunRewardOption = {
+      id: `rw_frag_cache_${Date.now().toString(36)}`,
+      kind: 'forge_fragment',
+      title: 'Reserva de 2 Fragmentos de Forja',
+      subtitle: 'Acumule fragmentos para refinar equipamentos no Ferreiro (sem risco de quebra).',
+      quantity: 2,
+    };
+    rewardChoices.push(opt1, opt2, opt3);
+  }
+
+  const nextNodeIdx = node
+    ? Math.min(8, Math.max(run.currentNodeIndex ?? 1, node.index + 1))
+    : run.currentNodeIndex ?? 1;
+
+  let nextRun = syncSquadWithReserve({
+    ...run,
+    active: true,
+    inActActive: act1BossCleared ? false : run.inActActive ?? true,
+    currentAct: act1BossCleared ? 2 : run.currentAct ?? 1,
+    currentNodeIndex: nextNodeIdx,
+    act2CheckpointUnlocked: run.act2CheckpointUnlocked || act1BossCleared,
+    campaignNodes: nextNodes,
+    sideContracts: nextContracts,
+    miniActProgress: nextMiniActProgress,
+    pendingRoadEventId,
+    workContract: nextWorkContract,
+    sabotageBossHpPenaltyPct,
+    sabotageEscortReduction,
+    actXpEarnedTotal: nextActXpTotal,
+    gold: Math.max(0, run.gold - goldSpentInBattle + totalGoldEarned + workReturnBonusGold),
+    lastGoldEarned: totalGoldEarned + workReturnBonusGold,
+    potions: run.potions + bonusPotions,
+    antidotes: run.antidotes + bonusAntidotes,
+    greaterPotions: (run.greaterPotions ?? 0) + bonusGreaterPotions,
+    manaHerbs: (run.manaHerbs ?? 0) + bonusManaHerbs,
+    elementalOils: (run.elementalOils ?? 0) + bonusElementalOils,
+    wardScrolls: (run.wardScrolls ?? 0) + bonusWardScrolls,
+    forgeFragments: (run.forgeFragments ?? 0) + forgeFragmentsEarned + workReturnBonusFrags,
+    lastForgeFragmentsEarned: forgeFragmentsEarned + workReturnBonusFrags,
+    lastRefineResult: null,
+    nextItemUid,
+    itemInstances: nextInstances,
+    reserveSquad: updatedReserve,
+    deployedIds: nextDeployedIds,
+    lastXpGains: xpSummaries,
+    rewardChoices,
+    lastRescuedHero: rescuedHero,
+    lastSecondaryCompleted: secondaryDone,
+    lastSecondaryBonusGold: secondaryGold,
+    lastMissionName: card.name,
+    lastContractSummary,
+    awaitingReward: rewardChoices.length > 0,
+    completedRun: false,
+    failedRun: false,
+    activeMission: undefined,
+    activeCampaignTarget: undefined,
+    act1Stats: nextAct1Stats,
+  });
+
+  if (act1BossCleared) {
+    nextRun = {
+      ...nextRun,
+      actCheckpoint: buildActCheckpointSnapshot(
+        nextRun,
+        2,
+        'Checkpoint do Ato 2 · Geffen / Glastheim (Ato 1 Concluído)',
+      ),
+    };
+  }
+
+  saveRunState(nextRun);
+  return nextRun;
 }

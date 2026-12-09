@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { BarChart3, Shield, Skull, Swords } from 'lucide-react';
-import { APTITUDE_DEFINITIONS } from '../game/proficiencies';
+import { PROFESSION_DEFINITIONS } from '../game/professions';
 import { RACE_DEFINITIONS } from '../game/races';
 import { MatchStats, UnitCombatSummary } from '../game/types';
 
@@ -108,8 +108,9 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
           </thead>
           <tbody className="divide-y divide-[#291e14]">
             {visibleRows.map((row) => {
-              const roleText = row.aptitude
-                ? APTITUDE_DEFINITIONS[row.aptitude].name
+              const prof = row.profession;
+              const roleText = prof && PROFESSION_DEFINITIONS[prof]
+                ? PROFESSION_DEFINITIONS[prof].name
                 : RACE_DEFINITIONS[row.race]?.name ?? row.unitClass;
               return (
                 <tr

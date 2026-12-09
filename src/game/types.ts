@@ -1,4 +1,11 @@
-export type MapSize = 9 | 14;
+export type MapSize = number;
+
+export type MapSizePreset = 'procedural' | 9 | 14;
+
+export interface MapDimensions {
+  width: number;
+  height: number;
+}
 
 export type ArenaDensityType = 'open' | 'tactical' | 'mixed' | 'closed';
 
@@ -8,29 +15,50 @@ export type Team = 'blue' | 'red';
 
 export type PlayableClassId = 'combatant';
 
-export type AptitudeId = 'vanguard' | 'scout' | 'sorcerer' | 'priest' | 'balanced';
+export type ProfessionId =
+  | 'swordsman'
+  | 'archer'
+  | 'thief'
+  | 'gunslinger'
+  | 'mage'
+  | 'merchant'
+  | 'acolyte'
+  | 'taekwon';
 
-export type ProficiencyCategoryId =
-  | 'light_blades'
-  | 'medium_blades'
-  | 'heavy_blades'
-  | 'polearms_blunt'
-  | 'ranged_weapons'
-  | 'elemental_arcana'
-  | 'esoteric_channeling'
-  | 'shield_protection';
+export type WeaponCategory =
+  | 'unarmed'
+  | 'dagger_1h'
+  | 'sword_1h'
+  | 'sword_2h'
+  | 'spear_1h'
+  | 'spear_2h'
+  | 'axe_1h'
+  | 'axe_2h'
+  | 'mace_1h'
+  | 'hammer_2h'
+  | 'longbow_2h'
+  | 'crossbow_1h'
+  | 'pistol_1h'
+  | 'rifle_2h'
+  | 'wand_1h'
+  | 'staff_2h'
+  | 'holy_symbol_1h';
 
-export type ProficiencyBranch = 'A' | 'B';
-
-export interface ProficiencyProgress {
-  level: 1 | 2 | 3 | 4 | 5;
-  xp: number;
-  branch?: ProficiencyBranch;
-}
-
-export type ProficiencyMap = Partial<Record<ProficiencyCategoryId, ProficiencyProgress>>;
+export type OffHandCategory =
+  | 'none'
+  | 'shield'
+  | 'dagger'
+  | 'sword'
+  | 'axe'
+  | 'pistol'
+  | 'tome'
+  | 'wand';
 
 export type MonsterFamilyId =
+  | 'campos_prontera'
+  | 'esgotos_catacumbas'
+  | 'floresta_pantano'
+  | 'deserto_savana'
   | 'goblin'
   | 'orc_monster'
   | 'skeleton'
@@ -44,7 +72,50 @@ export type MonsterFamilyId =
 
 export type UnitClassId = PlayableClassId | MonsterFamilyId;
 
+export type MonsterAiProfile =
+  | 'pack_cautious'
+  | 'territorial'
+  | 'static_incubator'
+  | 'aggressive'
+  | 'flanker'
+  | 'sentinel'
+  | 'aerial_predator'
+  | 'shock_provoker';
+
 export type MonsterSubclassId =
+  | 'poring'
+  | 'fabre'
+  | 'pupa'
+  | 'drops'
+  | 'picky'
+  | 'chonchon'
+  | 'lunatico'
+  | 'ovo_besouro_ladrao'
+  | 'besouro_ladrao'
+  | 'besouro_ladrao_femea'
+  | 'familiar'
+  | 'salgueiro'
+  | 'sapo_rodda'
+  | 'condor'
+  | 'filhote_lobo_deserto'
+  | 'rocker'
+  | 'zangao'
+  | 'esqueleto_bestiario'
+  // Bestiário Nv 12–20 (14 novos monstros)
+  | 'mandragora'
+  | 'poporing'
+  | 'rabo_de_verme'
+  | 'zumbi'
+  | 'jiboia'
+  | 'creamy'
+  | 'esporo'
+  | 'andre'
+  | 'muka'
+  | 'besouro_chifre'
+  | 'esporo_venenoso'
+  | 'pecopeco'
+  | 'yoyo'
+  | 'salgueiro_anciao'
   | 'goblin_salteador'
   | 'goblin_furtivo'
   | 'goblin_piromaniaco'
@@ -95,62 +166,181 @@ export type ElementType =
 
 export type WeatherType = 'clear' | 'fog' | 'darkness' | 'blizzard' | 'cave' | 'storm' | 'sunny';
 
+export type ItemRarity = 'normal' | 'rare' | 'epic';
+
+export type RarePassiveBonus = 'flee_1' | 'dc_1' | 'hp_6';
+
+export type EpicTriggerBonus =
+  | 'bleed_20'
+  | 'burn_20'
+  | 'pm_discount_1'
+  | 'range_1'
+  | 'move_1';
+
+export type EquipmentSetId =
+  | 'iron_guard'
+  | 'unyielding_bastion'
+  | 'sylvan_tracker'
+  | 'steppe_sharpshooter'
+  | 'spectral_thief'
+  | 'wind_dancer'
+  | 'elemental_scholar'
+  | 'primordial_spark'
+  | 'radiant_devotion'
+  | 'blessed_shepherd'
+  | 'frontier_duel'
+  | 'trench_regiment';
+
 export type ArmorId =
-  | 'tunic_apprentice'
-  | 'scout_garb'
-  | 'studded_leather'
-  | 'chainmail'
-  | 'bronze_plate';
+  // Equipamentos Iniciais de Aprendiz (4)
+  | 'apprentice_heavy_armor'
+  | 'apprentice_medium_armor'
+  | 'apprentice_jerkin'
+  | 'apprentice_tunic'
+  | 'iron_plate_armor'
+  | 'iron_thorns_armor'
+  | 'bastion_anti_projectile'
+  | 'riveted_chainmail'
+  | 'thermal_brigandine'
+  | 'runic_vitality_jerkin'
+  | 'reptile_leather_garb'
+  | 'howling_wind_cloak'
+  | 'barbed_thief_jacket'
+  | 'ethereal_weaver_tunic'
+  | 'sacred_channeler_habit'
+  // Set Armors (10)
+  | 'forged_steel_cuirass'
+  | 'deerskin_jerkin'
+  | 'steppe_camouflage_cloak'
+  | 'black_canvas_vest'
+  | 'zephyr_acrobat_garb'
+  | 'silver_thread_tunic'
+  | 'lesser_pyromancer_habit'
+  | 'pure_linen_vestment'
+  | 'riveted_reinforced_jacket';
 
 export type MainHandId =
-  | 'steel_dagger'
-  | 'venom_stiletto'
-  | 'short_sword'
-  | 'bastard_sword'
-  | 'steel_greatsword'
-  | 'executioner_blade'
-  | 'war_axe'
-  | 'morningstar'
-  | 'war_hammer'
-  | 'recurve_bow'
-  | 'heavy_crossbow'
-  | 'flintlock_pistol'
+  | 'unarmed_fists'
+  // Armas Iniciais de Aprendiz (13)
+  | 'apprentice_sword_1h'
+  | 'apprentice_greatsword_2h'
+  | 'apprentice_dagger'
+  | 'apprentice_axe_1h'
+  | 'apprentice_axe_2h'
+  | 'apprentice_mace_1h'
+  | 'apprentice_bow'
+  | 'apprentice_crossbow'
+  | 'apprentice_pistol'
+  | 'apprentice_rifle'
+  | 'apprentice_staff'
+  | 'apprentice_wand'
+  | 'apprentice_holy_symbol'
+  // 3.1 Lâminas 1M (Espadas)
+  | 'gladius_militar'
+  | 'trench_broadsword'
+  | 'piercing_rapier'
+  | 'executioner_sabre'
+  | 'volcanic_blade'
+  | 'eternal_frost_sword'
+  // 3.2 Lâminas 2M (Montantes e Grandes Espadas)
+  | 'heavy_steel_greatsword'
+  | 'wide_claymore'
+  | 'barbed_zweihander'
+  | 'seismic_greatsword'
+  // 3.3 Lâminas Curtas (Adagas)
+  | 'pungent_stiletto'
+  | 'crypt_poison_dagger'
+  | 'wind_paralyzing_dagger'
+  | 'dueling_main_gauche'
+  // 3.4 Armas de Impacto e Contusão
+  | 'lead_mace'
+  | 'heavy_war_hammer'
+  | 'crescent_battle_axe_1h'
+  | 'crescent_battle_axe_2h'
+  | 'radiant_liturgical_mace'
+  // 3.5 Armas de Disparo e Pólvora
+  | 'sylvan_longbow'
+  | 'ashen_fire_bow'
+  | 'heavy_hook_crossbow'
+  | 'double_flintlock_pistol'
+  | 'armor_piercing_rifle'
+  // Focos Mágicos e Litúrgicos (Mago / Noviço)
   | 'elemental_wand'
   | 'arcane_staff'
   | 'storm_staff'
+  | 'sacred_staff'
   | 'sacred_relic'
-  | 'profane_symbol';
+  | 'profane_symbol'
+  // Set Weapons (12)
+  | 'garrison_longsword'
+  | 'fortified_vanguard_mace'
+  | 'yew_composite_bow'
+  | 'notched_heavy_crossbow'
+  | 'double_edged_dagger'
+  | 'silk_wrapped_gauntlets'
+  | 'ash_runic_staff'
+  | 'vulcanized_crystal_wand'
+  | 'sacred_battle_mace'
+  | 'providence_crozier'
+  | 'reinforced_revolver_pistol'
+  | 'rifled_infantry_carbine';
 
 export type OffHandId =
   | 'none'
-  | 'wooden_shield'
-  | 'tower_shield'
+  // Secundárias Iniciais de Aprendiz (4)
+  | 'apprentice_shield'
+  | 'apprentice_offhand_dagger'
+  | 'apprentice_offhand_pistol'
+  | 'apprentice_tome'
   | 'buckler'
+  | 'tower_shield'
+  | 'silver_mirror_shield'
   | 'mystic_tome'
   | 'profane_censer'
   | 'parrying_dagger'
   | 'offhand_sword'
   | 'offhand_axe'
   | 'offhand_pistol'
-  | 'offhand_wand';
+  | 'offhand_wand'
+  // Set Shield (1)
+  | 'reinforced_tower_shield';
 
 export type RingId =
   | 'none'
-  | 'ring_vitality'
-  | 'ring_focus'
-  | 'ring_reflexes'
-  | 'ring_precision'
-  | 'ring_bruteforce';
+  | 'ring_centurion_iron'
+  | 'ring_night_stealth'
+  | 'ring_sharpshooter'
+  | 'ring_merchant_seal'
+  // Set Rings (6)
+  | 'ring_centurion_set'
+  | 'ring_perfect_aim'
+  | 'ring_stealth_set'
+  | 'ring_igneous_seal'
+  | 'ring_restorative_grace'
+  | 'ring_calibrated_trigger';
 
 export type AmuletId =
   | 'none'
-  | 'amulet_arcane_ward'
-  | 'pendant_readiness'
-  | 'collar_firmness'
-  | 'amulet_fire'
-  | 'amulet_water'
-  | 'amulet_wind'
-  | 'amulet_earth';
+  | 'amulet_clear_mind'
+  | 'amulet_blessed_rosary'
+  | 'amulet_hawk_eye'
+  | 'amulet_rustic_vigor'
+  // Set Amulets (6)
+  | 'amulet_living_rock'
+  | 'amulet_raptor_eye'
+  | 'amulet_whirlwind'
+  | 'amulet_clear_mind_set'
+  | 'gilded_oak_rosary'
+  | 'treated_leather_bandolier';
+
+export type HelmetId =
+  | 'none'
+  | 'simple_iron_helm'
+  | 'closed_guard_helm'
+  | 'hunter_hood'
+  | 'scout_mask'
+  | 'apprentice_tiara'
+  | 'ritual_crown';
 
 export interface PrimaryAttributes {
   FOR: number;
@@ -162,14 +352,111 @@ export interface PrimaryAttributes {
 
 export type AttributeKey = keyof PrimaryAttributes;
 
+export interface EquipmentRequirements {
+  minLevel: number;
+  /** All specified attributes must be >= threshold */
+  attrs?: Partial<Record<AttributeKey, number>>;
+  /** At least one of the specified attributes must be >= threshold (e.g., AGI 2 or DEX 2) */
+  anyAttr?: Partial<Record<AttributeKey, number>>;
+}
+
+export type EquipmentSlotKey = 'mainHand' | 'offHand' | 'armor' | 'helmet' | 'ring' | 'amulet';
+
+export type RefineMaterialId = 'oridecon' | 'elunium';
+
+export interface HeroBackpackEntry {
+  id: string;
+  kind: 'consumable' | 'item' | 'cargo';
+  consumableId?: ConsumableId;
+  quantity?: number;
+  itemUid?: number;
+  cargoId?: string;
+  cargoLabel?: string;
+}
+
+export interface OwnedItemInstance {
+  uid: number;
+  slot: EquipmentSlotKey;
+  itemId: string;
+  rarity?: ItemRarity;
+  rarePassive?: RarePassiveBonus;
+  epicTrigger?: EpicTriggerBonus;
+  refineLevel: number;
+  imbuedElement?: ElementType;
+}
+
+export interface RefineAttemptResult {
+  success: boolean;
+  uid: number;
+  itemLabel: string;
+  prevLevel: number;
+  nextLevel: number;
+  chancePct: number;
+  roll: number;
+  material: RefineMaterialId;
+  cost: number;
+}
+
 export interface UnitLoadout {
   armor: ArmorId;
+  armorUid?: number;
+  armorRefine?: number;
+  armorRarity?: ItemRarity;
+  armorRarePassive?: RarePassiveBonus;
+  armorEpicTrigger?: EpicTriggerBonus;
   armorElement?: ElementType;
+  helmet?: HelmetId;
+  helmetUid?: number;
+  helmetRefine?: number;
+  helmetRarity?: ItemRarity;
+  helmetRarePassive?: RarePassiveBonus;
+  helmetEpicTrigger?: EpicTriggerBonus;
   mainHand: MainHandId;
+  mainHandUid?: number;
+  mainHandRefine?: number;
+  mainHandRarity?: ItemRarity;
+  mainHandRarePassive?: RarePassiveBonus;
+  mainHandEpicTrigger?: EpicTriggerBonus;
   offHand: OffHandId;
+  offHandUid?: number;
+  offHandRefine?: number;
+  offHandRarity?: ItemRarity;
+  offHandRarePassive?: RarePassiveBonus;
+  offHandEpicTrigger?: EpicTriggerBonus;
   ring: RingId;
+  ringUid?: number;
+  ringRefine?: number;
+  ringRarity?: ItemRarity;
+  ringRarePassive?: RarePassiveBonus;
+  ringEpicTrigger?: EpicTriggerBonus;
   amulet: AmuletId;
+  amuletUid?: number;
+  amuletRefine?: number;
+  amuletRarity?: ItemRarity;
+  amuletRarePassive?: RarePassiveBonus;
+  amuletEpicTrigger?: EpicTriggerBonus;
   imbuedElement?: ElementType;
+}
+
+export type HeroSkillMap = Record<string, number>;
+
+export interface SkillTreeNode {
+  id: string;
+  profession: ProfessionId;
+  name: string;
+  kind: 'passive' | 'active';
+  maxLevel: 1 | 3;
+  tier: 1 | 2 | 3;
+  prerequisite?: { skillId: string; level: number };
+  paCost?: 0 | 1 | 2;
+  pmCost?: number;
+  goldCostInRun?: number;
+  arenaPmCostOverride?: number;
+  cooldown?: number;
+  requiresElementChoice?: Array<'Fogo' | 'Água' | 'Vento' | 'Terra'>;
+  requiresWeaponCategories?: WeaponCategory[];
+  summary: string;
+  levelEffects: string[];
 }
 
 export interface UnitCustomizationDraft {
@@ -178,21 +465,31 @@ export interface UnitCustomizationDraft {
   unitClass: UnitClassId;
   isMonster: boolean;
   monsterSubclass?: MonsterSubclassId;
-  aptitude: AptitudeId;
+  profession: ProfessionId;
   label: string;
   race: RaceId;
   humanBonusAttrs: [AttributeKey, AttributeKey];
   baseAttributesOverride?: PrimaryAttributes;
+  level: number;
+  xp: number;
+  skillPoints: number;
+  attributePoints?: number;
+  allocatedAttributes?: Partial<Record<AttributeKey, number>>;
+  skills: HeroSkillMap;
   xpBonusMult?: number;
-  isRareAptitude?: boolean;
   exhausted?: boolean;
   element: ElementType;
   loadout: UnitLoadout;
-  proficiencies: ProficiencyMap;
+  backpack?: HeroBackpackEntry[];
   startingHp?: number;
   startingPm?: number;
   hpScale?: number;
   rdBonus?: number;
+  dcBonus?: number;
+  damageScale?: number;
+  monsterVariant?: 'armored' | 'colossal';
+  visualScale?: number;
+  isBoss?: boolean;
   forcedPos?: GridCoord;
 }
 
@@ -231,6 +528,8 @@ export interface TileData {
   terrainEffect: TerrainEffect;
   fireTurns?: number;
   tempPillarTurns?: number;
+  sacredBarrierTurns?: number;
+  sacredBarrierTeam?: Team;
   rotation: number;
   carGroupId?: string;
   carPart?: 'front' | 'back' | 'single';
@@ -252,29 +551,50 @@ export type TacticalStatusId =
   | 'feared'
   | 'prone';
 
+export type StatusResistances = Partial<Record<TacticalStatusId, number>>;
+
+export type AssistMode = 'flee' | 'dc';
+
+export interface SkillExecutionOptions {
+  chosenElement?: ElementType;
+  assistMode?: AssistMode;
+  inRunMode?: boolean;
+  runGold?: number;
+  availablePotions?: number;
+}
+
 export interface SkillDefinition {
   id: string;
   name: string;
-  paCost: 1 | 2;
+  category?: 'maneuver' | 'class_skill' | 'monster';
+  skillLevel?: number;
+  paCost: 0 | 1 | 2;
   pmCost: number;
+  goldCostInRun?: number;
+  arenaPmCostOverride?: number;
   targetType:
     | 'enemy_or_barrel'
     | 'ally'
     | 'self'
+    | 'self_or_ally'
     | 'enemy'
+    | 'enemy_or_ally'
     | 'area_2x2'
     | 'area_3x3'
     | 'area_3x3_self'
     | 'area_3x3_ally'
     | 'line'
     | 'cleave_2'
-    | 'ground_pillars';
+    | 'ground_pillars'
+    | 'tile_barrier'
+    | 'dash_tile';
   damageKind?: DamageKind;
   element?: ElementType;
-  proficiencyCategory?: ProficiencyCategoryId;
   useWeaponRange?: boolean;
   range: number;
   cooldown: number;
+  damageMultiplier?: number;
+  bonusFlatDamage?: number;
   skillPowerBonus?: number;
   skillPrecisionBonus?: number;
   powerStatOverride?: AttributeKey;
@@ -288,6 +608,7 @@ export interface SkillDefinition {
   shredPhysicalRd?: number;
   grantsMoveTiles?: number;
   grantsFullMove?: boolean;
+  consumesAllMove?: boolean;
   selfFleeBonus?: number;
   requiresEnemyDistGt3ForCamo?: boolean;
   selfAndAdjRdBonus?: number;
@@ -322,6 +643,48 @@ export interface SkillDefinition {
   pierceMaxTargets?: number;
   statDebuffAmount?: number;
   createsPillarsCount?: number;
+  // Universal maneuvers & new 1st-class skill mechanics
+  isBasicAttack?: boolean;
+  isCrouchAction?: boolean;
+  isStandUpAction?: boolean;
+  isShoveManeuver?: boolean;
+  isTripManeuver?: boolean;
+  isAssistManeuver?: boolean;
+  isPrepareAction?: boolean;
+  isReloadAction?: 'pa' | 'move';
+  requiresElementChoice?: Array<'Fogo' | 'Água' | 'Vento' | 'Terra'>;
+  requiresWeaponCategories?: WeaponCategory[];
+  requiresHpBelowPct?: number;
+  stunChancePct?: number;
+  freezeOrSlowSplit?: boolean;
+  petrifyBaseChancePct?: number;
+  proneBaseChancePct?: number;
+  revealsHiddenRadius?: number;
+  revealDamage?: number;
+  appliesHiddenTurns?: number;
+  coinFlipBuff?: { flee: number; dmg: number; turns: number };
+  isBackwardLeap?: boolean;
+  isDashCollision?: boolean;
+  dashRange?: number;
+  imbueElementTurns?: number;
+  imbueBonusDamage?: number;
+  placesSacredBarrierTurns?: number;
+  guaranteedFollowupHit?: boolean;
+  provokeRdPenalty?: number;
+  vigorRdBonus?: number;
+  magicShieldRdBonus?: number;
+  concentrateBonus?: number;
+  sandDcPenalty?: number;
+  blessingStatBonus?: number;
+  blessingUndeadDcPenalty?: number;
+  blessingUndeadRdPenalty?: number;
+  agiUpBonus?: number;
+  agiDownMovePenalty?: number;
+  agiDownFleePenalty?: number;
+  warcryForBonus?: number;
+  warcryDmgBonus?: number;
+  gunslingerPanicFlee?: number;
+  gunslingerPanicMove?: number;
   appliesStatus?:
     | 'marked'
     | 'blessed'
@@ -339,23 +702,25 @@ export interface SkillDefinition {
     | 'paralyzed';
   statusTurns?: number;
   statusDamage?: number;
+  statusChancePct?: number;
+  blindDcPenalty?: number;
+  cocoonLockMoveTurns?: number;
+  passThroughBehindTiles?: number;
+  diveLineMaxRange?: number;
+  crouchDamageMultiplier?: number;
+  allySubclassBlessingFilter?: MonsterSubclassId[];
   preventSlowFreezeChain?: boolean;
   freezeIfTargetSlowed?: boolean;
+  // Bestiary Stage 2 (Nv 12–20) skill properties
+  cleaveFront3?: boolean;
+  drainPmOnHit?: number;
+  fleeDebuffAmount?: number;
+  tempPhysicalRdDebuff?: number;
+  appliesRotTurns?: number;
+  leavesFireHazardTurns?: number;
+  chargeLineMaxRange?: number;
   description: string;
   synergyHint: string;
-}
-
-export interface AptitudeDefinition {
-  id: AptitudeId;
-  name: string;
-  subtitle: string;
-  roleBadge: string;
-  colorHex: string;
-  accentHex: string;
-  favoredCategories: ProficiencyCategoryId[];
-  xpMultiplier: number;
-  defaultElement: ElementType;
-  description: string;
 }
 
 export interface MonsterFamilyDefinition {
@@ -401,6 +766,25 @@ export interface MonsterSubclassDefinition {
   deathExplosionDamage?: number;
   deathExplosionElement?: ElementType;
   berserkerPassive?: boolean;
+  // Bestiary Stage 1 direct-stat & special mechanic properties
+  useDirectStats?: boolean;
+  bestiaryLevel?: number;
+  monsterRace?: string;
+  aiProfile?: MonsterAiProfile;
+  metamorphosisTarget?: MonsterSubclassId;
+  metamorphosisAfterRounds?: number;
+  deathHatchSubclass?: MonsterSubclassId;
+  acrobaticLeapReaction?: { distance: number; fleeBonus: number; cooldown: number };
+  magicSenseRadius?: number;
+  magicSenseMoveBonus?: number;
+  magicSenseAgiUpTurns?: number;
+  hallucinationTeleportReaction?: {
+    maxDist: number;
+    attackerDcPenalty: number;
+    cooldown: number;
+  };
+  canWalkOnWater?: boolean;
+  holyVulnerabilityMult?: number;
   skills: SkillDefinition[];
 }
 
@@ -443,12 +827,64 @@ export interface UnitStatus {
   slowedTurns: number;
   fearedTurns: number;
   prone: boolean;
+  // New statuses for maneuvers & 1st-class skill trees
+  crouching: boolean;
+  hiddenTurns: number;
+  vigorTurns: number;
+  vigorRdBonus: number;
+  magicShieldTurns: number;
+  magicShieldRdBonus: number;
+  concentrateTurns: number;
+  concentrateBonus: number;
+  blessingTurns: number;
+  blessingBonus: number;
+  blessingDebuffTurns: number;
+  blessingDebuffDc: number;
+  blessingDebuffRd: number;
+  agiUpTurns: number;
+  agiUpBonus: number;
+  agiDownTurns: number;
+  agiDownMove: number;
+  agiDownFlee: number;
+  warcryTurns: number;
+  warcryForBonus: number;
+  warcryDmgBonus: number;
+  coinFlipTurns: number;
+  coinFlipFlee: number;
+  coinFlipDmg: number;
+  gunslingerPanicTurns: number;
+  gunslingerPanicFlee: number;
+  gunslingerPanicMove: number;
+  provokedRdPenalty: number;
+  sandBlindTurns: number;
+  sandDcPenalty: number;
+  assistedFleeTurns: number;
+  assistedFleeBonus: number;
+  assistedDcBonus: number;
+  tempImbueElement?: ElementType;
+  tempImbueTurns: number;
+  tempImbueBonusDmg: number;
+  preparedReaction: boolean;
+  zeroFleeTurns?: number;
+  cocoonTurns?: number;
+  cocoonRdBonus?: number;
+  blindDcPenalty?: number;
+  magicSenseBonusMove?: number;
+  // Bestiary Stage 2 (Nv 12–20) statuses
+  rotTurns?: number;
+  corrodedRdTurns?: number;
+  corrodedRdAmount?: number;
+  evasionDebuffTurns?: number;
+  evasionDebuffAmount?: number;
+  wardBarrierTurns?: number;
 }
 
 export interface DerivedUnitStats {
   attributes: PrimaryAttributes;
   maxHp: number;
   maxPm: number;
+  maxPa: number;
+  paRegen: number;
   speed: number;
   initMod: number;
   physicalRd: number;
@@ -464,6 +900,20 @@ export interface DerivedUnitStats {
   hasShield: boolean;
   hasFreeOffHand: boolean;
   isTwoHanded: boolean;
+  spellPmDiscount: number;
+  supportPmDiscount: number;
+  healBonusPct: number;
+  miracleRangeBonus: number;
+  requiresReloadAfterShot: boolean;
+  passiveHpRegenPerRound: number;
+  setRangedRdBonus: number;
+  setIgnorePhysicalRd: number;
+  setFireMagicDamageBonus: number;
+  setMagicDcBonus: number;
+  setFlatHealBonus: number;
+  setBlessingStatBonus: number;
+  statusResistances?: Partial<Record<TacticalStatusId, number>>;
+  backpackCapacity?: number;
 }
 
 export interface CombatUnit {
@@ -472,17 +922,19 @@ export interface CombatUnit {
   name: string;
   team: Team;
   unitClass: UnitClassId;
-  aptitude?: AptitudeId;
+  profession?: ProfessionId;
+  level: number;
+  skills: HeroSkillMap;
   isMonster: boolean;
   monsterSubclass?: MonsterSubclassId;
+  monsterVariant?: 'armored' | 'colossal';
+  visualScale?: number;
   isBoss?: boolean;
   bossCounterOnCrit?: boolean;
   race: RaceId;
   humanBonusAttrs?: [AttributeKey, AttributeKey];
   element: ElementType;
   loadout: UnitLoadout;
-  proficiencies: ProficiencyMap;
-  usedProficiencies: ProficiencyCategoryId[];
   attributes: PrimaryAttributes;
   x: number;
   z: number;
@@ -501,6 +953,7 @@ export interface CombatUnit {
   initiativeRoll: number;
   attackDcBonus: number;
   weaponDamage: number;
+  damageScale?: number;
   magicGearDamage: number;
   weaponRange: number;
   isRangedWeapon: boolean;
@@ -509,6 +962,27 @@ export interface CombatUnit {
   hasShield: boolean;
   hasFreeOffHand: boolean;
   isTwoHanded: boolean;
+  spellPmDiscount?: number;
+  supportPmDiscount?: number;
+  healBonusPct?: number;
+  miracleRangeBonus?: number;
+  requiresReloadAfterShot?: boolean;
+  needsReload?: boolean;
+  passiveHpRegenPerRound?: number;
+  setRangedRdBonus?: number;
+  setIgnorePhysicalRd?: number;
+  setFireMagicDamageBonus?: number;
+  setMagicDcBonus?: number;
+  setFlatHealBonus?: number;
+  setBlessingStatBonus?: number;
+  statusResistances?: Partial<Record<TacticalStatusId, number>>;
+  backpack?: HeroBackpackEntry[];
+  backpackCapacity?: number;
+  cargoCarriedCount?: number;
+  overloadMovePenalty?: number;
+  isEscortNpc?: boolean;
+  npcRescued?: boolean;
+  npcEscaped?: boolean;
   canFly?: boolean;
   incorporeal?: boolean;
   ignoresDimLight?: boolean;
@@ -522,14 +996,43 @@ export interface CombatUnit {
   deathExplosionElement?: ElementType;
   berserkerPassive?: boolean;
   equippedArmorName?: string;
+  // Bestiary Stage 1 special mechanic runtime fields
+  bestiaryLevel?: number;
+  monsterRace?: string;
+  aiProfile?: MonsterAiProfile;
+  metamorphosisTarget?: MonsterSubclassId;
+  metamorphosisAfterRounds?: number;
+  metamorphosisRoundsAlive?: number;
+  deathHatchSubclass?: MonsterSubclassId;
+  acrobaticLeapReaction?: { distance: number; fleeBonus: number; cooldown: number };
+  acrobaticLeapCooldownLeft?: number;
+  magicSenseRadius?: number;
+  magicSenseMoveBonus?: number;
+  magicSenseAgiUpTurns?: number;
+  hallucinationTeleportReaction?: {
+    maxDist: number;
+    attackerDcPenalty: number;
+    cooldown: number;
+  };
+  hallucinationTeleportCooldownLeft?: number;
+  canWalkOnWater?: boolean;
+  holyVulnerabilityMult?: number;
+  territorialEngaged?: boolean;
+  visionAlerted?: boolean;
   alive: boolean;
   pa: number;
   maxPa: number;
+  paRegen: number;
+  hasTakenFirstTurn?: boolean;
   moveTilesLeft: number;
   freeMoveAvailable: boolean;
   hasMovedThisTurn: boolean;
   movedTilesThisTurn: number;
+  usedBasicAttackThisTurn?: boolean;
+  usedMonsterSpecialSkillThisTurn?: boolean;
+  usedSprintThisTurn?: boolean;
   usedConsumableThisTurn?: boolean;
+  potionsLeft?: number;
   cooldowns: Record<string, number>;
   status: UnitStatus;
 }
@@ -606,6 +1109,7 @@ export interface SkillPreview {
   expectedDamageMax?: number;
   minFloorApplied?: boolean;
   willExplodeBarrel?: boolean;
+  blockedBySacredBarrier?: boolean;
 }
 
 export type SoundEventType =
@@ -697,7 +1201,7 @@ export interface UnitCombatSummary {
   draftId?: string;
   name: string;
   team: Team;
-  aptitude?: AptitudeId;
+  profession?: ProfessionId;
   race: RaceId;
   unitClass: UnitClassId;
   monsterSubclass?: MonsterSubclassId;
@@ -725,13 +1229,27 @@ export interface MatchStats {
   pitHazardsTriggered?: number;
   blueDeaths?: number;
   bossTurnsOnThrone?: number;
+  goldSpentInCombat?: number;
   unitSummaries?: Record<string, UnitCombatSummary>;
 }
 
 export interface GameState {
-  phase: 'setup' | 'village' | 'act1_hub' | 'deployment' | 'customize' | 'combat' | 'gameover';
+  phase:
+    | 'setup'
+    | 'village'
+    | 'recruit_draft'
+    | 'act1_hub'
+    | 'tower_setup'
+    | 'tower_hub'
+    | 'deployment'
+    | 'customize'
+    | 'combat'
+    | 'gameover';
   mapSize: MapSize;
+  mapWidth: number;
+  mapHeight: number;
   mapSeed: number;
+  biome?: ArenaBiome;
   weather: WeatherType;
   grid: TileData[][];
   units: CombatUnit[];
@@ -741,11 +1259,203 @@ export interface GameState {
   winner: Team | null;
   logs: CombatLogEntry[];
   stats: MatchStats;
+  contractRuntime?: CombatContractRuntime | null;
 }
 
 // =====================================================================
-// Meta-Progression (Vila dos Fragmentos de Glória) & Ato 1 Roguelike
+// Meta-Progression (Vila, Baú Espiritual & Herança) & 4-Act Campaign
 // =====================================================================
+
+export type CampaignActId = 1 | 2 | 3 | 4;
+
+export type Act1RouteBranch = 'prontera_woods' | 'prontera_sewers';
+
+export type CampaignNodeKind =
+  | 'base'
+  | 'combat'
+  | 'bifurcation'
+  | 'outpost'
+  | 'elite'
+  | 'boss';
+
+export type SideContractKind =
+  | 'extraction'
+  | 'sabotage'
+  | 'escort'
+  | 'defense'
+  | 'arena'
+  | 'work'
+  | 'rescue'
+  | 'mini_act';
+
+export interface ContractCargoNode {
+  id: string;
+  x: number;
+  z: number;
+  pos?: GridCoord;
+  label: string;
+  collected: boolean;
+  extracted?: boolean;
+  carriedByUnitId?: string;
+  destroyed?: boolean;
+}
+
+export interface ContractStructureTarget {
+  id: string;
+  x: number;
+  z: number;
+  pos?: GridCoord;
+  label: string;
+  name?: string;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+}
+
+export interface CombatContractRuntime {
+  contractId: string;
+  kind: SideContractKind;
+  title: string;
+  objectiveText: string;
+  objectiveLabel?: string;
+  maxRounds?: number;
+  surviveRounds?: number;
+  safeZoneTiles: GridCoord[];
+  cargoNodes?: ContractCargoNode[];
+  cargoExtracted?: number;
+  cargoTotal?: number;
+  cargoTarget?: number;
+  sabotageTargets?: ContractStructureTarget[];
+  defenseCrates?: ContractStructureTarget[];
+  escortEscaped?: number;
+  escortEscapedCount?: number;
+  escortDied?: number;
+  escortDeadCount?: number;
+  escortTotal?: number;
+  escortTotalNpcs?: number;
+  rescueAlarmTriggered?: boolean;
+  canRetreat: boolean;
+  retreated?: boolean;
+  contractOutcome?: 'victory' | 'partial' | 'failed';
+  reinforcementInterval?: number;
+  reinforcementWave?: number;
+  nextReinforcementRound?: number;
+  reinforcementsSpawned?: number;
+  reinforcementPool?: Array<{
+    family: MonsterFamilyId;
+    subclass: MonsterSubclassId;
+    label: string;
+  }>;
+}
+
+export interface CampaignNodeState {
+  index: number; // 0..7
+  id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  kind: CampaignNodeKind;
+  completed: boolean;
+  unlockedContractId?: string;
+  arenaCard?: ArenaMissionCard;
+  recruitmentAvailable?: boolean;
+  recruited?: boolean;
+}
+
+export interface SideContractState {
+  id: string;
+  kind: SideContractKind;
+  title: string;
+  subtitle: string;
+  description: string;
+  rewardSummary: string;
+  unlockedAtNode: number;
+  minDeployed?: number;
+  maxDeployed?: number;
+  completed: boolean;
+  failed?: boolean;
+  arenaCard?: ArenaMissionCard;
+  sabotageBossHpPenaltyPct?: number;
+  sabotageEscortReduction?: number;
+}
+
+export interface WorkContractAssignment {
+  draftId: string;
+  heroLabel: string;
+  actId: CampaignActId;
+  expectedGold: number;
+  expectedForgeFragments: number;
+}
+
+export interface LoreClueEntry {
+  id: string;
+  title: string;
+  regionTag: 'Glastheim' | 'Rekenber' | 'Morroc';
+  summary: string;
+  unlockedAtNode: number;
+}
+
+export interface RoadEventChoice {
+  id: string;
+  label: string;
+  effectHint: string;
+  kind:
+    | 'recruit_hero'
+    | 'supplies'
+    | 'fragments_gold'
+    | 'party_recovery'
+    | 'tactical_xp';
+  goldGain?: number;
+  fragmentsGain?: number;
+  xpGain?: number;
+  hpRecoverPct?: number;
+  pmRecoverPct?: number;
+  consumables?: Partial<Record<ConsumableId, number>>;
+}
+
+export interface RoadEventDefinition {
+  id: string;
+  triggerAfterNode: number;
+  title: string;
+  subtitle: string;
+  narrative: string;
+  clue: LoreClueEntry;
+  choices: RoadEventChoice[];
+}
+
+export interface MiniActProgressState {
+  status: 'locked' | 'available' | 'between_stages' | 'completed';
+  stage1Cleared: boolean;
+  stage2Cleared: boolean;
+  routeBranch: Act1RouteBranch;
+  stage1GoldEarned?: number;
+  stage1FragmentsEarned?: number;
+}
+
+export interface ActCheckpointSnapshot {
+  actId: CampaignActId;
+  savedAtLabel: string;
+  gold: number;
+  potions: number;
+  antidotes: number;
+  greaterPotions?: number;
+  manaHerbs?: number;
+  elementalOils?: number;
+  wardScrolls?: number;
+  skillManuals: number;
+  forgeFragments: number;
+  nextItemUid: number;
+  itemInstances: OwnedItemInstance[];
+  reserveSquad: UnitCustomizationDraft[];
+  deployedIds: string[];
+  act1Route: Act1RouteBranch | null;
+  currentNodeIndex: number;
+  campaignNodes: CampaignNodeState[];
+  sideContracts: SideContractState[];
+  resolvedRoadEventIds?: string[];
+  loreClues?: LoreClueEntry[];
+  miniActProgress?: MiniActProgressState | null;
+}
 
 export type VillageBuildingId =
   | 'ancestralArsenal'
@@ -761,6 +1471,12 @@ export interface MetaProgressState {
   totalRunsCompleted: number;
   totalBossesDefeated: number;
   totalArenasCleared: number;
+  /** Persistent Spiritual Chest (accessible only outside active Acts) */
+  spiritualChest?: OwnedItemInstance[];
+  /** Equipment + backpack items left behind by the previous abandoned/fallen party */
+  pendingLegacyItems?: OwnedItemInstance[];
+  legacyGeneration?: number;
+  nextMetaItemUid?: number;
 }
 
 export type DistrictId =
@@ -801,6 +1517,10 @@ export interface ArenaEnemySpec {
   label: string;
   isBoss?: boolean;
   forcedPos?: GridCoord;
+  hpScale?: number;
+  damageScale?: number;
+  rdBonus?: number;
+  dcBonus?: number;
 }
 
 export interface ArenaMissionCard {
@@ -848,7 +1568,7 @@ export interface DistrictEventChoice {
     | 'gold'
     | 'potion'
     | 'antidote'
-    | 'tome'
+    | 'skill_manual'
     | 'heal_all'
     | 'imbue_armor'
     | 'xp_all'
@@ -882,7 +1602,13 @@ export interface DistrictState {
   stages: DistrictStageNode[];
 }
 
-export type ConsumableId = 'potion' | 'antidote';
+export type ConsumableId =
+  | 'potion'
+  | 'greater_potion'
+  | 'mana_herb'
+  | 'antidote'
+  | 'elemental_oil'
+  | 'ward_scroll';
 
 export interface Act1MarketOffer {
   id: string;
@@ -890,22 +1616,34 @@ export interface Act1MarketOffer {
     | 'weapon'
     | 'offhand'
     | 'armor'
+    | 'helmet'
     | 'ring'
     | 'amulet'
-    | 'tome'
+    | 'skill_manual'
     | 'potion'
+    | 'greater_potion'
+    | 'mana_herb'
     | 'antidote'
+    | 'elemental_oil'
+    | 'ward_scroll'
+    | 'oridecon'
+    | 'elunium'
+    | 'forge_fragment'
     | 'mercenary';
   title: string;
   subtitle: string;
   price: number;
+  quantity?: number;
   purchased?: boolean;
   mainHandId?: MainHandId;
   offHandId?: OffHandId;
   armorId?: ArmorId;
+  helmetId?: HelmetId;
   ringId?: RingId;
   amuletId?: AmuletId;
-  tomeCategory?: ProficiencyCategoryId;
+  rarity?: ItemRarity;
+  rarePassive?: RarePassiveBonus;
+  epicTrigger?: EpicTriggerBonus;
   mercenaryDraft?: UnitCustomizationDraft;
 }
 
@@ -920,45 +1658,78 @@ export interface Act1RunStats {
 export interface RunXpGainSummary {
   draftId: string;
   unitName: string;
-  category: ProficiencyCategoryId;
   xpAdded: number;
   prevLevel: number;
   newLevel: number;
-  needsBranchChoice: boolean;
+  skillPointsGained: number;
+  currentXp: number;
+  nextLevelXp: number | null;
+  impactScore?: number;
+  impactPct?: number;
+  floorXp?: number;
+  impactBonusXp?: number;
 }
 
 export interface RunRewardOption {
   id: string;
-  kind: 'gold' | 'weapon' | 'offhand' | 'armor' | 'ring' | 'amulet' | 'tome';
+  kind:
+    | 'gold'
+    | 'weapon'
+    | 'offhand'
+    | 'armor'
+    | 'helmet'
+    | 'ring'
+    | 'amulet'
+    | 'skill_manual'
+    | 'oridecon'
+    | 'elunium'
+    | 'forge_fragment';
   title: string;
   subtitle: string;
   goldAmount?: number;
+  quantity?: number;
   mainHandId?: MainHandId;
   offHandId?: OffHandId;
   armorId?: ArmorId;
+  helmetId?: HelmetId;
   ringId?: RingId;
   amuletId?: AmuletId;
-  tomeCategory?: ProficiencyCategoryId;
+  rarity?: ItemRarity;
+  rarePassive?: RarePassiveBonus;
+  epicTrigger?: EpicTriggerBonus;
 }
 
 export interface RunState {
-  version: 3;
+  version: 4;
   active: boolean;
   seed: number;
   gold: number;
   lastGoldEarned?: number;
   potions: number;
   antidotes: number;
+  greaterPotions?: number;
+  manaHerbs?: number;
+  elementalOils?: number;
+  wardScrolls?: number;
+  skillManuals: number;
+  oridecon: number;
+  elunium: number;
+  forgeFragments?: number;
+  lastOrideconEarned?: number;
+  lastEluniumEarned?: number;
+  lastForgeFragmentsEarned?: number;
+  nextItemUid: number;
+  itemInstances: OwnedItemInstance[];
+  lastRefineResult?: RefineAttemptResult | null;
   campActionAvailable: boolean;
   reserveSquad: UnitCustomizationDraft[];
   deployedIds: string[];
   manualPositions: Record<string, GridCoord>;
-  /** Mirror of deployed heroes (or active party) for UI compatibility */
   squad: UnitCustomizationDraft[];
-  tomes: Partial<Record<ProficiencyCategoryId, number>>;
   unlockedMainHands: MainHandId[];
   unlockedOffHands: OffHandId[];
   unlockedArmors: ArmorId[];
+  unlockedHelmets?: HelmetId[];
   unlockedRings: RingId[];
   unlockedAmulets: AmuletId[];
   imbuedMainHands: Partial<Record<MainHandId, ElementType>>;
@@ -977,6 +1748,10 @@ export interface RunState {
     stageIndex: number;
     arenaId: string;
     mapSeed: number;
+    campaignNodeIndex?: number;
+    contractId?: string;
+    contractKind?: SideContractKind;
+    miniActStage?: 1 | 2;
   };
   marketOffers: Act1MarketOffer[];
   lastXpGains: RunXpGainSummary[];
@@ -989,4 +1764,141 @@ export interface RunState {
   completedRun: boolean;
   failedRun?: boolean;
   act1Stats: Act1RunStats;
+  // 4-Act Linear Campaign + Act 1 7-Node Route + Checkpoints + Contracts + Road Events + Mini-Act
+  campaignMode?: boolean;
+  currentAct?: CampaignActId;
+  inActActive?: boolean;
+  act1Route?: Act1RouteBranch | null;
+  currentNodeIndex?: number;
+  campaignNodes?: CampaignNodeState[];
+  sideContracts?: SideContractState[];
+  workContract?: WorkContractAssignment | null;
+  workContractReturnLog?: string | null;
+  bossSabotageHpPenaltyPct?: number;
+  bossSabotageEscortReduction?: number;
+  sabotageBossHpPenaltyPct?: number;
+  sabotageEscortReduction?: number;
+  actXpEarnedTotal?: number;
+  actCheckpoint?: ActCheckpointSnapshot | null;
+  act2CheckpointReady?: boolean;
+  act2CheckpointUnlocked?: boolean;
+  lastContractSummary?: string | null;
+  activeCampaignTarget?: { kind: 'node' | 'contract' | 'mini_act'; targetId: string };
+  outpostRecruitCandidates?: UnitCustomizationDraft[];
+  resolvedRoadEventIds?: string[];
+  pendingRoadEventId?: string | null;
+  loreClues?: LoreClueEntry[];
+  miniActProgress?: MiniActProgressState | null;
 }
+
+// =====================================================================
+// Endless Tower ("Subir a Torre") Types
+// =====================================================================
+
+export interface TowerFallenHero {
+  draftId: string;
+  label: string;
+  profession: ProfessionId;
+  level: number;
+  floorDied: number;
+}
+
+export interface TowerEnemySpec {
+  family: MonsterFamilyId;
+  subclass: MonsterSubclassId;
+  label: string;
+  isBoss?: boolean;
+  hpScale: number;
+  rdBonus: number;
+  dcBonus: number;
+  damageScale: number;
+  monsterVariant?: 'armored' | 'colossal';
+  visualScale?: number;
+}
+
+export interface TowerFloorSpec {
+  floor: number;
+  seed: number;
+  title: string;
+  subtitle: string;
+  biome: ArenaBiome;
+  weather: WeatherType;
+  mapSize: MapSize;
+  mapWidth: number;
+  mapHeight: number;
+  density: ArenaDensityType;
+  isBossFloor: boolean;
+  roomArchetype?: 'horde' | 'pack_leader' | 'armored_vanguard' | 'elite' | 'boss';
+  themeName?: string;
+  threatRating: number;
+  enemies: TowerEnemySpec[];
+  rewardGold: number;
+}
+
+export interface TowerXpGainEntry extends RunXpGainSummary {
+  participated: boolean;
+}
+
+export interface TowerFloorResult {
+  floorCleared: number;
+  floorTitle: string;
+  wasBossFloor: boolean;
+  goldEarned: number;
+  goldSpentInCombat: number;
+  lootLabel?: string;
+  bonusPotions: number;
+  bonusAntidotes: number;
+  bonusSkillManuals: number;
+  bonusOridecon: number;
+  bonusElunium: number;
+  xpGains: TowerXpGainEntry[];
+  casualties: TowerFallenHero[];
+  recruitedHero?: UnitCustomizationDraft | null;
+  unlockedPause: boolean;
+}
+
+export interface TowerRecord {
+  version: 1;
+  highestFloorReached: number;
+  highestFloorCleared: number;
+  totalFloorsCleared: number;
+  totalBossesDefeated: number;
+  totalRunsAttempted: number;
+}
+
+export interface TowerState {
+  version: 1;
+  active: boolean;
+  failed: boolean;
+  seed: number;
+  floor: number;
+  highestFloorCleared: number;
+  bossesDefeated: number;
+  gold: number;
+  potions: number;
+  antidotes: number;
+  skillManuals: number;
+  oridecon: number;
+  elunium: number;
+  nextItemUid: number;
+  itemInstances: OwnedItemInstance[];
+  lastRefineResult?: RefineAttemptResult | null;
+  roster: UnitCustomizationDraft[];
+  deployedIds: string[];
+  fallenHeroes: TowerFallenHero[];
+  unlockedMainHands: MainHandId[];
+  unlockedOffHands: OffHandId[];
+  unlockedArmors: ArmorId[];
+  unlockedHelmets?: HelmetId[];
+  unlockedRings: RingId[];
+  unlockedAmulets: AmuletId[];
+  imbuedMainHands: Partial<Record<MainHandId, ElementType>>;
+  imbuedArmors: Partial<Record<ArmorId, ElementType>>;
+  pauseActive: boolean;
+  healerUsedThisPause: boolean;
+  marketOffers: Act1MarketOffer[];
+  currentFloorSpec: TowerFloorSpec;
+  lastFloorResult?: TowerFloorResult | null;
+  awaitingSummary: boolean;
+}
+

@@ -8,6 +8,10 @@ import { RACE_DEFINITIONS } from './races';
 import { CombatUnit, CoverLevel, GridCoord, MapSize, TileData, WeatherType } from './types';
 
 export function gridDistance(a: GridCoord, b: GridCoord): number {
+  return Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+}
+
+export function chebyshevDistance(a: GridCoord, b: GridCoord): number {
   return Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z));
 }
 
@@ -55,12 +59,18 @@ export function computeReachableTiles(
 ): Map<string, ReachableTileNode> {
   if (
     maxSteps <= 0 ||
+    unit.status.crouching ||
+    unit.status.hiddenTurns > 0 ||
     unit.status.rootedTurns > 0 ||
     unit.status.paralyzedTurns > 0 ||
-    unit.status.petrifiedTurns > 0
+    unit.status.petrifiedTurns > 0 ||
+    (unit.status.cocoonTurns ?? 0) > 0
   ) {
     return new Map();
   }
+
+  const height = grid.length;
+  const width = grid[0]?.length ?? size;
 
   const canPassEnemies =
     unit.incorporeal || (!unit.isMonster && RACE_DEFINITIONS[unit.race].canPassThroughEnemies);
@@ -69,7 +79,9 @@ export function computeReachableTiles(
     if (unit.canFly) return isTileFlyableOver(tile);
     return isTilePassable(tile);
   };
-  const stepCost = weather === 'blizzard' && !unit.canFly ? 2 : 1;
+  const hasPushcart = !unit.isMonster && (unit.skills?.merchant_pushcart ?? 0) >= 1;
+  const stepCost =
+    weather === 'blizzard' && !unit.canFly && !unit.canWalkOnWater && !hasPushcart ? 2 : 1;
 
   const startKey = `${unit.x},${unit.z}`;
   const allNodes = new Map<string, { cost: number; parent: string | null }>();
@@ -84,10 +96,6 @@ export function computeReachableTiles(
     [-1, 0],
     [0, 1],
     [0, -1],
-    [1, 1],
-    [1, -1],
-    [-1, 1],
-    [-1, -1],
   ];
 
   while (queue.length > 0) {
@@ -98,7 +106,7 @@ export function computeReachableTiles(
     for (const [dx, dz] of dirs) {
       const nx = cur.x + dx;
       const nz = cur.z + dz;
-      if (nx < 0 || nx >= size || nz < 0 || nz >= size) continue;
+      if (nx < 0 || nx >= width || nz < 0 || nz >= height) continue;
 
       const tile = grid[nz][nx];
       if (!canStepTile(tile)) continue;
@@ -106,14 +114,6 @@ export function computeReachableTiles(
       const occupant = isTileOccupiedByUnit(nx, nz, units, unit.id);
       if (occupant) {
         if (!unit.incorporeal && (!canPassEnemies || occupant.team === unit.team)) {
-          continue;
-        }
-      }
-
-      if (dx !== 0 && dz !== 0 && !unit.incorporeal) {
-        const adj1 = grid[cur.z][nx];
-        const adj2 = grid[nz][cur.x];
-        if (!canStepTile(adj1) || !canStepTile(adj2)) {
           continue;
         }
       }
@@ -147,7 +147,7 @@ export function computeReachableTiles(
     const fullPath: GridCoord[] = [];
     let curKey: string | null = key;
     let safety = 0;
-    while (curKey && curKey !== startKey && safety < size * size) {
+    while (curKey && curKey !== startKey && safety < width * height) {
       safety++;
       const [px, pz] = curKey.split(',').map(Number);
       fullPath.unshift({ x: px, z: pz });
@@ -218,6 +218,82 @@ export function isFlankingTarget(
   return alliesAdj.length >= 1 && gridDistance(attacker, target) <= 1;
 }
 
+function segmentIntersectsTileBox(
+  ax: number,
+  az: number,
+  tx: number,
+  tz: number,
+  gx: number,
+  gz: number,
+  halfExtent = 0.48,
+): boolean {
+  const dx = tx - ax;
+  const dz = tz - az;
+  const minX = gx - halfExtent;
+  const maxX = gx + halfExtent;
+  const minZ = gz - halfExtent;
+  const maxZ = gz + halfExtent;
+
+  let tMin = 0;
+  let tMax = 1;
+
+  if (Math.abs(dx) < 1e-8) {
+    if (ax < minX || ax > maxX) return false;
+  } else {
+    let tx1 = (minX - ax) / dx;
+    let tx2 = (maxX - ax) / dx;
+    if (tx1 > tx2) {
+      const tmp = tx1;
+      tx1 = tx2;
+      tx2 = tmp;
+    }
+    tMin = Math.max(tMin, tx1);
+    tMax = Math.min(tMax, tx2);
+    if (tMin > tMax) return false;
+  }
+
+  if (Math.abs(dz) < 1e-8) {
+    if (az < minZ || az > maxZ) return false;
+  } else {
+    let tz1 = (minZ - az) / dz;
+    let tz2 = (maxZ - az) / dz;
+    if (tz1 > tz2) {
+      const tmp = tz1;
+      tz1 = tz2;
+      tz2 = tmp;
+    }
+    tMin = Math.max(tMin, tz1);
+    tMax = Math.min(tMax, tz2);
+    if (tMin > tMax) return false;
+  }
+
+  return tMax >= 0 && tMin <= 1 && tMin < tMax;
+}
+
+function pointToSegmentDistanceSq(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  tx: number,
+  tz: number,
+): number {
+  const dx = tx - ax;
+  const dz = tz - az;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-8) {
+    const ex = px - ax;
+    const ez = pz - az;
+    return ex * ex + ez * ez;
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq));
+  const cx = ax + dx * t;
+  const cz = az + dz * t;
+  const ex = px - cx;
+  const ez = pz - cz;
+  return ex * ex + ez * ez;
+}
+
 export function evaluateLineOfSightAndCover(
   grid: TileData[][],
   size: MapSize,
@@ -232,35 +308,84 @@ export function evaluateLineOfSightAndCover(
     return { hasLoS: true, cover: 'none' };
   }
 
+  const height = grid.length;
+  const width = grid[0]?.length ?? size;
+
   const dist = gridDistance({ x: ax, z: az }, { x: tx, z: tz });
-  if (dist <= 1) {
+  if (dist === 0 || dist === 1) {
     return { hasLoS: true, cover: 'none' };
   }
-
-  const steps = Math.max(Math.abs(tx - ax), Math.abs(tz - az)) * 4;
-  let sawHalfCover = false;
-
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    const sx = ax + (tx - ax) * t;
-    const sz = az + (tz - az) * t;
-    const gx = Math.round(sx);
-    const gz = Math.round(sz);
-
-    if (gx < 0 || gx >= size || gz < 0 || gz >= size) continue;
-    if ((gx === ax && gz === az) || (gx === tx && gz === tz)) continue;
-
-    const tile = grid[gz][gx];
-    if (doesTileBlockLoS(tile)) {
+  if (chebyshevDistance({ x: ax, z: az }, { x: tx, z: tz }) === 1) {
+    // Diagonal corner neighbor (Manhattan dist 2): blocked if both shared corner walls block LoS
+    const t1 = grid[az]?.[tx];
+    const t2 = grid[tz]?.[ax];
+    if (t1 && t2 && doesTileBlockLoS(t1) && doesTileBlockLoS(t2)) {
       return { hasLoS: false, cover: 'full' };
     }
-    if (providesHalfCover(tile.obstacle, tile.destroyed)) {
-      sawHalfCover = true;
-    }
+    const hasCornerHalf = Boolean(
+      (t1 && (providesHalfCover(t1.obstacle, t1.destroyed) || doesTileBlockLoS(t1))) ||
+        (t2 && (providesHalfCover(t2.obstacle, t2.destroyed) || doesTileBlockLoS(t2))),
+    );
+    return { hasLoS: true, cover: hasCornerHalf ? 'half' : 'none' };
+  }
 
-    const blockingUnit = units.find((u) => u.alive && u.x === gx && u.z === gz);
-    if (blockingUnit) {
-      sawHalfCover = true;
+  const minX = Math.max(0, Math.min(ax, tx));
+  const maxX = Math.min(width - 1, Math.max(ax, tx));
+  const minZ = Math.max(0, Math.min(az, tz));
+  const maxZ = Math.min(height - 1, Math.max(az, tz));
+
+  let sawHalfCover = false;
+
+  // 1. Exact 2D segment-vs-tile-AABB check for every tile in the ray's bounding box
+  for (let gz = minZ; gz <= maxZ; gz++) {
+    for (let gx = minX; gx <= maxX; gx++) {
+      if ((gx === ax && gz === az) || (gx === tx && gz === tz)) continue;
+      if (!segmentIntersectsTileBox(ax, az, tx, tz, gx, gz, 0.48)) continue;
+
+      const tile = grid[gz]?.[gx];
+      if (!tile) continue;
+      if (doesTileBlockLoS(tile)) {
+        return { hasLoS: false, cover: 'full' };
+      }
+      if (providesHalfCover(tile.obstacle, tile.destroyed)) {
+        sawHalfCover = true;
+      }
+
+      const blockingUnit = units.find((u) => u.alive && u.x === gx && u.z === gz);
+      if (blockingUnit) {
+        sawHalfCover = true;
+      }
+    }
+  }
+
+  // 2. Diagonal corner-pinch check: block rays squeezing between two diagonally adjacent walls
+  const cornerTolSq = 0.04 * 0.04;
+  for (let cz = minZ; cz < maxZ; cz++) {
+    for (let cx = minX; cx < maxX; cx++) {
+      const cornerX = cx + 0.5;
+      const cornerZ = cz + 0.5;
+      if (pointToSegmentDistanceSq(cornerX, cornerZ, ax, az, tx, tz) > cornerTolSq) {
+        continue;
+      }
+      const tl = grid[cz]?.[cx];
+      const tr = grid[cz]?.[cx + 1];
+      const bl = grid[cz + 1]?.[cx];
+      const br = grid[cz + 1]?.[cx + 1];
+      const pair1Blocks =
+        Boolean(tl && br && doesTileBlockLoS(tl) && doesTileBlockLoS(br)) &&
+        !(cx === ax && cz === az) &&
+        !(cx === tx && cz === tz) &&
+        !(cx + 1 === ax && cz + 1 === az) &&
+        !(cx + 1 === tx && cz + 1 === tz);
+      const pair2Blocks =
+        Boolean(tr && bl && doesTileBlockLoS(tr) && doesTileBlockLoS(bl)) &&
+        !(cx + 1 === ax && cz === az) &&
+        !(cx + 1 === tx && cz === tz) &&
+        !(cx === ax && cz + 1 === az) &&
+        !(cx === tx && cz + 1 === tz);
+      if (pair1Blocks || pair2Blocks) {
+        return { hasLoS: false, cover: 'full' };
+      }
     }
   }
 
@@ -271,7 +396,7 @@ export function evaluateLineOfSightAndCover(
   if (dirZ !== 0) checkCoords.push({ x: tx, z: tz + dirZ });
 
   for (const c of checkCoords) {
-    if (c.x < 0 || c.x >= size || c.z < 0 || c.z >= size) continue;
+    if (c.x < 0 || c.x >= width || c.z < 0 || c.z >= height) continue;
     if (c.x === ax && c.z === az) continue;
     const adjTile = grid[c.z][c.x];
     if (
@@ -294,6 +419,8 @@ export function isAdjacentToCover(
   x: number,
   z: number,
 ): boolean {
+  const height = grid.length;
+  const width = grid[0]?.length ?? size;
   const dirs = [
     [1, 0],
     [-1, 0],
@@ -303,7 +430,7 @@ export function isAdjacentToCover(
   for (const [dx, dz] of dirs) {
     const nx = x + dx;
     const nz = z + dz;
-    if (nx < 0 || nx >= size || nz < 0 || nz >= size) continue;
+    if (nx < 0 || nx >= width || nz < 0 || nz >= height) continue;
     const t = grid[nz][nx];
     if (providesHalfCover(t.obstacle, t.destroyed) || doesTileBlockLoS(t)) {
       return true;
@@ -318,7 +445,8 @@ export function getLineCoords(
   tx: number,
   tz: number,
   maxLength: number,
-  mapSize: MapSize,
+  mapWidth: MapSize,
+  mapHeight: MapSize = mapWidth,
 ): GridCoord[] {
   const dx = tx - ax;
   const dz = tz - az;
@@ -332,7 +460,7 @@ export function getLineCoords(
   for (let i = 1; i <= maxLength * 2 && coords.length < maxLength; i++) {
     const gx = Math.round(ax + stepX * i);
     const gz = Math.round(az + stepZ * i);
-    if (gx < 0 || gx >= mapSize || gz < 0 || gz >= mapSize) break;
+    if (gx < 0 || gx >= mapWidth || gz < 0 || gz >= mapHeight) break;
     const key = `${gx},${gz}`;
     if (!seen.has(key)) {
       seen.add(key);
