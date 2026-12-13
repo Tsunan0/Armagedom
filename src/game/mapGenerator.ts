@@ -9,6 +9,11 @@ import {
   ObstacleType,
   TileData,
 } from './types';
+import {
+  generateThematicArenaGrid,
+  isThematicBiome,
+  shapeThematicDimensions,
+} from './thematicMapGenerator';
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -79,7 +84,8 @@ export function isFlyableOverObstacle(obstacle: ObstacleType, destroyed?: boolea
     obstacle === 'car' ||
     obstacle === 'hay_bale' ||
     obstacle === 'crate' ||
-    obstacle === 'pit'
+    obstacle === 'pit' ||
+    obstacle === 'water_canal'
   );
 }
 
@@ -326,8 +332,17 @@ export function generateProceduralMap(
   sizeOrDims: MapSize | MapDimensions,
   seed: number,
   densitySelection: ArenaDensitySelection = 'mixed',
+  biome: ArenaBiome = 'default',
 ): TileData[][] {
-  const { width, height } = resolveMapDimensions(sizeOrDims);
+  const baseDims = resolveMapDimensions(sizeOrDims);
+  if (isThematicBiome(biome)) {
+    const grid = generateThematicArenaGrid(biome, baseDims, seed, {
+      denseVariant: densitySelection === 'closed',
+    });
+    ensureArenaConnectivity(grid);
+    return grid;
+  }
+  const { width, height } = baseDims;
   const resolvedDensity = resolveArenaDensity(seed, densitySelection);
   const budget = getDensityBudget(resolvedDensity, width, height);
   const rng = mulberry32(seed);
@@ -570,6 +585,33 @@ export function generateAct1ArenaGrid(
       maxForcedZ = Math.max(maxForcedZ, e.forcedPos.z);
     }
   }
+
+  // Route Act 0 (Prontera) & Act 1 (Payon) thematic cards + Side Contracts through thematicMapGenerator
+  if (isThematicBiome(card.biome)) {
+    const reservedCoords = new Set<string>(
+      card.enemies
+        .filter((e) => Boolean(e.forcedPos))
+        .map((e) => `${e.forcedPos!.x},${e.forcedPos!.z}`),
+    );
+    const shaped = shapeThematicDimensions(card.biome, dims, {
+      contractTheme: card.contractArenaTheme,
+      isBoss: card.isBossArena,
+      denseVariant: card.layoutId === 'payon_fields_dense',
+    });
+    const finalDims: MapDimensions = {
+      width: Math.max(shaped.width, maxForcedX + 2),
+      height: Math.max(shaped.height, maxForcedZ + 2),
+    };
+    const thematicGrid = generateThematicArenaGrid(card.biome, finalDims, seed ^ 0x517cc1b7, {
+      contractTheme: card.contractArenaTheme,
+      isBoss: card.isBossArena,
+      denseVariant: card.layoutId === 'payon_fields_dense',
+      reservedCoords,
+    });
+    ensureArenaConnectivity(thematicGrid);
+    return thematicGrid;
+  }
+
   if (card.layoutId === 'rescue_stronghold') {
     const strongholdW = Math.max(dims.width, dims.height, maxForcedX + 2);
     const strongholdH = Math.min(dims.width, dims.height);

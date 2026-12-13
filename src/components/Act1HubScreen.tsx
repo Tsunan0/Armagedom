@@ -149,8 +149,9 @@ interface Act1HubScreenProps {
   onReturnToMenu: () => void;
   onAbandonRun: () => void;
   onRetireAdventurers?: (selectedItemUids: number[]) => void;
-  // 4-Act Campaign & Spiritual Chest Callbacks
+  // 5-Act Campaign & Spiritual Chest Callbacks
   onStartAct1March?: () => void;
+  onAdvanceToAct1Payon?: () => void;
   onStartCampaignNode?: (nodeId: string) => void;
   onResolveBifurcation?: () => void;
   onRecruitOutpostHero?: (candidate: UnitCustomizationDraft, cost: number) => void;
@@ -393,6 +394,7 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
   onAbandonRun,
   onRetireAdventurers,
   onStartAct1March,
+  onAdvanceToAct1Payon,
   onStartCampaignNode,
   onResolveBifurcation,
   onRecruitOutpostHero,
@@ -423,14 +425,28 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
   const [showRetireModal, setShowRetireModal] = useState(false);
 
   const isCampaignMode = Boolean(run.campaignMode);
-  const actRefineCap = getActRefineCap(run.currentAct ?? 1);
+  const currentAct = run.currentAct ?? 0;
+  const campaignNodes = run.campaignNodes ?? [];
+  const totalCampaignNodes = Math.max(1, campaignNodes.length);
+  const activeCampaignNode =
+    campaignNodes.find((n) => !n.completed) ?? campaignNodes[campaignNodes.length - 1];
+  const isAtOutpostNode = Boolean(
+    activeCampaignNode && !activeCampaignNode.completed && activeCampaignNode.kind === 'outpost',
+  );
+  const actRefineCap = getActRefineCap(currentAct);
   const deployCap = isCampaignMode ? 6 : 4;
   const sanctuary = getRelicSanctuaryBonuses(metaProgress);
   const canUseRest = isCampaignMode
-    ? !run.inActActive || (run.currentNodeIndex ?? 1) === 4 || Boolean(run.act2CheckpointUnlocked)
+    ? !run.inActActive ||
+      isAtOutpostNode ||
+      Boolean(currentAct === 0 && run.act1CheckpointUnlocked) ||
+      Boolean(run.act2CheckpointUnlocked)
     : !run.lockedDistrictId || Boolean(run.stageRestUnlocked);
   const canUseMarket = isCampaignMode
-    ? !run.inActActive || (run.currentNodeIndex ?? 1) === 4 || Boolean(run.act2CheckpointUnlocked)
+    ? !run.inActActive ||
+      isAtOutpostNode ||
+      Boolean(currentAct === 0 && run.act1CheckpointUnlocked) ||
+      Boolean(run.act2CheckpointUnlocked)
     : !run.lockedDistrictId || Boolean(run.stageMarketUnlocked);
   const districtOrderList =
     run.districtOrder && run.districtOrder.length > 0 ? run.districtOrder : DISTRICT_ORDER;
@@ -506,12 +522,26 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
           <div>
             <h1 className="font-display text-base sm:text-lg font-bold tracking-wider text-[#f7f1e3]">
               {isCampaignMode
-                ? `ATO ${run.currentAct ?? 1} · CAMPANHA DE MIDGARD`
+                ? currentAct === 0
+                  ? 'ATO 0 · PRONTERA — CAMPOS & ESGOTOS'
+                  : currentAct === 1
+                    ? 'ATO 1 · PAYON — CAVERNA & CAMPOS'
+                    : `ATO ${currentAct} · CAMPANHA DE MIDGARD`
                 : 'ATO 1 · CAMPANHA DOS 4 BIOMAS'}
             </h1>
             <p className="text-xs text-[#b7ab98]">
               {isCampaignMode
-                ? `Nó ${Math.min(7, run.currentNodeIndex ?? 1)}/7 · ${run.inActActive ? 'Em Marcha' : run.act2CheckpointUnlocked ? 'Checkpoint Ato 2' : 'Base de Prontera (Ponto 0)'} · Reserva: ${run.reserveSquad.length}/6 · Escalados: ${healthyDeployedCount}/6 · Ferreiro até +${actRefineCap}`
+                ? `Nó ${Math.min(totalCampaignNodes, run.currentNodeIndex ?? 1)}/${totalCampaignNodes} · ${
+                    run.inActActive
+                      ? 'Em Marcha'
+                      : currentAct === 0 && run.act1CheckpointUnlocked
+                        ? 'Ato 0 Concluído (Ato 1 Liberado)'
+                        : run.act2CheckpointUnlocked
+                          ? 'Checkpoint Ato 2'
+                          : currentAct === 1
+                            ? 'Posto de Payon (Ponto 0)'
+                            : 'Base de Prontera (Ponto 0)'
+                  } · Reserva: ${run.reserveSquad.length}/6 · Escalados: ${healthyDeployedCount}/6 · Ferreiro até +${actRefineCap}`
                 : `Distritos: ${run.clearedDistrictsCount}/4 · Nível Global ${run.globalTier}/4 · Arenas: ${run.act1Stats.arenasCompleted}/${TOTAL_ACT1_COMBATS} · Reserva: ${run.reserveSquad.length} heróis · Deslocados: ${healthyDeployedCount}/4 · Glória: ${run.act1Stats.gloryAwarded} Frag.`}
             </p>
           </div>
@@ -723,6 +753,7 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
                 meta={metaProgress}
                 healthyDeployedCount={healthyDeployedCount}
                 onStartAct1March={onStartAct1March}
+                onAdvanceToAct1Payon={onAdvanceToAct1Payon}
                 onStartCampaignNode={onStartCampaignNode}
                 onResolveBifurcation={onResolveBifurcation}
                 onRecruitOutpostHero={onRecruitOutpostHero}

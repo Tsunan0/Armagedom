@@ -711,6 +711,11 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                             {active && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
                             <span className="text-sm font-bold text-[#f7f1e3]">{sub.name}</span>
                             <span className="text-[11px] text-[#b7ab98]">· {sub.roleBadge}</span>
+                            {typeof sub.budget === 'number' && (
+                              <span className="text-[10px] font-mono font-semibold text-sky-300">
+                                · Budget {sub.budget}
+                              </span>
+                            )}
                           </div>
                           <span
                             className="text-[11px] font-bold"

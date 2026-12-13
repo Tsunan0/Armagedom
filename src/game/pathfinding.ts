@@ -24,6 +24,17 @@ export function isTilePassable(tile: TileData): boolean {
   return isPassableObstacle(tile.obstacle, tile.destroyed);
 }
 
+export function isTilePassableForUnit(
+  tile: TileData,
+  unit?: { canFly?: boolean; canWalkOnWater?: boolean } | null,
+): boolean {
+  if ((tile.tempPillarTurns ?? 0) > 0) return false;
+  if (tile.obstacle === 'water_canal' && !tile.destroyed) {
+    return Boolean(unit?.canFly || unit?.canWalkOnWater);
+  }
+  return isPassableObstacle(tile.obstacle, tile.destroyed);
+}
+
 export function isTileFlyableOver(tile: TileData): boolean {
   if ((tile.tempPillarTurns ?? 0) > 0) return false;
   return isFlyableOverObstacle(tile.obstacle, tile.destroyed);
@@ -188,6 +199,7 @@ export function canFootprintFitAt(
     team?: CombatUnit['team'];
     footprintSize?: 1 | 2 | 3;
     canFly?: boolean;
+    canWalkOnWater?: boolean;
     incorporeal?: boolean;
   },
   ax: number,
@@ -209,9 +221,9 @@ export function canFootprintFitAt(
       const tile = grid[gz]?.[gx];
       if (!tile) return false;
       if (forStop) {
-        if (!isTilePassable(tile)) return false;
+        if (!isTilePassableForUnit(tile, unit)) return false;
       } else if (!unit.incorporeal) {
-        const ok = unit.canFly ? isTileFlyableOver(tile) : isTilePassable(tile);
+        const ok = unit.canFly ? isTileFlyableOver(tile) : isTilePassableForUnit(tile, unit);
         if (!ok) return false;
       }
 

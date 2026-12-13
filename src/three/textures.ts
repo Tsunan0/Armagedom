@@ -12,6 +12,8 @@ export interface ProceduralTextures {
   floorLight: THREE.CanvasTexture;
   floorDark: THREE.CanvasTexture;
   biomeFloors: Record<ArenaBiome, FloorTextureQuad>;
+  dirtTrail: THREE.CanvasTexture;
+  sewerWater: THREE.CanvasTexture;
   frozenWater: THREE.CanvasTexture;
   forestVines: THREE.CanvasTexture;
   moltenLava: THREE.CanvasTexture;
@@ -91,30 +93,166 @@ function createBiomeFloorTexture(
     ctx.fillRect(0, 0, 256, 256);
   }
 
-  if (biome === 'forest') {
-    // Grass tufts, moss speckles, and tiny fallen leaves
-    for (let i = 0; i < 420; i++) {
+  if (biome === 'forest' || biome === 'prontera_meadow' || biome === 'prontera_woods') {
+    const isMeadow = biome === 'prontera_meadow';
+    const isWoods = biome === 'prontera_woods';
+    // Grass tufts, moss speckles, wildflowers (meadow), or shaded forest humus (woods)
+    for (let i = 0; i < (isMeadow ? 460 : 420); i++) {
       const gx = rng() * 256;
       const gy = rng() * 256;
-      const alpha = 0.08 + rng() * 0.14;
-      ctx.strokeStyle =
-        rng() > 0.38
-          ? `rgba(134, 239, 172, ${alpha})`
-          : `rgba(20, 45, 22, ${alpha * 1.25})`;
+      const alpha = 0.09 + rng() * 0.15;
+      ctx.strokeStyle = isMeadow
+        ? rng() > 0.35
+          ? `rgba(190, 242, 100, ${alpha})`
+          : `rgba(54, 108, 38, ${alpha * 1.15})`
+        : isWoods
+          ? rng() > 0.45
+            ? `rgba(74, 148, 72, ${alpha})`
+            : `rgba(18, 34, 18, ${alpha * 1.35})`
+          : rng() > 0.38
+            ? `rgba(134, 239, 172, ${alpha})`
+            : `rgba(20, 45, 22, ${alpha * 1.25})`;
       ctx.lineWidth = 1.4 + rng() * 1.2;
       ctx.beginPath();
       ctx.moveTo(gx, gy);
       ctx.lineTo(gx + (rng() - 0.5) * 9, gy - 5 - rng() * 8);
       ctx.stroke();
     }
-    for (let i = 0; i < 45; i++) {
+    for (let i = 0; i < (isMeadow ? 28 : 52); i++) {
       const lx = rng() * 256;
       const ly = rng() * 256;
-      ctx.fillStyle =
-        rng() > 0.5 ? 'rgba(163, 132, 68, 0.24)' : 'rgba(74, 124, 62, 0.26)';
+      ctx.fillStyle = isMeadow
+        ? rng() > 0.5
+          ? 'rgba(254, 249, 195, 0.42)'
+          : 'rgba(132, 204, 22, 0.25)'
+        : rng() > 0.5
+          ? 'rgba(133, 94, 52, 0.32)'
+          : 'rgba(54, 96, 44, 0.28)';
       ctx.beginPath();
-      ctx.ellipse(lx, ly, 2.5 + rng() * 3.5, 1.5 + rng() * 2, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(lx, ly, 2.2 + rng() * 3, 1.5 + rng() * 2, rng() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
+    }
+  } else if (biome === 'payon_fields' || biome === 'payon_clearing') {
+    // Reddish oriental mountain earth scattered with golden-ochre dry leaves & pine needles
+    for (let i = 0; i < 620; i++) {
+      const x = rng() * 256;
+      const y = rng() * 256;
+      const a = 0.05 + rng() * 0.09;
+      ctx.fillStyle =
+        rng() > 0.45 ? `rgba(217, 155, 96, ${a})` : `rgba(58, 28, 16, ${a * 1.35})`;
+      ctx.fillRect(x, y, 2 + rng() * 3, 2 + rng() * 3);
+    }
+    for (let i = 0; i < 65; i++) {
+      const lx = 8 + rng() * 240;
+      const ly = 8 + rng() * 240;
+      ctx.fillStyle =
+        rng() > 0.45 ? 'rgba(217, 119, 6, 0.34)' : 'rgba(101, 163, 45, 0.26)';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, 3 + rng() * 4, 1.5 + rng() * 2, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (biome === 'prontera_sewers') {
+    // Damp underground brick masonry cobbles with dark moss mortar
+    const rows = 4;
+    const cols = 4;
+    const rw = 256 / cols;
+    const rh = 256 / rows;
+    for (let r = 0; r < rows; r++) {
+      const off = r % 2 === 0 ? 0 : rw * 0.5;
+      for (let c = -1; c <= cols; c++) {
+        const bx = c * rw + off;
+        const by = r * rh;
+        const shade = 52 + Math.floor(rng() * 18);
+        ctx.fillStyle = `rgb(${shade}, ${shade + 8}, ${shade + 10})`;
+        ctx.fillRect(bx + 3, by + 3, rw - 6, rh - 6);
+        ctx.strokeStyle = 'rgba(20, 48, 30, 0.55)';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(bx + 2, by + 2, rw - 4, rh - 4);
+      }
+    }
+    for (let i = 0; i < 20; i++) {
+      const mx = rng() * 256;
+      const my = rng() * 256;
+      const g = ctx.createRadialGradient(mx, my, 2, mx, my, 14 + rng() * 20);
+      g.addColorStop(0, 'rgba(63, 128, 52, 0.32)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
+    }
+  } else if (biome === 'climax_sanctuary' || biome === 'climax_profane') {
+    const isSanctuary = biome === 'climax_sanctuary';
+    // Carved marble sanctuary flagstones (bright ivory/gold vs dark obsidian/violet)
+    for (let i = 0; i < 420; i++) {
+      const x = rng() * 256;
+      const y = rng() * 256;
+      ctx.fillStyle = isSanctuary
+        ? rng() > 0.5
+          ? 'rgba(255, 255, 255, 0.14)'
+          : 'rgba(180, 155, 110, 0.1)'
+        : rng() > 0.5
+          ? 'rgba(168, 85, 247, 0.11)'
+          : 'rgba(8, 4, 18, 0.2)';
+      ctx.fillRect(x, y, 2 + rng() * 3, 2 + rng() * 3);
+    }
+    // Delicate marble veins / profane rift lines
+    for (let i = 0; i < 6; i++) {
+      let vx = rng() * 256;
+      let vy = rng() * 256;
+      ctx.strokeStyle = isSanctuary
+        ? 'rgba(212, 175, 55, 0.24)'
+        : 'rgba(168, 85, 247, 0.28)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(vx, vy);
+      for (let s = 0; s < 4; s++) {
+        vx += (rng() - 0.5) * 55;
+        vy += (rng() - 0.5) * 55;
+        ctx.lineTo(vx, vy);
+      }
+      ctx.stroke();
+    }
+    // Ornamental inner border inlay
+    ctx.strokeStyle = isSanctuary ? 'rgba(212, 175, 55, 0.36)' : 'rgba(147, 51, 234, 0.32)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(18, 18, 220, 220);
+  } else if (biome === 'payon_cave' || biome === 'payon_temple') {
+    const isTemple = biome === 'payon_temple';
+    for (let i = 0; i < 680; i++) {
+      const x = rng() * 256;
+      const y = rng() * 256;
+      const a = 0.05 + rng() * 0.08;
+      ctx.fillStyle =
+        rng() > 0.45 ? `rgba(186, 204, 224, ${a})` : `rgba(12, 16, 24, ${a * 1.4})`;
+      ctx.fillRect(x, y, 2 + rng() * 3, 2 + rng() * 3);
+    }
+    if (isTemple) {
+      // Cracked oriental temple flagstone border & faded vermilion/bronze rune frame
+      ctx.strokeStyle = 'rgba(153, 27, 27, 0.28)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(16, 16, 224, 224);
+      for (let i = 0; i < 5; i++) {
+        let cx = 24 + rng() * 208;
+        let cy = 24 + rng() * 208;
+        ctx.strokeStyle = 'rgba(10, 14, 20, 0.45)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        for (let s = 0; s < 3; s++) {
+          cx += (rng() - 0.5) * 44;
+          cy += (rng() - 0.5) * 44;
+          ctx.lineTo(cx, cy);
+        }
+        ctx.stroke();
+      }
+    } else {
+      for (let i = 0; i < 26; i++) {
+        const px = 12 + rng() * 232;
+        const py = 12 + rng() * 232;
+        ctx.fillStyle = 'rgba(100, 116, 139, 0.34)';
+        ctx.beginPath();
+        ctx.ellipse(px, py, 3 + rng() * 5, 2 + rng() * 3.5, rng() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   } else if (biome === 'snow') {
     // Wind-swept snowdrift ripples and subtle frost glints
@@ -210,14 +348,85 @@ function createBiomeFloorTexture(
 
   // Soft beveled border seam matching biome
   ctx.strokeStyle = seamHex;
-  ctx.lineWidth = biome === 'forest' || biome === 'snow' ? 5 : 7;
+  ctx.lineWidth =
+    biome === 'forest' || biome === 'snow' || biome === 'prontera_meadow' || biome === 'prontera_woods'
+      ? 5
+      : 7;
   ctx.strokeRect(3, 3, 250, 250);
 
   ctx.strokeStyle =
-    biome === 'snow' ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.055)';
+    biome === 'snow' || biome === 'climax_sanctuary'
+      ? 'rgba(255,255,255,0.28)'
+      : 'rgba(255,255,255,0.055)';
   ctx.lineWidth = 2;
   ctx.strokeRect(8, 8, 240, 240);
 
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+function createDirtTrailTexture(maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0xa17a4d22);
+  ctx.fillStyle = '#9c7850';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 540; i++) {
+    const x = rng() * 256;
+    const y = rng() * 256;
+    const a = 0.06 + rng() * 0.1;
+    ctx.fillStyle = rng() > 0.45 ? `rgba(235, 205, 165, ${a})` : `rgba(68, 44, 24, ${a * 1.3})`;
+    ctx.fillRect(x, y, 2 + rng() * 4, 2 + rng() * 4);
+  }
+  for (let i = 0; i < 24; i++) {
+    const px = 12 + rng() * 232;
+    const py = 12 + rng() * 232;
+    ctx.fillStyle = 'rgba(92, 68, 44, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(px, py, 3 + rng() * 4, 2 + rng() * 3, rng() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(78, 56, 34, 0.45)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(2.5, 2.5, 251, 251);
+  return finalizeColorTexture(canvas, maxAniso);
+}
+
+function createSewerWaterTexture(maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  const rng = createRng(0x1f4e4588);
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#163d34');
+  grad.addColorStop(0.5, '#1d4d42');
+  grad.addColorStop(1, '#12312a');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Murky ripples & sluggish current streaks
+  for (let i = 0; i < 24; i++) {
+    const sx = rng() * 256;
+    const sy = rng() * 256;
+    ctx.strokeStyle =
+      rng() > 0.4 ? 'rgba(134, 239, 172, 0.18)' : 'rgba(5, 20, 16, 0.32)';
+    ctx.lineWidth = 2 + rng() * 3;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.quadraticCurveTo(sx + (rng() - 0.5) * 28, sy + 24, sx + (rng() - 0.5) * 16, sy + 52);
+    ctx.stroke();
+  }
+  // Olive moss scum patches along edges
+  for (let i = 0; i < 14; i++) {
+    const cx = rng() * 256;
+    const cy = rng() * 256;
+    const rad = 10 + rng() * 22;
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, rad);
+    g.addColorStop(0, 'rgba(101, 163, 13, 0.28)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+  ctx.strokeStyle = 'rgba(15, 36, 30, 0.72)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 248, 248);
   return finalizeColorTexture(canvas, maxAniso);
 }
 
@@ -609,14 +818,88 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     createBiomeFloorTexture('volcanic', 3, '#3a1614', '#220b0a', maxAniso),
   ];
 
+  const pronteraMeadowQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('prontera_meadow', 0, '#5a8f3d', '#3e6929', maxAniso),
+    createBiomeFloorTexture('prontera_meadow', 1, '#669c46', '#46732f', maxAniso),
+    createBiomeFloorTexture('prontera_meadow', 2, '#508236', '#385e24', maxAniso),
+    createBiomeFloorTexture('prontera_meadow', 3, '#6ea54b', '#4d7c33', maxAniso),
+  ];
+
+  const pronteraWoodsQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('prontera_woods', 0, '#2a4626', '#192b17', maxAniso),
+    createBiomeFloorTexture('prontera_woods', 1, '#344c29', '#203219', maxAniso),
+    createBiomeFloorTexture('prontera_woods', 2, '#243a21', '#152414', maxAniso),
+    createBiomeFloorTexture('prontera_woods', 3, '#3c4d2b', '#26341a', maxAniso),
+  ];
+
+  const pronteraSewersQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('prontera_sewers', 0, '#364147', '#1d2729', maxAniso),
+    createBiomeFloorTexture('prontera_sewers', 1, '#2f3a3f', '#192224', maxAniso),
+    createBiomeFloorTexture('prontera_sewers', 2, '#3d494d', '#222d2f', maxAniso),
+    createBiomeFloorTexture('prontera_sewers', 3, '#2b3539', '#161e20', maxAniso),
+  ];
+
+  const climaxSanctuaryQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('climax_sanctuary', 0, '#ded7c8', '#b0a48c', maxAniso),
+    createBiomeFloorTexture('climax_sanctuary', 1, '#d4ccb9', '#a69a82', maxAniso),
+    createBiomeFloorTexture('climax_sanctuary', 2, '#e6e0d2', '#b9ae97', maxAniso),
+    createBiomeFloorTexture('climax_sanctuary', 3, '#ccc3af', '#9c9078', maxAniso),
+  ];
+
+  const climaxProfaneQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('climax_profane', 0, '#2c2438', '#171122', maxAniso),
+    createBiomeFloorTexture('climax_profane', 1, '#251e30', '#120d1b', maxAniso),
+    createBiomeFloorTexture('climax_profane', 2, '#342a42', '#1d152a', maxAniso),
+    createBiomeFloorTexture('climax_profane', 3, '#20192b', '#0f0a17', maxAniso),
+  ];
+
+  const payonFieldsQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('payon_fields', 0, '#6e4a31', '#472d1b', maxAniso),
+    createBiomeFloorTexture('payon_fields', 1, '#7a5438', '#503420', maxAniso),
+    createBiomeFloorTexture('payon_fields', 2, '#62412b', '#3f2818', maxAniso),
+    createBiomeFloorTexture('payon_fields', 3, '#835b3d', '#583923', maxAniso),
+  ];
+
+  const payonClearingQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('payon_clearing', 0, '#7c5d3a', '#533c23', maxAniso),
+    createBiomeFloorTexture('payon_clearing', 1, '#876741', '#5c4327', maxAniso),
+    createBiomeFloorTexture('payon_clearing', 2, '#6e5232', '#49351e', maxAniso),
+    createBiomeFloorTexture('payon_clearing', 3, '#726038', '#4c3e23', maxAniso),
+  ];
+
+  const payonCaveQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('payon_cave', 0, '#3a4552', '#222933', maxAniso),
+    createBiomeFloorTexture('payon_cave', 1, '#323c48', '#1d232b', maxAniso),
+    createBiomeFloorTexture('payon_cave', 2, '#434f5e', '#28303b', maxAniso),
+    createBiomeFloorTexture('payon_cave', 3, '#2c3540', '#181d24', maxAniso),
+  ];
+
+  const payonTempleQuad: FloorTextureQuad = [
+    createBiomeFloorTexture('payon_temple', 0, '#3d3942', '#221f26', maxAniso),
+    createBiomeFloorTexture('payon_temple', 1, '#35313a', '#1d1a21', maxAniso),
+    createBiomeFloorTexture('payon_temple', 2, '#47414d', '#29242e', maxAniso),
+    createBiomeFloorTexture('payon_temple', 3, '#302c34', '#18151b', maxAniso),
+  ];
+
   const biomeFloors: Record<ArenaBiome, FloorTextureQuad> = {
     default: defaultQuad,
     forest: forestQuad,
     snow: snowQuad,
     cavern: cavernQuad,
     volcanic: volcanicQuad,
+    prontera_meadow: pronteraMeadowQuad,
+    prontera_woods: pronteraWoodsQuad,
+    prontera_sewers: pronteraSewersQuad,
+    climax_sanctuary: climaxSanctuaryQuad,
+    climax_profane: climaxProfaneQuad,
+    payon_fields: payonFieldsQuad,
+    payon_clearing: payonClearingQuad,
+    payon_cave: payonCaveQuad,
+    payon_temple: payonTempleQuad,
   };
 
+  const dirtTrail = createDirtTrailTexture(maxAniso);
+  const sewerWater = createSewerWaterTexture(maxAniso);
   const frozenWater = createFrozenWaterTexture(maxAniso);
   const forestVines = createForestVinesTexture(maxAniso);
   const moltenLava = createMoltenLavaTexture(maxAniso);
@@ -633,6 +916,8 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     floorLight: defaultQuad[0],
     floorDark: defaultQuad[2],
     biomeFloors,
+    dirtTrail,
+    sewerWater,
     frozenWater,
     forestVines,
     moltenLava,
@@ -646,6 +931,8 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     contactShadow,
     dispose: () => {
       Object.values(biomeFloors).forEach((quad) => quad.forEach((t) => t.dispose()));
+      dirtTrail.dispose();
+      sewerWater.dispose();
       frozenWater.dispose();
       forestVines.dispose();
       moltenLava.dispose();

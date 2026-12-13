@@ -1,7 +1,12 @@
 import {
+  GeneratedBudgetRoomResult,
+  generateBudgetRoomEnemies,
+} from './budgetRoomGenerator';
+import {
   Act1RouteBranch,
   ArenaEnemySpec,
   ArenaMissionCard,
+  BudgetRoomConfig,
   CampaignActId,
   CampaignNodeState,
   RoadEventDefinition,
@@ -21,21 +26,33 @@ export interface CampaignActOverview {
 
 export const CAMPAIGN_ACTS: CampaignActOverview[] = [
   {
-    id: 1,
-    title: 'Ato 1: A Expansão de Prontera',
-    levelRange: 'Níveis 1 → 10',
-    biomeSummary: 'Arredores de Prontera, Bosque de Payon & Esgotos de Prontera',
+    id: 0,
+    title: 'Ato 0: Prontera — Campos & Esgotos',
+    levelRange: 'Níveis 1 → 6',
+    biomeSummary: 'Portões de Prontera, Bosque & Campos Extras ou Esgotos de Prontera',
     blacksmithCap: 2,
     loreHook:
-      '100 anos após Thanatos selar Morroc, Prontera expande suas fronteiras. Seu esquadrão limpa campos, bosques e galerias enquanto rumores sobre Glastheim e a Corporação Rekenber emergem.',
+      '100 anos após Thanatos selar Morroc, Prontera expande suas fronteiras. Seu esquadrão desbrava os campos iniciais e escolhe (por sorteio de rota) os bosques extras ou os esgotos sob a capital.',
     threatsAndBoss:
-      'Bestiário inicial (Nv 1–20): Porings, Besouros-Ladrões, Salgueiros, Esqueletos, Poporings e Esporos — culminando no Salgueiro Ancião ou na Matriarca dos Esgotos.',
+      '23 criaturas de Prontera (Budget 1–6) culminando na Arena do MVP contra Angeling (Sagrado) ou Deviling (Sombrio).',
+    playableNow: true,
+  },
+  {
+    id: 1,
+    title: 'Ato 1: Payon — Caverna & Campos',
+    levelRange: 'Níveis 6 → 12',
+    biomeSummary: 'Arredores de Payon, Acampamento & Caverna de Payon ou Campos de Payon',
+    blacksmithCap: 2,
+    loreHook:
+      'Com Prontera assegurada, a expedição marcha para leste rumo a Payon. Após o Acampamento de Aventureiros, a trilha se divide entre as catacumbas amaldiçoadas e as florestas ancestrais.',
+    threatsAndBoss:
+      '25 criaturas de Payon (Budget 1–8), incluindo Nove Caldas e Gato de Nove Caudas, culminando em Flor do Luar (Caverna) ou Eddga (Campos).',
     playableNow: true,
   },
   {
     id: 2,
     title: 'Ato 2: A Queda de Glastheim',
-    levelRange: 'Níveis 10 → 20',
+    levelRange: 'Níveis 12 → 20',
     biomeSummary: 'Arredores de Geffen & Ruínas Amaldiçoadas de Glastheim',
     blacksmithCap: 4,
     loreHook:
@@ -48,7 +65,8 @@ export const CAMPAIGN_ACTS: CampaignActOverview[] = [
     id: 3,
     title: 'Ato 3: A Crise das Nações & 2ª Classe',
     levelRange: 'Níveis 20 → 30',
-    biomeSummary: 'Parte A: Schwaltzwald (Lighthalzen & Biolab) → Parte B: Arunafeltz (Rachel, Caverna de Gelo & Vulcão de Thor)',
+    biomeSummary:
+      'Parte A: Schwaltzwald (Lighthalzen & Biolab) → Parte B: Arunafeltz (Rachel, Caverna de Gelo & Vulcão de Thor)',
     blacksmithCap: 5,
     loreHook:
       'Após o desaparecimento do Rei Tristão III, a Corte investiga a clonagem da Corporação Rekenber no Biolab e impede uma Guerra Santa nos Terrenos Sagrados de Arunafeltz.',
@@ -81,10 +99,69 @@ function mulberry32(seed: number) {
   };
 }
 
+function rollStageCombatCount(seed: number, salt: number): 1 | 2 {
+  const rng = mulberry32((seed ^ (salt * 2654435761)) >>> 0);
+  return rng() < 0.5 ? 1 : 2;
+}
+
+export function getRouteDisplayLabel(
+  actId: CampaignActId,
+  route: Act1RouteBranch | null,
+): string {
+  if (actId === 0) {
+    if (route === 'prontera_woods') return 'Rota A · Campos Extras & Bosque de Prontera';
+    if (route === 'prontera_sewers') return 'Rota B · Esgotos de Prontera';
+    return 'A sortear na Bifurcação do Ato 0';
+  }
+  if (actId === 1) {
+    if (route === 'payon_cave') return 'Rota A · Caverna de Payon (MVP: Flor do Luar)';
+    if (route === 'payon_fields') return 'Rota B · Campos de Payon (MVP: Eddga)';
+    return 'A sortear no Acampamento de Aventureiros';
+  }
+  return 'Ato em Preparação';
+}
+
 /**
- * Fixed Encounter Composition (team-size independent):
- * - Encounters keep fixed enemy count, HP, and damage regardless of how many heroes the player deploys (1–6).
- * - Still applies Boss Sabotage debuffs and assigns 2x2 (Elites/Large) and 3x3 (Bosses) footprints.
+ * Resolve inimigos de uma carta de missão:
+ * - Se a carta possuir `budgetRoom`, usa o motor procedural de Budget escalável por H (heróis escalados).
+ * - Caso contrário, mantém o escalonamento legado (Mini-Ato / Distritos).
+ */
+export function resolveMissionCardEnemies(
+  card: ArenaMissionCard,
+  deployedCount: number,
+  runSeed: number,
+  options?: {
+    bossHpPenaltyPct?: number;
+    bossEscortReduction?: number;
+    bossEscortBudgetScale?: number;
+    isArenaContract?: boolean;
+    isRescueContract?: boolean;
+  },
+): {
+  enemies: ArenaEnemySpec[];
+  budgetSummaryText?: string;
+  budgetResult?: GeneratedBudgetRoomResult;
+} {
+  if (card.budgetRoom) {
+    const generated = generateBudgetRoomEnemies(card.budgetRoom, deployedCount, runSeed, {
+      bossHpPenaltyPct: options?.bossHpPenaltyPct,
+      bossEscortReduction: options?.bossEscortReduction,
+      bossEscortBudgetScale: options?.bossEscortBudgetScale,
+    });
+    return {
+      enemies: generated.enemies,
+      budgetSummaryText: generated.summaryText,
+      budgetResult: generated,
+    };
+  }
+  return {
+    enemies: scaleEnemiesProportionally(card.enemies, deployedCount, options),
+    budgetSummaryText: card.budgetSummaryText,
+  };
+}
+
+/**
+ * Legacy fallback scaling for non-budget arenas (Mini-Act / Legacy District cards).
  */
 export function scaleEnemiesProportionally(
   baseEnemies: ArenaEnemySpec[],
@@ -98,7 +175,6 @@ export function scaleEnemiesProportionally(
 ): ArenaEnemySpec[] {
   let enemies = baseEnemies.map((e) => ({ ...e }));
 
-  // Apply Sabotage Contract debuffs to Boss arenas
   const hasBoss = enemies.some((e) => e.isBoss);
   if (hasBoss && (options?.bossEscortReduction ?? 0) > 0) {
     let toRemove = options!.bossEscortReduction!;
@@ -126,7 +202,6 @@ export function scaleEnemiesProportionally(
     return e;
   };
 
-  // Arena Contract ("Prova de Campeão") uses fixed elite sizing (Grande 2x2) regardless of party size
   if (options?.isArenaContract) {
     return enemies.map((e) => ({
       ...assignFootprint(e),
@@ -134,34 +209,26 @@ export function scaleEnemiesProportionally(
     }));
   }
 
-  // Rescue Contract keeps a fixed, fair mid-Act 1 garrison regardless of party size
   if (options?.isRescueContract) {
-    const hpFactor = 0.82;
-    const dmgFactor = 0.82;
     return enemies.map((e) =>
       assignFootprint({
         ...e,
         footprintSize: e.footprintSize ?? (e.isBoss ? 3 : 1),
-        hpScale: Number(Math.max(0.45, (e.hpScale ?? 1) * hpFactor).toFixed(2)),
-        damageScale: Number(Math.max(0.62, (e.damageScale ?? 1) * dmgFactor).toFixed(2)),
+        hpScale: Number(Math.max(0.45, (e.hpScale ?? 1) * 0.82).toFixed(2)),
+        damageScale: Number(Math.max(0.62, (e.damageScale ?? 1) * 0.82).toFixed(2)),
       }),
     );
   }
 
-  // Standard & Boss Campaign Encounters: fixed horde composition independent of team size
   const bosses = enemies.filter((e) => e.isBoss);
   const regulars = enemies.filter((e) => !e.isBoss);
   const templates = regulars.length > 0 ? regulars : enemies;
-
-  const baseHpFactor = 0.84;
-  const bossHpFactor = 1.0;
 
   const scaled: ArenaEnemySpec[] = [
     ...bosses.map((e) =>
       assignFootprint({
         ...e,
         footprintSize: e.footprintSize ?? 3,
-        hpScale: Number(((e.hpScale ?? 1) * bossHpFactor).toFixed(2)),
       }),
     ),
     ...regulars.map((e) => {
@@ -170,7 +237,7 @@ export function scaleEnemiesProportionally(
       return {
         ...assigned,
         hpScale: Number(
-          Math.max(0.34, (assigned.hpScale ?? 1) * (isLarge ? 0.98 : baseHpFactor)).toFixed(2),
+          Math.max(0.34, (assigned.hpScale ?? 1) * (isLarge ? 0.98 : 0.84)).toFixed(2),
         ),
         damageScale: Number(
           Math.max(0.66, (assigned.damageScale ?? 1) * (isLarge ? 0.96 : 0.84)).toFixed(2),
@@ -179,7 +246,6 @@ export function scaleEnemiesProportionally(
     }),
   ];
 
-  // Add fixed weaker horde swarm copies to populate 4x arenas consistently
   const extraSwarm = hasBoss ? 3 : 4;
   for (let i = 0; i < extraSwarm; i++) {
     const src = templates[i % Math.max(1, templates.length)];
@@ -198,684 +264,1643 @@ export function scaleEnemiesProportionally(
   return scaled;
 }
 
-export function buildAct1SideContracts(
-  route: Act1RouteBranch | null,
-): SideContractState[] {
-  const isSewers = route === 'prontera_sewers';
-  return [
-    {
-      id: 'contract_extraction',
-      kind: 'extraction',
-      title: 'Extração: Carga Pesada',
-      subtitle: 'Coleta tática com peso de mochila · Reforços crescentes',
-      description:
-        'Colete até 4 pacotes de minérios de forja espalhados pelo mapa (2 slots cada na mochila) e recue pela Zona Segura. Quanto mais demorar, mais inimigos saqueadores chegam.',
-      rewardSummary: 'Grande carga de Fragmentos de Forja (+3 a +8) + Ouro proporcional aos pacotes',
-      unlockedAtNode: 2,
-      minDeployed: 1,
-      maxDeployed: 6,
-      completed: false,
-      arenaCard: {
-        id: 'act1_contract_extraction',
-        districtId: isSewers ? 'cavern_depths' : 'wind_forest',
-        indexInDistrict: 0,
-        name: 'Contrato de Extração — Carga Pesada',
-        subtitle: 'Colete pacotes (2 slots/cada) e saia pela Zona Segura',
-        description:
-          'Pise nos pacotes de minério para colocá-los na mochila do herói. Exceder 4+FOR reduz movimento. Use o botão Recuar/Extrair quando decidir parar.',
-        mapSize: 12,
-        weather: isSewers ? 'cave' : 'clear',
-        layoutId: isSewers ? 'cavern_mine' : 'forest_edge',
-        primaryObjective: 'Extrair ao menos 1 pacote de minério pela Zona Segura.',
-        secondaryChallengeId: 'no_deaths',
-        secondaryChallengeLabel: 'Extrair sem nenhum herói abatido.',
-        secondaryGoldBonus: 25,
-        guaranteedGold: 40,
-        guaranteedLootSlots: 1,
-        enemies: isSewers
-          ? [
-              { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro Saqueador 1', hpScale: 0.85, damageScale: 0.85 },
-              { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro Saqueador 2', hpScale: 0.85, damageScale: 0.85 },
-              { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Familiar Vigia', hpScale: 0.85, damageScale: 0.85 },
-            ]
-          : [
-              { family: 'campos_prontera', subclass: 'poring', label: 'Poring Saqueador 1', hpScale: 0.9, damageScale: 0.85 },
-              { family: 'campos_prontera', subclass: 'lunatico', label: 'Lunático Batedor', hpScale: 0.9, damageScale: 0.88 },
-              { family: 'campos_prontera', subclass: 'chonchon', label: 'ChonChon Ligeiro', hpScale: 0.85, damageScale: 0.88 },
-            ],
-      },
-    },
-    {
-      id: 'contract_sabotage',
-      kind: 'sabotage',
-      title: 'Sabotagem: Ataque Cirúrgico',
-      subtitle: 'Destruir 2 ninhadas/cristais em 5 rodadas e recuar',
-      description:
-        'Destrua 2 alvos de suprimento inimigos em até 5 rodadas e evacue pela Zona Segura antes que reforços cerquem o grupo. Favorece times pequenos e rápidos.',
-      rewardSummary: 'Enfraquece o Chefe do Ato 1 (-15% PV do Chefe e -1 escolta) + Ouro & Fragmentos',
-      unlockedAtNode: 2,
-      minDeployed: 1,
-      maxDeployed: 6,
-      completed: false,
-      sabotageBossHpPenaltyPct: 15,
-      sabotageEscortReduction: 1,
-      arenaCard: {
-        id: 'act1_contract_sabotage',
-        districtId: isSewers ? 'cavern_depths' : 'wind_forest',
-        indexInDistrict: 1,
-        name: 'Contrato de Sabotagem — Ataque Cirúrgico',
-        subtitle: 'Destrua 2 alvos críticos em até 5 rodadas e recue',
-        description:
-          'Atacar e destruir os 2 alvos de sabotagem (Ovos / Cristais) enfraquece diretamente a luta final do Ato 1. Reforços surgem pelas bordas.',
-        mapSize: 12,
-        weather: isSewers ? 'cave' : 'clear',
-        layoutId: isSewers ? 'cavern_entry' : 'forest_canopy',
-        primaryObjective: 'Destruir os 2 alvos de sabotagem em até 5 rodadas.',
-        secondaryChallengeId: 'speed_5_rounds',
-        secondaryChallengeLabel: 'Concluir sabotagem dentro do limite de 5 rodadas.',
-        secondaryGoldBonus: 30,
-        guaranteedGold: 45,
-        guaranteedLootSlots: 1,
-        enemies: isSewers
-          ? [
-              { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Patrulha Besouro 1', hpScale: 0.82, damageScale: 0.85 },
-              { family: 'esgotos_catacumbas', subclass: 'poporing', label: 'Poporing Sentinela', hpScale: 0.82, damageScale: 0.85 },
-            ]
-          : [
-              { family: 'floresta_pantano', subclass: 'salgueiro', label: 'Salgueiro Vigia', hpScale: 0.85, damageScale: 0.85 },
-              { family: 'floresta_pantano', subclass: 'zangao', label: 'Zangão Patrulheiro', hpScale: 0.82, damageScale: 0.85 },
-            ],
-      },
-    },
-    {
-      id: 'contract_escort',
-      kind: 'escort',
-      title: 'Escolta: Emissários de Prontera',
-      subtitle: 'Proteja 2 NPCs IA (2 blocos/turno) até a zona de destino',
-      description:
-        'Dois emissários da Corte caminham 2 caselas por turno em direção à Zona Segura. Abra caminho e proteja ambos para recompensa máxima (falha se os 2 morrerem).',
-      rewardSummary: '2 vivos: +85 Ouro + 3 Fragmentos + Capacete · 1 vivo: +45 Ouro + 1 Fragmento',
-      unlockedAtNode: 4,
-      minDeployed: 1,
-      maxDeployed: 6,
-      completed: false,
-      arenaCard: {
-        id: 'act1_contract_escort',
-        districtId: 'wind_forest',
-        indexInDistrict: 2,
-        name: 'Contrato de Escolta — Emissários de Prontera',
-        subtitle: 'Mantenha os 2 emissários vivos até o ponto de destino',
-        description:
-          'Os 2 emissários avançam automaticamente 2 caselas rumo à Zona Segura no final de cada rodada. Empurre ameaças e bloqueie emboscadas.',
-        mapSize: 12,
-        weather: 'clear',
-        layoutId: 'forest_glade',
-        primaryObjective: 'Escortar ao menos 1 Emissário até a Zona Segura.',
-        secondaryChallengeId: 'no_deaths',
-        secondaryChallengeLabel: 'Escortar ambos os emissários vivos sem baixas.',
-        secondaryGoldBonus: 35,
-        guaranteedGold: 50,
-        guaranteedLootSlots: 1,
-        enemies: [
-          { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda Emboscador', hpScale: 0.88, damageScale: 0.88 },
-          { family: 'floresta_pantano', subclass: 'jiboia', label: 'Jiboia da Estrada', hpScale: 0.84, damageScale: 0.86 },
-          { family: 'campos_prontera', subclass: 'rocker', label: 'Rocker Saqueador', hpScale: 0.85, damageScale: 0.85 },
-        ],
-      },
-    },
-    {
-      id: 'contract_rescue',
-      kind: 'rescue',
-      title: 'Resgate: Batedor Aprisionado',
-      subtitle: 'Rompa a guarnição, liberte o cativo e proteja-o até a saída',
-      description:
-        'Um batedor de Prontera está trancado atrás de uma guarnição concentrada em 3 camadas na metade inimiga do terreno. Os guardas permanecem em vigília até o esquadrão cruzar a linha de alerta (ou atacar a guarnição). Chegue a 1 casela para libertá-lo: após o resgate ele ganha turno próprio (5 casas/turno), torna-se alvejável e precisa ser protegido até a Zona Segura.',
-      rewardSummary: '+75 Ouro + 2 Fragmentos + 1 Peça de Equipamento (Capacete/Arma) + XP',
-      unlockedAtNode: 4,
-      minDeployed: 1,
-      maxDeployed: 6,
-      completed: false,
-      arenaCard: {
-        id: 'act1_contract_rescue',
-        districtId: isSewers ? 'cavern_depths' : 'snow_peaks',
-        indexInDistrict: 3,
-        name: 'Contrato de Resgate — Fortaleza dos Carcereiros',
-        subtitle: 'Aproxime-se sem acionar o alarme, rompa a guarda e proteja a fuga do batedor',
-        description:
-          'A guarnição está agrupada na metade inimiga e só entra em alerta quando um herói cruza a metade do terreno (ou ataca um guarda). Chegue a 1 casela do Batedor Cativo para libertá-lo: após resgatado, ele anda 5 casas por turno rumo à Zona Segura e é focado pelos monstros se ninguém interceptar o caminho.',
-        mapSize: 14,
-        weather: isSewers ? 'cave' : 'clear',
-        layoutId: 'rescue_stronghold',
-        primaryObjective: 'Cruzar o perímetro de alerta, romper a guarda, libertar o Batedor e extraí-lo à Zona Segura.',
-        secondaryChallengeId: 'no_deaths',
-        secondaryChallengeLabel: 'Completar resgate sem perder nenhum herói.',
-        secondaryGoldBonus: 30,
-        guaranteedGold: 65,
-        guaranteedLootSlots: 1,
-        enemies: isSewers
-          ? [
-              { family: 'esgotos_catacumbas', subclass: 'esqueleto_bestiario', label: 'Esqueleto da Barricada', hpScale: 0.84, damageScale: 0.78, footprintSize: 1 },
-              { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao_femea', label: 'Besouro Fêmea do Flanco', hpScale: 0.85, damageScale: 0.82 },
-              { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Familiar da Guarita Norte', hpScale: 0.82, damageScale: 0.82 },
-              { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro-Ladrão da Guarita Sul', hpScale: 0.85, damageScale: 0.82 },
-              { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao_femea', label: 'Carcereira da Ninhada', hpScale: 0.9, damageScale: 0.84 },
-            ]
-          : [
-              { family: 'floresta_pantano', subclass: 'salgueiro', label: 'Salgueiro da Barricada', hpScale: 0.86, damageScale: 0.82, footprintSize: 1 },
-              { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda do Flanco', hpScale: 0.84, damageScale: 0.82 },
-              { family: 'campos_prontera', subclass: 'mandragora', label: 'Mandrágora da Guarita Norte', hpScale: 0.84, damageScale: 0.82 },
-              { family: 'floresta_pantano', subclass: 'zangao', label: 'Zangão da Guarita Sul', hpScale: 0.82, damageScale: 0.8 },
-              { family: 'campos_prontera', subclass: 'rocker', label: 'Rocker Carcereiro da Cela', hpScale: 0.9, damageScale: 0.84 },
-            ],
-      },
-    },
-    {
-      id: 'contract_work',
-      kind: 'work',
-      title: 'Contrato de Trabalho: Expedição de Suprimentos',
-      subtitle: 'Envie 1 reserva fora do Ato inteiro · Retorna no Checkpoint',
-      description:
-        'Designe 1 herói da reserva para trabalhar nas rotas logísticas de Prontera durante o Ato. Ele fica indisponível em combate, mas retorna no Checkpoint do Ato 2 trazendo Ouro, Fragmentos (por Nível/FOR) e +80% do XP do Ato.',
-      rewardSummary: 'Ouro + Fragmentos proporcionais ao Nível/FOR + 80% do XP do Ato (sem risco)',
-      unlockedAtNode: 4,
-      completed: false,
-    },
-    {
-      id: 'contract_defense',
-      kind: 'defense',
-      title: 'Resistência: Última Barricada',
-      subtitle: 'Defenda 2 caixas de suprimentos por 4 rodadas contra ondas',
-      description:
-        'Mantenha pelo menos 1 caixa de suprimentos de pé por 4 rodadas enquanto ondas inimigas atacam a barricada. Recompensa consumíveis avançados de alto valor e forte injeção de XP.',
-      rewardSummary: '+1 Poção Sup. + 1 Erva Azul + 1 Óleo Elem. + 1 Perg. Barreira + 2 Frag. + XP',
-      unlockedAtNode: 6,
-      minDeployed: 1,
-      maxDeployed: 6,
-      completed: false,
-      arenaCard: {
-        id: 'act1_contract_defense',
-        districtId: isSewers ? 'cavern_depths' : 'wind_forest',
-        indexInDistrict: 4,
-        name: 'Contrato de Resistência — Última Barricada',
-        subtitle: 'Sobreviva 4 rodadas defendendo os suprimentos de Prontera',
-        description:
-          'Use cobertura e escudos para segurar as ondas por 4 rodadas mantendo ao menos 1 caixa intacta.',
-        mapSize: 12,
-        weather: isSewers ? 'cave' : 'storm',
-        layoutId: isSewers ? 'cavern_deep' : 'forest_glade',
-        primaryObjective: 'Defender as caixas de suprimentos por 4 rodadas.',
-        secondaryChallengeId: 'no_deaths',
-        secondaryChallengeLabel: 'Segurar a barricada sem baixas.',
-        secondaryGoldBonus: 30,
-        guaranteedGold: 50,
-        guaranteedLootSlots: 1,
-        enemies: [
-          { family: 'floresta_pantano', subclass: 'esporo', label: 'Esporo Invasor 1', hpScale: 0.88, damageScale: 0.88 },
-          { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Zumbi da Barricada', hpScale: 0.88, damageScale: 0.88 },
-          { family: 'floresta_pantano', subclass: 'rabo_de_verme', label: 'Rabo de Verme', hpScale: 0.86, damageScale: 0.86 },
-        ],
-      },
-    },
-    {
-      id: 'contract_arena',
-      kind: 'arena',
-      title: 'Arena: Prova de Campeão',
-      subtitle: 'Duelo em Arena Fechada contra Dupla de Elites (esquadrão livre)',
-      description:
-        'Escolha quantos heróis levar para enfrentar uma dupla de Elites em arena fechada. Teste puro de build, capacete e sinergias antes do Chefe do Ato 1.',
-      rewardSummary: 'Peça garantida de Conjunto de Sinergia (Rara) + Salto forte de XP',
-      unlockedAtNode: 6,
-      minDeployed: 1,
-      maxDeployed: 6,
-      completed: false,
-      arenaCard: {
-        id: 'act1_contract_arena',
-        districtId: 'volcanic_ridge',
-        indexInDistrict: 5,
-        name: 'Arena Fechada — Prova de Campeão',
-        subtitle: 'Arena de Elites · Esquadrão livre',
-        description:
-          'Vença a dupla de Elites na arena fechada para receber uma peça garantida de Conjunto de Sinergia e grande bônus de XP.',
-        mapSize: 10,
-        weather: 'clear',
-        layoutId: 'volcanic_rim',
-        primaryObjective: 'Derrotar a Dupla de Elites na Arena.',
-        secondaryChallengeId: 'no_deaths',
-        secondaryChallengeLabel: 'Vencer o duelo sem nenhum herói cair.',
-        secondaryGoldBonus: 40,
-        guaranteedGold: 65,
-        guaranteedLootSlots: 1,
-        enemies: [
-          { family: 'floresta_pantano', subclass: 'besouro_chifre', label: 'Besouro-Chifre [Campeão]', hpScale: 1.05, damageScale: 0.94, rdBonus: 1 },
-          { family: 'deserto_savana', subclass: 'pecopeco', label: 'PecoPeco [Elite]', hpScale: 0.98, damageScale: 0.92 },
-        ],
-      },
-    },
-  ];
+function buildBudgetArenaCard(
+  base: Omit<ArenaMissionCard, 'enemies' | 'budgetSummaryText'> & {
+    budgetRoom: BudgetRoomConfig;
+  },
+  seed: number,
+): ArenaMissionCard {
+  const preview = generateBudgetRoomEnemies(
+    base.budgetRoom,
+    base.budgetRoom.expectedHeroes,
+    seed,
+  );
+  return {
+    ...base,
+    enemies: preview.enemies,
+    budgetSummaryText: preview.summaryText,
+  };
 }
 
-export function buildAct1CampaignNodes(
+// ============================================================================
+// ATO 0: PRONTERA — CAMPOS & ESGOTOS (23 MONSTROS + 2 MVPs)
+// ============================================================================
+
+export function buildAct0CampaignNodes(
   seed: number,
   route: Act1RouteBranch | null,
 ): CampaignNodeState[] {
   const isSewers = route === 'prontera_sewers';
-  const routeLabel =
-    route === null
-      ? 'A definir no Nó 2 (Campos/Bosque ou Esgotos)'
-      : isSewers
-        ? 'Esgotos de Prontera'
-        : 'Campos & Bosque de Prontera';
+  const isWoods = route === 'prontera_woods';
+  const nodes: CampaignNodeState[] = [];
+  let idx = 0;
 
-  const node1Arena: ArenaMissionCard = {
-    id: 'act1_node_1',
-    districtId: 'snow_peaks',
-    indexInDistrict: 0,
-    name: 'Nó 1 · Arredores dos Portões de Prontera',
-    subtitle: 'Combate Introdutório · Nv 1–3',
+  // Ponto 0 — Base de Prontera
+  nodes.push({
+    index: idx++,
+    id: 'act0_node_0_base',
+    stageCode: 'Ponto 0',
+    title: 'Ponto 0 · Base de Prontera',
+    subtitle: 'Checkpoint Inicial · Baú Espiritual & Herança',
     description:
-      'Criaturas inquietas avançam contra as caravanas de expansão nos portões de Prontera. Primeiro contato com recuperação parcial (30% PV / 60% PM) e raio de visão de 6 caselas.',
-    mapSize: 12,
-    weather: 'clear',
-    layoutId: 'forest_edge',
-    primaryObjective: 'Limpar os arredores dos portões de Prontera.',
-    secondaryChallengeId: 'no_deaths',
-    secondaryChallengeLabel: 'Vencer sem nenhum herói cair a 0 PV.',
-    secondaryGoldBonus: 20,
-    guaranteedGold: 38,
-    guaranteedLootSlots: 1,
-    enemies: [
-      { family: 'campos_prontera', subclass: 'poring', label: 'Poring 1', hpScale: 0.9, damageScale: 0.88 },
-      { family: 'campos_prontera', subclass: 'fabre', label: 'Fabre 1', hpScale: 0.9, damageScale: 0.88 },
-      { family: 'campos_prontera', subclass: 'lunatico', label: 'Lunático Territorial', hpScale: 0.95, damageScale: 0.9 },
-    ],
-  };
+      'Quartel-general da Guilda de Aventureiros. Organize heranças da geração anterior, ajuste mochilas e parta para os Portões de Prontera.',
+    kind: 'base',
+    completed: true,
+  });
 
-  const node3Arena: ArenaMissionCard = isSewers
-    ? {
-        id: 'act1_node_3_sewers',
-        districtId: 'cavern_depths',
-        indexInDistrict: 1,
-        name: 'Nó 3 · Galerias Úmidas & Ninhadas',
-        subtitle: 'Combate Intermediário · Esgotos de Prontera (Nv 4–7)',
-        description:
-          'Ovos de Besouro-Ladrão e Poporings bloqueiam os dutos principais. Quebre os ovos antes que eclodam e proteja heróis exaustos.',
-        mapSize: 12,
-        weather: 'cave',
-        layoutId: 'cavern_entry',
-        primaryObjective: 'Expurgar a ninhada dos Esgotos de Prontera.',
-        secondaryChallengeId: 'speed_5_rounds',
-        secondaryChallengeLabel: 'Concluir em até 5 rodadas.',
-        secondaryGoldBonus: 25,
-        guaranteedGold: 48,
-        guaranteedLootSlots: 1,
-        enemies: [
-          { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro-Ladrão 1', hpScale: 0.94, damageScale: 0.92 },
-          { family: 'esgotos_catacumbas', subclass: 'ovo_besouro_ladrao', label: 'Ovo de Besouro', hpScale: 0.9, damageScale: 0.9 },
-          { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Familiar das Galerias', hpScale: 0.92, damageScale: 0.9 },
-          { family: 'esgotos_catacumbas', subclass: 'poporing', label: 'Poporing Corrosivo', hpScale: 0.88, damageScale: 0.88 },
+  // Etapa 0.1 — Combate 1 (Fixo: 2 combates na Etapa 0.1)
+  const stage01Combat1Card = buildBudgetArenaCard(
+    {
+      id: 'act0_01_combat_1',
+      districtId: 'wind_forest',
+      indexInDistrict: 0,
+      name: 'Etapa 0.1 · Portões e Prado Inicial (Combate 1)',
+      subtitle: 'Entrada Comum · H_esp = 3 · B_base = 4 · Budget 1–2',
+      description:
+        'Primeiro contato fora dos portões de Prontera. Criaturas de Budget 3+ ficam bloqueadas para garantir uma largada justa.',
+      mapSize: 12,
+      weather: 'clear',
+      layoutId: 'prontera_meadow',
+      biome: 'prontera_meadow',
+      primaryObjective: 'Limpar o prado inicial próximo aos portões de Prontera.',
+      secondaryChallengeId: 'no_deaths',
+      secondaryChallengeLabel: 'Concluir sem nenhum herói cair em Exaustão.',
+      secondaryGoldBonus: 18,
+      guaranteedGold: 36,
+      guaranteedLootSlots: 1,
+      budgetRoom: {
+        stageKey: 'act0_01_combat_1',
+        actId: 0,
+        expectedHeroes: 3,
+        baseBudget: 4,
+        minPoolCost: 1,
+        mustGroups: [{ pickOneOf: ['poring', 'lunatico', 'fabre'] }],
+        pool: [
+          { subclass: 'poring', maxCount: 3 },
+          { subclass: 'lunatico', maxCount: 2 },
+          { subclass: 'fabre', maxCount: 2 },
+          { subclass: 'zangao', maxCount: 2 },
+          { subclass: 'sapo_rodda', maxCount: 2 },
         ],
-      }
-    : {
-        id: 'act1_node_3_woods',
-        districtId: 'wind_forest',
-        indexInDistrict: 1,
-        name: 'Nó 3 · Clareira dos Casulos & Raízes',
-        subtitle: 'Combate Intermediário · Campos & Bosque (Nv 4–7)',
-        description:
-          'Pupas prestes a liberar Creamys e Sapos de Rodda cercam a clareira. Controle o terreno antes que a metamorfose vire a batalha.',
-        mapSize: 12,
-        weather: 'clear',
-        layoutId: 'forest_canopy',
-        primaryObjective: 'Eliminar as ameaças e casulos da clareira.',
-        secondaryChallengeId: 'speed_5_rounds',
-        secondaryChallengeLabel: 'Concluir em até 5 rodadas.',
-        secondaryGoldBonus: 25,
-        guaranteedGold: 48,
-        guaranteedLootSlots: 1,
-        enemies: [
-          { family: 'floresta_pantano', subclass: 'salgueiro', label: 'Salgueiro Vigia', hpScale: 0.95, damageScale: 0.92 },
-          { family: 'campos_prontera', subclass: 'pupa', label: 'Pupa Suspensa', hpScale: 0.95, damageScale: 0.9 },
-          { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda', hpScale: 0.94, damageScale: 0.92 },
-          { family: 'campos_prontera', subclass: 'rocker', label: 'Rocker do Bosque', hpScale: 0.92, damageScale: 0.9 },
-        ],
-      };
+        ruleIds: ['act0_01_combat1'],
+        roomSeedOffset: 11,
+      },
+    },
+    seed,
+  );
 
-  const node5Arena: ArenaMissionCard = isSewers
-    ? {
-        id: 'act1_node_5_sewers',
-        districtId: 'cavern_depths',
-        indexInDistrict: 2,
-        name: 'Nó 5 · Fossas Contaminadas',
-        subtitle: 'Ameaça Tática · Esgotos de Prontera (Nv 7–10)',
-        description:
-          'Zumbis necróticos e Esporos Venenosos guardam o acesso ao núcleo dos esgotos. Rumores sobre Glastheim surgem em cartas de mercadores mortos.',
-        mapSize: 14,
-        weather: 'cave',
-        layoutId: 'cavern_deep',
-        primaryObjective: 'Romper a linha de mortos-vivos e esporos tóxicos.',
-        secondaryChallengeId: 'no_deaths',
-        secondaryChallengeLabel: 'Vencer sem nenhum herói abatido.',
-        secondaryGoldBonus: 35,
-        guaranteedGold: 62,
-        guaranteedLootSlots: 1,
-        enemies: [
-          { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Zumbi Putrefato 1', hpScale: 0.92, damageScale: 0.92 },
-          { family: 'esgotos_catacumbas', subclass: 'esporo_venenoso', label: 'Esporo Venenoso 1', hpScale: 0.9, damageScale: 0.9 },
-          { family: 'esgotos_catacumbas', subclass: 'esqueleto_bestiario', label: 'Esqueleto Armado', hpScale: 0.95, damageScale: 0.92 },
-          { family: 'esgotos_catacumbas', subclass: 'poporing', label: 'Poporing Ácido', hpScale: 0.92, damageScale: 0.9 },
-        ],
-      }
-    : {
-        id: 'act1_node_5_woods',
-        districtId: 'wind_forest',
-        indexInDistrict: 2,
-        name: 'Nó 5 · Pântano das Mandrágoras & Jiboias',
-        subtitle: 'Ameaça Tática · Bosque de Payon (Nv 7–10)',
-        description:
-          'Mandrágoras enraizadas chicoteiam à distância enquanto Jiboias e Rabos de Verme reagem a qualquer conjuração mágica.',
-        mapSize: 14,
-        weather: 'storm',
-        layoutId: 'forest_glade',
-        primaryObjective: 'Derrotar os emboscadores do pântano.',
-        secondaryChallengeId: 'no_deaths',
-        secondaryChallengeLabel: 'Vencer sem nenhum herói abatido.',
-        secondaryGoldBonus: 35,
-        guaranteedGold: 62,
-        guaranteedLootSlots: 1,
-        enemies: [
-          { family: 'campos_prontera', subclass: 'mandragora', label: 'Mandrágora Sentinela', hpScale: 0.94, damageScale: 0.9 },
-          { family: 'floresta_pantano', subclass: 'jiboia', label: 'Jiboia Territorial', hpScale: 0.92, damageScale: 0.92 },
-          { family: 'floresta_pantano', subclass: 'rabo_de_verme', label: 'Rabo de Verme Reativo', hpScale: 0.92, damageScale: 0.9 },
-          { family: 'floresta_pantano', subclass: 'esporo', label: 'Esporo Saltador', hpScale: 0.92, damageScale: 0.9 },
-        ],
-      };
+  nodes.push({
+    index: idx++,
+    id: 'act0_node_01_1',
+    stageCode: '0.1 (1/2)',
+    title: 'Etapa 0.1 · Prado Inicial (Combate 1)',
+    subtitle: 'Entrada Comum · H_esp 3 · Budget Base 4',
+    description:
+      'Fauna inicial de Prontera (Poring, Lunático, Fabre, Zangão, Sapo de Rodda). Monstros de Budget 3+ bloqueados.',
+    kind: 'combat',
+    completed: false,
+    arenaCard: stage01Combat1Card,
+  });
 
-  const node6Arena: ArenaMissionCard = isSewers
-    ? {
-        id: 'act1_node_6_sewers',
-        districtId: 'cavern_depths',
-        indexInDistrict: 3,
-        name: 'Nó 6 · Guarda da Matriarca (Elite)',
-        subtitle: 'Pré-Chefe & Última Parada · Esgotos',
-        description:
-          'Besouros-Ladrões Fêmeas e um Zumbi Encouraçado protegem a câmara da Matriarca. Um batedor ferido pode ser resgatado após a vitória.',
-        mapSize: 14,
-        weather: 'cave',
-        layoutId: 'cavern_mine',
-        primaryObjective: 'Vencer a guarda de Elite dos Esgotos.',
-        secondaryChallengeId: 'speed_6_rounds',
-        secondaryChallengeLabel: 'Romper a guarda de Elite em até 6 rodadas.',
-        secondaryGoldBonus: 40,
-        guaranteedGold: 74,
-        guaranteedLootSlots: 2,
-        rescueHeroReward: true,
-        enemies: [
-          { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao_femea', label: 'Besouro Fêmea [Elite]', hpScale: 2.35, damageScale: 0.96, rdBonus: 1 },
-          { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Zumbi Guardião [Elite]', hpScale: 1.4, damageScale: 0.94, rdBonus: 1 },
-          { family: 'esgotos_catacumbas', subclass: 'esporo_venenoso', label: 'Esporo Venenoso', hpScale: 0.92, damageScale: 0.92 },
-          { family: 'esgotos_catacumbas', subclass: 'poporing', label: 'Poporing Alfa', hpScale: 0.92, damageScale: 0.9 },
+  // Etapa 0.1 — Combate 2
+  const stage01Combat2Card = buildBudgetArenaCard(
+    {
+      id: 'act0_01_combat_2',
+      districtId: 'wind_forest',
+      indexInDistrict: 1,
+      name: 'Etapa 0.1 · Portões e Prado Inicial (Combate 2)',
+      subtitle: 'Entrada Comum · H_esp = 3 · B_base = 6 · Opcional Pupa (2)',
+      description:
+        'Segundo encontro nos campos iniciais. Pupa (Budget 2, máx. 1) pode surgir; criaturas de Budget 3+ continuam bloqueadas.',
+      mapSize: 12,
+      weather: 'clear',
+      layoutId: 'prontera_meadow',
+      biome: 'prontera_meadow',
+      primaryObjective: 'Consolidar o perímetro dos portões de Prontera.',
+      secondaryChallengeId: 'speed_4_rounds',
+      secondaryChallengeLabel: 'Vencer em até 5 rodadas.',
+      secondaryGoldBonus: 20,
+      guaranteedGold: 44,
+      guaranteedLootSlots: 1,
+      budgetRoom: {
+        stageKey: 'act0_01_combat_2',
+        actId: 0,
+        expectedHeroes: 3,
+        baseBudget: 6,
+        minPoolCost: 1,
+        mustGroups: [{ pickOneOf: ['pupa'], optional: true }],
+        pool: [
+          { subclass: 'poring', maxCount: 3 },
+          { subclass: 'lunatico', maxCount: 2 },
+          { subclass: 'fabre', maxCount: 2 },
+          { subclass: 'zangao', maxCount: 2 },
+          { subclass: 'sapo_rodda', maxCount: 2 },
+          { subclass: 'pupa', maxCount: 1 },
         ],
-      }
-    : {
-        id: 'act1_node_6_woods',
-        districtId: 'wind_forest',
-        indexInDistrict: 3,
-        name: 'Nó 6 · Bastião das Raízes (Elite)',
-        subtitle: 'Pré-Chefe & Última Parada · Bosque de Payon',
-        description:
-          'Um Besouro-Chifre couraçado e um Creamy ilusório guardam o santuário do Salgueiro Ancião. Vitória abre oportunidade de recrutar reforço.',
-        mapSize: 14,
-        weather: 'clear',
-        layoutId: 'forest_glade',
-        primaryObjective: 'Derrotar os guardiões de Elite do bosque.',
-        secondaryChallengeId: 'speed_6_rounds',
-        secondaryChallengeLabel: 'Derrotar a elite em até 6 rodadas.',
-        secondaryGoldBonus: 40,
-        guaranteedGold: 74,
-        guaranteedLootSlots: 2,
-        rescueHeroReward: true,
-        enemies: [
-          { family: 'floresta_pantano', subclass: 'besouro_chifre', label: 'Besouro-Chifre [Elite]', hpScale: 1.02, damageScale: 0.96, rdBonus: 0 },
-          { family: 'campos_prontera', subclass: 'creamy', label: 'Creamy Ilusória [Elite]', hpScale: 1.55, damageScale: 0.94 },
-          { family: 'floresta_pantano', subclass: 'esporo', label: 'Esporo Guardião', hpScale: 0.94, damageScale: 0.9 },
-          { family: 'campos_prontera', subclass: 'yoyo', label: 'Yoyo Ardiloso', hpScale: 0.92, damageScale: 0.92 },
-        ],
-      };
+        ruleIds: ['act0_01_combat2'],
+        roomSeedOffset: 12,
+      },
+    },
+    seed,
+  );
 
-  const node7BossArena: ArenaMissionCard = isSewers
-    ? {
-        id: 'act1_node_7_boss_sewers',
-        districtId: 'cavern_depths',
-        indexInDistrict: 4,
-        name: 'Nó 7 · Chefe do Ato 1: Matriarca dos Esgotos',
-        subtitle: 'Clímax da Expansão de Prontera · Infestação Subterrânea',
+  nodes.push({
+    index: idx++,
+    id: 'act0_node_01_2',
+    stageCode: '0.1 (2/2)',
+    title: 'Etapa 0.1 · Prado Inicial (Combate 2)',
+    subtitle: 'Entrada Comum · H_esp 3 · Budget Base 6 · Libera Contratos 1',
+    description:
+      'Segundo combate da entrada comum. Vença para liberar os Contratos de Extração e Sabotagem no Quadro da Guilda.',
+    kind: 'combat',
+    completed: false,
+    arenaCard: stage01Combat2Card,
+    unlockedContractId: 'contract_extraction',
+  });
+
+  // Bifurcação Aleatória do Ato 0
+  nodes.push({
+    index: idx++,
+    id: 'act0_bifurcation',
+    stageCode: 'Bifurcação',
+    title:
+      route === null
+        ? 'Bifurcação do Ato 0 · Rota Aleatória'
+        : isSewers
+          ? 'Bifurcação · Rota B: Esgotos de Prontera'
+          : 'Bifurcação · Rota A: Campos & Bosque',
+    subtitle:
+      route === null
+        ? 'Sorteio 50/50: Campos Extras & Bosque vs. Esgotos de Prontera'
+        : `Rota sorteada: ${getRouteDisplayLabel(0, route)}`,
+    description:
+      'Sorteie a rota do Ato 0 entre os Campos Extras & Bosque de Prontera (Rota A) ou os Esgotos de Prontera (Rota B).',
+    kind: 'bifurcation',
+    completed: Boolean(isWoods || isSewers),
+  });
+
+  // Deterministic 1 or 2 combats for Stage 1 and Stage 2 of chosen branch
+  const stage1Count = rollStageCombatCount(seed, isSewers ? 101 : 201);
+  const stage2Count = rollStageCombatCount(seed, isSewers ? 102 : 202);
+
+  if (route === null) {
+    nodes.push(
+      {
+        index: idx++,
+        id: 'act0_pending_stage1',
+        stageCode: 'Etapa A1/B1',
+        title: 'Etapa A1 / B1 · Território a Revelar',
+        subtitle: '1 a 2 combates · H_esp 3 · Budget Base 8',
+        description: 'Salas reveladas assim que a Bifurcação do Ato 0 for sorteada.',
+        kind: 'combat',
+        completed: false,
+      },
+      {
+        index: idx++,
+        id: 'act0_outpost',
+        stageCode: 'Posto',
+        title: 'Posto Avançado de Prontera',
+        subtitle: 'Ferreiro (+2) · Mercador · 1 Recruta · Descanso',
         description:
-          'A colossai Matriarca dos Esgotos comanda Besouros-Ladrões e Esporos Venenosos sob Prontera. Derrote-a para selar os dutos e destravar o Checkpoint do Ato 2 (Glastheim)!',
-        mapSize: 14,
-        weather: 'cave',
-        layoutId: 'cavern_boss',
-        primaryObjective: 'Derrotar a Matriarca dos Esgotos e concluir o Ato 1!',
-        secondaryChallengeId: 'no_deaths',
-        secondaryChallengeLabel: 'Derrotar o Chefe do Ato 1 sem nenhuma baixa.',
-        secondaryGoldBonus: 70,
-        guaranteedGold: 115,
-        guaranteedLootSlots: 2,
-        isBossArena: true,
-        enemies: [
-          {
-            family: 'esgotos_catacumbas',
-            subclass: 'besouro_ladrao_femea',
-            label: 'Matriarca dos Esgotos',
-            isBoss: true,
-            hpScale: 3.3,
-            damageScale: 1.05,
-            rdBonus: 2,
-            forcedPos: { x: 10, z: 7 },
+          'Recupere forças, forje até +2, contrate até 1 recruta permanente e libere o Contrato de Resgate/Arena.',
+        kind: 'outpost',
+        completed: false,
+        recruitmentAvailable: true,
+        recruited: false,
+      },
+      {
+        index: idx++,
+        id: 'act0_pending_stage2',
+        stageCode: 'Etapa A2/B2',
+        title: 'Etapa A2 / B2 · Elite a Revelar',
+        subtitle: '1 a 2 combates Elite · H_esp 4 · Budget Base 12',
+        description: 'Confrontos de Elite revelados após a Bifurcação do Ato 0.',
+        kind: 'elite',
+        completed: false,
+      },
+    );
+  } else if (isWoods) {
+    // ROTA A — Campos Extras & Bosque de Prontera
+    for (let c = 1; c <= stage1Count; c++) {
+      const a1Card = buildBudgetArenaCard(
+        {
+          id: `act0_a1_combat_${c}`,
+          districtId: 'wind_forest',
+          indexInDistrict: 2 + c,
+          name:
+            stage1Count > 1
+              ? `Etapa A1 · Planície e Bosque (${c}/${stage1Count})`
+              : 'Etapa A1 · Planície e Bosque',
+          subtitle: 'Rota A · H_esp = 3 · B_base = 8 · Máx. 2 Budget 3',
+          description:
+            'Planícies e bosques de Prontera liderados por Creamy (3) ou Rocker (3), com limite máximo de 2 criaturas de Budget 3 somadas.',
+          mapSize: 12,
+          weather: c === 2 ? 'storm' : 'clear',
+          layoutId: 'prontera_meadow',
+          biome: 'prontera_meadow',
+          primaryObjective: 'Vencer a fauna territorial da Planície e Bosque.',
+          secondaryChallengeId: 'no_deaths',
+          secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
+          secondaryGoldBonus: 24,
+          guaranteedGold: 52,
+          guaranteedLootSlots: 1,
+          budgetRoom: {
+            stageKey: `act0_a1_combat_${c}`,
+            actId: 0,
+            expectedHeroes: 3,
+            baseBudget: 8,
+            minPoolCost: 1,
+            mustGroups: [{ pickOneOf: ['creamy', 'rocker'] }],
+            pool: [
+              { subclass: 'poring', maxCount: 2 },
+              { subclass: 'fabre', maxCount: 2 },
+              { subclass: 'zangao', maxCount: 2 },
+              { subclass: 'pupa', maxCount: 2 },
+              { subclass: 'sapo_rodda', maxCount: 2 },
+              { subclass: 'poeira', maxCount: 2 },
+              { subclass: 'caramelo', maxCount: 2 },
+              { subclass: 'creamy', maxCount: 2 },
+              { subclass: 'rocker', maxCount: 1 },
+            ],
+            ruleIds: ['act0_a1_max2_b3'],
+            roomSeedOffset: 20 + c,
           },
-          { family: 'esgotos_catacumbas', subclass: 'esporo_venenoso', label: 'Esporo Venenoso 1', hpScale: 0.92, damageScale: 0.9 },
-          { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Guarda Necrótico', hpScale: 0.94, damageScale: 0.92 },
-          { family: 'esgotos_catacumbas', subclass: 'poporing', label: 'Poporing Tóxico', hpScale: 0.9, damageScale: 0.88 },
-        ],
-      }
-    : {
-        id: 'act1_node_7_boss_woods',
-        districtId: 'wind_forest',
-        indexInDistrict: 4,
-        name: 'Nó 7 · Chefe do Ato 1: Salgueiro Ancião',
-        subtitle: 'Clímax da Expansão de Prontera · Coração do Bosque',
-        description:
-          'O ancestral Salgueiro Ancião incendeia o bosque com Bolas de Fogo, raízes aprisionadoras e Sifão de Mana. Vença-o para garantir a expansão de Prontera e gravar o Checkpoint do Ato 2 (Glastheim)!',
-        mapSize: 14,
-        weather: 'clear',
-        layoutId: 'forest_boss',
-        primaryObjective: 'Derrotar o Salgueiro Ancião e concluir o Ato 1!',
-        secondaryChallengeId: 'no_deaths',
-        secondaryChallengeLabel: 'Derrotar o Salgueiro Ancião sem nenhuma baixa.',
-        secondaryGoldBonus: 70,
-        guaranteedGold: 115,
-        guaranteedLootSlots: 2,
-        isBossArena: true,
-        enemies: [
-          {
-            family: 'floresta_pantano',
-            subclass: 'salgueiro_anciao',
-            label: 'Salgueiro Ancião',
-            isBoss: true,
-            hpScale: 1.02,
-            damageScale: 1.05,
-            rdBonus: 1,
-            forcedPos: { x: 10, z: 7 },
-          },
-          { family: 'floresta_pantano', subclass: 'esporo_venenoso', label: 'Esporo Venenoso', hpScale: 0.9, damageScale: 0.9 },
-          { family: 'floresta_pantano', subclass: 'rabo_de_verme', label: 'Rabo de Verme', hpScale: 0.92, damageScale: 0.9 },
-          { family: 'campos_prontera', subclass: 'mandragora', label: 'Mandrágora Raiz', hpScale: 0.92, damageScale: 0.9 },
-        ],
-      };
+        },
+        seed,
+      );
 
-  // Suppress unused warning on deterministic seed hook for future route variation
-  void mulberry32(seed);
+      nodes.push({
+        index: idx++,
+        id: `act0_node_a1_${c}`,
+        stageCode: stage1Count > 1 ? `A1 (${c}/${stage1Count})` : 'Etapa A1',
+        title: a1Card.name,
+        subtitle: 'Rota A · H_esp 3 · Budget Base 8',
+        description: a1Card.description,
+        kind: 'combat',
+        completed: false,
+        arenaCard: a1Card,
+      });
+    }
 
-  const node2ArenaSewers: ArenaMissionCard = {
-    id: 'act1_node2_sewers',
-    districtId: 'cavern_depths',
-    indexInDistrict: 1,
-    name: 'Nó 2 · Entrada dos Esgotos de Prontera',
-    subtitle: 'Rota Revelada: Esgotos de Prontera (Nv 2–4)',
-    description:
-      'A encruzilhada levou o esquadrão diretamente para as grades subterrâneas dos Esgotos. Limpe a patrulha inicial para avançar na rota.',
-    mapSize: 12,
-    weather: 'cave',
-    layoutId: 'cavern_entry',
-    primaryObjective: 'Derrotar a patrulha na entrada dos Esgotos.',
-    secondaryChallengeId: 'no_deaths',
-    secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
-    secondaryGoldBonus: 20,
-    guaranteedGold: 42,
-    guaranteedLootSlots: 1,
-    enemies: [
-      { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro-Ladrão da Grade 1', hpScale: 0.82, damageScale: 0.85 },
-      { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro-Ladrão da Grade 2', hpScale: 0.82, damageScale: 0.85 },
-      { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Familiar das Galerias', hpScale: 0.85, damageScale: 0.86 },
-      { family: 'esgotos_catacumbas', subclass: 'ovo_besouro_ladrao', label: 'Ovo de Besouro', hpScale: 0.8, damageScale: 0.8 },
-    ],
-  };
-
-  const node2ArenaWoods: ArenaMissionCard = {
-    id: 'act1_node2_woods',
-    districtId: 'wind_forest',
-    indexInDistrict: 1,
-    name: 'Nó 2 · Orla do Bosque de Prontera',
-    subtitle: 'Rota Revelada: Campos & Bosque de Prontera (Nv 2–4)',
-    description:
-      'A encruzilhada conduziu o grupo pelas trilhas densas do Bosque de Prontera. Enfrente a fauna local para abrir caminho na rota.',
-    mapSize: 12,
-    weather: 'clear',
-    layoutId: 'forest_edge',
-    primaryObjective: 'Derrotar as criaturas na orla do Bosque.',
-    secondaryChallengeId: 'no_deaths',
-    secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
-    secondaryGoldBonus: 20,
-    guaranteedGold: 42,
-    guaranteedLootSlots: 1,
-    enemies: [
-      { family: 'campos_prontera', subclass: 'chonchon', label: 'Chonchon da Orla 1', hpScale: 0.82, damageScale: 0.85 },
-      { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda', hpScale: 0.84, damageScale: 0.85 },
-      { family: 'floresta_pantano', subclass: 'salgueiro', label: 'Salgueiro Jovem', hpScale: 0.86, damageScale: 0.86 },
-      { family: 'campos_prontera', subclass: 'fabre', label: 'Fabre da Trilha', hpScale: 0.8, damageScale: 0.82 },
-    ],
-  };
-
-  const node2Arena = route === null ? undefined : isSewers ? node2ArenaSewers : node2ArenaWoods;
-
-  return [
-    {
-      index: 0,
-      id: 'node_0_base',
-      title: 'Ponto 0 · Base de Prontera',
-      subtitle: 'Checkpoint Inicial · Baú Espiritual & Herança',
-      description:
-        'Quartel-general da Guilda de Aventureiros. Organize heranças da geração anterior, ajuste mochilas e parta para o Nó 1.',
-      kind: 'base',
-      completed: true,
-    },
-    {
-      index: 1,
-      id: 'node_1_gates',
-      title: 'Nó 1 · Arredores dos Portões',
-      subtitle: 'Combate Introdutório (Nv 1–3)',
-      description:
-        'Primeiro teste real do esquadrão contra a fauna nos arredores da capital.',
-      kind: 'combat',
-      completed: false,
-      arenaCard: node1Arena,
-    },
-    {
-      index: 2,
-      id: 'node_2_bifurcation',
-      title:
-        route === null
-          ? 'Nó 2 · Encruzilhada Desconhecida'
-          : isSewers
-            ? 'Nó 2 · Entrada dos Esgotos'
-            : 'Nó 2 · Orla do Bosque',
-      subtitle:
-        route === null
-          ? 'Combate de Rota Aleatória (revelada no combate) · Libera Contratos 1'
-          : `Combate de Rota (${routeLabel}) · Libera Contratos 1`,
-      description:
-        route === null
-          ? 'A rota (Campos/Bosque ou Esgotos de Prontera) é sorteada aleatoriamente ao iniciar o combate — você só descobre em qual território caiu ao entrar na batalha! Vença para liberar os Contratos de Extração e Sabotagem.'
-          : 'Confronto inicial da rota sorteada. Vença para abrir os Contratos de Extração e Sabotagem no Quadro da Guilda.',
-      kind: 'combat',
-      completed: false,
-      arenaCard: node2Arena,
-      unlockedContractId: 'contract_extraction',
-    },
-    {
-      index: 3,
-      id: 'node_3_mid',
-      title: isSewers ? 'Nó 3 · Galerias Úmidas' : 'Nó 3 · Clareira dos Casulos',
-      subtitle: 'Combate Intermediário (Nv 4–7)',
-      description:
-        'Pressão crescente de terreno e casulos. Heróis abatidos em combate vencido entram em Exaustão (1 PV) até receberem cura ou poção.',
-      kind: 'combat',
-      completed: false,
-      arenaCard: node3Arena,
-    },
-    {
-      index: 4,
-      id: 'node_4_outpost',
-      title: 'Nó 4 · Posto Avançado da Expansão',
+    // Posto Avançado entre A1 e A2
+    nodes.push({
+      index: idx++,
+      id: 'act0_outpost',
+      stageCode: 'Posto',
+      title: 'Posto Avançado do Bosque',
       subtitle: 'Ferreiro (+2) · Mercador · 1 Recruta · Contratos 2',
       description:
-        'Pare no posto avançado para forjar até +2, contratar mercenários temporários no mercador, recrutar até 1 novo membro permanente e liberar os Contratos de Escolta, Resgate e Trabalho.',
+        'Pare no posto avançado antes da Mata Fechada para forjar até +2, descansar (+40% PV / +60% PM), recrutar 1 herói e liberar os contratos de Elite.',
       kind: 'outpost',
       completed: false,
       recruitmentAvailable: true,
       recruited: false,
-      unlockedContractId: 'contract_escort',
+      unlockedContractId: 'contract_rescue',
+    });
+
+    // Etapa A2 — Mata Fechada e Encostas (1 a 2 combates Elite)
+    for (let c = 1; c <= stage2Count; c++) {
+      const a2Card = buildBudgetArenaCard(
+        {
+          id: `act0_a2_elite_${c}`,
+          districtId: 'wind_forest',
+          indexInDistrict: 5 + c,
+          name:
+            stage2Count > 1
+              ? `Etapa A2 · Mata Fechada e Encostas [Elite] (${c}/${stage2Count})`
+              : 'Etapa A2 · Mata Fechada e Encostas [Elite]',
+          subtitle: 'Rota A Elite · H_esp = 4 · B_base = 12 · DEVE Budget 4+',
+          description:
+            'Encostas fechadas guardadas por criaturas de Budget 4–6. Caso Besouro-Chifre (5) ou Pé-Grande/Sasquatch (6) entre como DEVE, o restante usa apenas Budget 2–3.',
+          mapSize: 12,
+          weather: 'storm',
+          layoutId: 'prontera_woods',
+          biome: 'prontera_woods',
+          primaryObjective: 'Romper a guarda de Elite da Mata Fechada.',
+          secondaryChallengeId: 'no_deaths',
+          secondaryChallengeLabel: 'Vencer o encontro de Elite sem nenhuma baixa.',
+          secondaryGoldBonus: 34,
+          guaranteedGold: 68,
+          guaranteedLootSlots: 2,
+          rescueHeroReward: c === stage2Count,
+          budgetRoom: {
+            stageKey: `act0_a2_elite_${c}`,
+            actId: 0,
+            expectedHeroes: 4,
+            baseBudget: 12,
+            minPoolCost: 2,
+            mustGroups: [
+              {
+                pickOneOf: [
+                  'mandragora',
+                  'selvagem',
+                  'louva_a_deus',
+                  'besouro_chifre',
+                  'pe_grande',
+                ],
+                budgetOverrideMap: { pe_grande: 6 },
+                labelOverrideMap: { pe_grande: 'Pé-Grande (Sasquatch)' },
+              },
+            ],
+            pool: [
+              { subclass: 'poeira', maxCount: 2 },
+              { subclass: 'caramelo', maxCount: 2 },
+              { subclass: 'creamy', maxCount: 1 },
+              { subclass: 'yoyo', maxCount: 2 },
+              { subclass: 'metaling', maxCount: 2 },
+              { subclass: 'mandragora', maxCount: 1 },
+              { subclass: 'selvagem', maxCount: 2 },
+              { subclass: 'louva_a_deus', maxCount: 2 },
+              { subclass: 'stapo', maxCount: 2 },
+              { subclass: 'besouro_chifre', maxCount: 1 },
+              {
+                subclass: 'pe_grande',
+                maxCount: 1,
+                budgetOverride: 6,
+                labelOverride: 'Pé-Grande (Sasquatch)',
+              },
+            ],
+            ruleIds: ['act0_a2_elite_lock_5_6'],
+            roomSeedOffset: 30 + c,
+          },
+        },
+        seed,
+      );
+
+      nodes.push({
+        index: idx++,
+        id: `act0_node_a2_${c}`,
+        stageCode: stage2Count > 1 ? `A2 (${c}/${stage2Count})` : 'Etapa A2',
+        title: a2Card.name,
+        subtitle: 'Rota A Elite · H_esp 4 · Budget Base 12',
+        description: a2Card.description,
+        kind: 'elite',
+        completed: false,
+        arenaCard: a2Card,
+        unlockedContractId: c === stage2Count ? 'contract_arena' : undefined,
+      });
+    }
+  } else {
+    // ROTA B — Esgotos de Prontera
+    for (let c = 1; c <= stage1Count; c++) {
+      const b1Card = buildBudgetArenaCard(
+        {
+          id: `act0_b1_combat_${c}`,
+          districtId: 'cavern_depths',
+          indexInDistrict: 2 + c,
+          name:
+            stage1Count > 1
+              ? `Etapa B1 · Galerias Superiores (${c}/${stage1Count})`
+              : 'Etapa B1 · Galerias Superiores',
+          subtitle: 'Rota B · H_esp = 3 · B_base = 8 · Proteção de Eclosão',
+          description:
+            'Galerias superiores dos Esgotos de Prontera com Besouros-Ladrões e Ovos. Quando houver Ovo, pelo menos 2 criaturas móveis protegem a eclosão.',
+          mapSize: 12,
+          weather: 'cave',
+          layoutId: 'prontera_sewers',
+          biome: 'prontera_sewers',
+          primaryObjective: 'Expurgar os batedores das Galerias Superiores.',
+          secondaryChallengeId: 'no_deaths',
+          secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
+          secondaryGoldBonus: 24,
+          guaranteedGold: 52,
+          guaranteedLootSlots: 1,
+          budgetRoom: {
+            stageKey: `act0_b1_combat_${c}`,
+            actId: 0,
+            expectedHeroes: 3,
+            baseBudget: 8,
+            minPoolCost: 1,
+            mustGroups: [{ pickOneOf: ['besouro_ladrao', 'ovo_besouro_ladrao'] }],
+            pool: [
+              { subclass: 'ovo_besouro_ladrao', maxCount: 2 },
+              { subclass: 'zangao', maxCount: 2 },
+              { subclass: 'poring', maxCount: 2 },
+              { subclass: 'besouro_ladrao', maxCount: 3 },
+              { subclass: 'sapo_rodda', maxCount: 2 },
+              { subclass: 'poeira', maxCount: 1 },
+              { subclass: 'sapo_thara', maxCount: 1 },
+            ],
+            ruleIds: ['act0_b1_egg_needs_2_mobile'],
+            roomSeedOffset: 40 + c,
+          },
+        },
+        seed,
+      );
+
+      nodes.push({
+        index: idx++,
+        id: `act0_node_b1_${c}`,
+        stageCode: stage1Count > 1 ? `B1 (${c}/${stage1Count})` : 'Etapa B1',
+        title: b1Card.name,
+        subtitle: 'Rota B · H_esp 3 · Budget Base 8',
+        description: b1Card.description,
+        kind: 'combat',
+        completed: false,
+        arenaCard: b1Card,
+      });
+    }
+
+    // Posto Avançado entre B1 e B2
+    nodes.push({
+      index: idx++,
+      id: 'act0_outpost',
+      stageCode: 'Posto',
+      title: 'Posto Avançado dos Esgotos',
+      subtitle: 'Ferreiro (+2) · Mercador · 1 Recruta · Contratos 2',
+      description:
+        'Refúgio fortificado antes do Fosso Profundo. Forje até +2, descanse (+40% PV / +60% PM), recrute 1 herói e libere os contratos de Elite.',
+      kind: 'outpost',
+      completed: false,
+      recruitmentAvailable: true,
+      recruited: false,
+      unlockedContractId: 'contract_rescue',
+    });
+
+    // Etapa B2 — Fosso Profundo (1 a 2 combates Elite)
+    for (let c = 1; c <= stage2Count; c++) {
+      const b2Card = buildBudgetArenaCard(
+        {
+          id: `act0_b2_elite_${c}`,
+          districtId: 'cavern_depths',
+          indexInDistrict: 5 + c,
+          name:
+            stage2Count > 1
+              ? `Etapa B2 · Fosso Profundo [Elite] (${c}/${stage2Count})`
+              : 'Etapa B2 · Fosso Profundo [Elite]',
+          subtitle: 'Rota B Elite · H_esp = 4 · B_base = 12 · Temática de Enxame',
+          description:
+            'Fosso profundo comandado por Besouro-Ladrão Fêmea (5) ou Argos (4). Se a Fêmea surgir, o preenchimento prioriza Besouros-Ladrões e Ovos.',
+          mapSize: 12,
+          weather: 'cave',
+          layoutId: 'prontera_sewers',
+          biome: 'prontera_sewers',
+          primaryObjective: 'Destruir a guarda de Elite do Fosso Profundo.',
+          secondaryChallengeId: 'no_deaths',
+          secondaryChallengeLabel: 'Vencer o encontro de Elite sem nenhuma baixa.',
+          secondaryGoldBonus: 34,
+          guaranteedGold: 68,
+          guaranteedLootSlots: 2,
+          rescueHeroReward: c === stage2Count,
+          budgetRoom: {
+            stageKey: `act0_b2_elite_${c}`,
+            actId: 0,
+            expectedHeroes: 4,
+            baseBudget: 12,
+            minPoolCost: 1,
+            mustGroups: [{ pickOneOf: ['besouro_ladrao_femea', 'argos'] }],
+            pool: [
+              { subclass: 'ovo_besouro_ladrao', maxCount: 2 },
+              { subclass: 'besouro_ladrao', maxCount: 3 },
+              { subclass: 'sapo_rodda', maxCount: 2 },
+              { subclass: 'sapo_thara', maxCount: 2 },
+              { subclass: 'metaling', maxCount: 2 },
+              { subclass: 'argos', maxCount: 2 },
+              { subclass: 'stapo', maxCount: 1 },
+              { subclass: 'besouro_ladrao_femea', maxCount: 1 },
+            ],
+            ruleIds: ['act0_b2_female_swarm_priority'],
+            roomSeedOffset: 50 + c,
+          },
+        },
+        seed,
+      );
+
+      nodes.push({
+        index: idx++,
+        id: `act0_node_b2_${c}`,
+        stageCode: stage2Count > 1 ? `B2 (${c}/${stage2Count})` : 'Etapa B2',
+        title: b2Card.name,
+        subtitle: 'Rota B Elite · H_esp 4 · Budget Base 12',
+        description: b2Card.description,
+        kind: 'elite',
+        completed: false,
+        arenaCard: b2Card,
+        unlockedContractId: c === stage2Count ? 'contract_arena' : undefined,
+      });
+    }
+  }
+
+  // Clímax do Ato 0 — Arena do MVP (Angeling OU Deviling + Escolta B_base = 4)
+  const act0MvpCard = buildBudgetArenaCard(
+    {
+      id: 'act0_mvp_arena',
+      districtId: isSewers ? 'cavern_depths' : 'wind_forest',
+      indexInDistrict: 9,
+      name: 'Clímax do Ato 0 · Arena do MVP de Prontera',
+      subtitle: 'MVP Aleatório (Angeling ou Deviling) · H_esp = 4 · Escolta B_base = 4',
+      description:
+        'Confronto decisivo do Ato 0 contra Angeling (Sagrado) ou Deviling (Sombrio) acompanhado de sua escolta temática. Vença para abrir a passagem ao Ato 1: Payon!',
+      mapSize: 12,
+      weather: isSewers ? 'darkness' : 'clear',
+      layoutId: isSewers ? 'climax_profane' : 'climax_sanctuary',
+      biome: isSewers ? 'climax_profane' : 'climax_sanctuary',
+      primaryObjective: 'Derrotar o MVP de Prontera e destravar o Ato 1 (Payon)!',
+      secondaryChallengeId: 'no_deaths',
+      secondaryChallengeLabel: 'Derrotar o MVP do Ato 0 sem nenhuma baixa.',
+      secondaryGoldBonus: 55,
+      guaranteedGold: 105,
+      guaranteedLootSlots: 3,
+      isBossArena: true,
+      budgetRoom: {
+        stageKey: 'act0_mvp_arena',
+        actId: 0,
+        expectedHeroes: 4,
+        baseBudget: 4,
+        minPoolCost: 1,
+        bossOutsideBudget: {
+          pickOneOf: ['angeling', 'deviling'],
+          escortPoolByBoss: {
+            angeling: [
+              { subclass: 'poring', maxCount: 2 },
+              { subclass: 'lunatico', maxCount: 2 },
+              { subclass: 'pupa', maxCount: 1 },
+              { subclass: 'creamy', maxCount: 1 },
+            ],
+            deviling: [
+              { subclass: 'ovo_besouro_ladrao', maxCount: 2 },
+              { subclass: 'zangao', maxCount: 2 },
+              { subclass: 'besouro_ladrao', maxCount: 2 },
+              { subclass: 'sapo_thara', maxCount: 1 },
+            ],
+          },
+        },
+        pool: [
+          { subclass: 'poring', maxCount: 2 },
+          { subclass: 'lunatico', maxCount: 2 },
+        ],
+        ruleIds: ['act0_mvp_angeling_or_deviling'],
+        roomSeedOffset: 77,
+      },
+    },
+    seed,
+  );
+
+  const act0IsDeviling = act0MvpCard.enemies.some((e) => e.subclass === 'deviling');
+  act0MvpCard.biome = act0IsDeviling ? 'climax_profane' : 'climax_sanctuary';
+  act0MvpCard.layoutId = act0IsDeviling ? 'climax_profane' : 'climax_sanctuary';
+  act0MvpCard.weather = act0IsDeviling ? 'darkness' : 'clear';
+
+  const act0BossName =
+    act0MvpCard.enemies.find((e) => e.isBoss)?.label.replace(/\s*\[MVP\]$/, '') ??
+    'Angeling / Deviling';
+
+  nodes.push({
+    index: idx++,
+    id: 'act0_node_mvp',
+    stageCode: 'MVP Ato 0',
+    title: `Clímax · Arena do MVP (${act0BossName})`,
+    subtitle: 'Chefe do Ato 0 · Libera Checkpoint do Ato 1 (Payon)',
+    description:
+      'Derrote o MVP de Prontera (Angeling ou Deviling) e sua escolta para concluir o Ato 0, reabrir o Baú Espiritual e desbloquear o Ato 1: Payon!',
+    kind: 'boss',
+    completed: false,
+    arenaCard: act0MvpCard,
+  });
+
+  return nodes;
+}
+
+/**
+ * Contratos Secundários do Ato 0 — Prontera (2 Contratos):
+ * - Contrato 0.1 — Extração (libera na Bifurcação do Ato 0)
+ * - Contrato 0.2 — Sabotagem (libera ao entrar na Etapa 2 da rota escolhida)
+ */
+export function buildAct0SideContracts(
+  seed: number,
+  route: Act1RouteBranch | null,
+): SideContractState[] {
+  const act0Nodes = buildAct0CampaignNodes(seed, route);
+  const bifurcationNodeIdx =
+    act0Nodes.find((n) => n.id === 'act0_bifurcation')?.index ?? 3;
+  const stage2NodeIdx =
+    act0Nodes.find(
+      (n) =>
+        n.id === 'act0_pending_stage2' ||
+        n.stageCode === 'Etapa A2' ||
+        n.stageCode === 'Etapa B2' ||
+        n.stageCode?.startsWith('A2 ') ||
+        n.stageCode?.startsWith('B2 '),
+    )?.index ?? 6;
+
+  const isSewers = route === 'prontera_sewers';
+
+  // Contrato 0.1 — Extração
+  const extractionCard = buildBudgetArenaCard(
+    {
+      id: 'act0_contract_01_extraction',
+      districtId: isSewers ? 'wind_forest' : 'cavern_depths',
+      indexInDistrict: 10,
+      name: 'Contrato 0.1 — Extração de Minério Bruto',
+      subtitle: 'H_esp 3 · B_base 8 + Ondas Budget 3–4 a cada 2 rodadas após o 1º pacote',
+      description:
+        'Colete até 4 pacotes de minério bruto (2 espaços na mochila cada; carregar aplica Diminuir Agilidade: -1 AGI e -1 Esquiva) e acione o recuo na Zona Segura.',
+      mapSize: 12,
+      weather: isSewers ? 'clear' : 'cave',
+      layoutId: 'contract_extraction',
+      biome: isSewers ? 'prontera_meadow' : 'prontera_sewers',
+      contractArenaTheme: 'extraction',
+      primaryObjective: 'Coletar pacotes de minério bruto e extrair pela Zona Segura.',
+      secondaryChallengeId: 'no_deaths',
+      secondaryChallengeLabel: 'Extrair os pacotes sem nenhuma baixa.',
+      secondaryGoldBonus: 25,
+      guaranteedGold: 55,
+      guaranteedLootSlots: 1,
+      budgetRoom: {
+        stageKey: 'act0_contract_01_extraction',
+        actId: 0,
+        expectedHeroes: 3,
+        baseBudget: 8,
+        minPoolCost: 2,
+        mustGroups: [{ pickOneOf: ['metaling', 'besouro_ladrao'] }],
+        pool: [
+          { subclass: 'zangao', maxCount: 2 },
+          { subclass: 'caramelo', maxCount: 2 },
+          { subclass: 'poeira', maxCount: 2 },
+          { subclass: 'sapo_rodda', maxCount: 2 },
+          { subclass: 'besouro_ladrao', maxCount: 3 },
+          { subclass: 'metaling', maxCount: 2 },
+          { subclass: 'stapo', maxCount: 1 },
+        ],
+        ruleIds: ['contract_01_extraction'],
+        roomSeedOffset: 101,
+      },
+    },
+    seed,
+  );
+
+  // Contrato 0.2 — Sabotagem (3 Ovos/Pupas reais incluídos no B_base = 10 + 1 guarda Budget 4+)
+  const sabotageTargetSubclass = isSewers ? 'ovo_besouro_ladrao' : 'pupa';
+  const sabotageCard = buildBudgetArenaCard(
+    {
+      id: 'act0_contract_02_sabotage',
+      districtId: isSewers ? 'cavern_depths' : 'wind_forest',
+      indexInDistrict: 11,
+      name: 'Contrato 0.2 — Sabotagem de Ninhada',
+      subtitle: 'H_esp 4 · B_base 10 · Destrua 3 Ovos/Pupas em até 5 rodadas',
+      description:
+        'Destrua 3 alvos reais (Ovos de Besouro-Ladrão ou Pupas fortificadas) em até 5 rodadas para enfraquecer diretamente Angeling ou Deviling (-50% Budget de Escolta e -15% PV máx.).',
+      mapSize: 12,
+      weather: isSewers ? 'cave' : 'storm',
+      layoutId: 'contract_sabotage',
+      biome: isSewers ? 'prontera_sewers' : 'prontera_woods',
+      contractArenaTheme: 'sabotage',
+      primaryObjective: 'Destruir os 3 Ovos/Pupas fortificados em até 5 rodadas.',
+      secondaryChallengeId: 'speed_5_rounds',
+      secondaryChallengeLabel: 'Destruir os 3 alvos em até 5 rodadas.',
+      secondaryGoldBonus: 30,
+      guaranteedGold: 65,
+      guaranteedLootSlots: 1,
+      budgetRoom: {
+        stageKey: 'act0_contract_02_sabotage',
+        actId: 0,
+        expectedHeroes: 4,
+        baseBudget: 10,
+        minPoolCost: 1,
+        mustGroups: [
+          {
+            pickOneOf: [sabotageTargetSubclass],
+            count: 3,
+            markSabotageTarget: true,
+            labelOverrideMap: {
+              ovo_besouro_ladrao: 'Ovo de Besouro-Ladrão',
+              pupa: 'Pupa Fortificada',
+            },
+          },
+          {
+            pickOneOf: ['argos', 'louva_a_deus', 'selvagem', 'besouro_chifre'],
+          },
+        ],
+        pool: [
+          { subclass: 'zangao', maxCount: 2 },
+          { subclass: 'poeira', maxCount: 2 },
+          { subclass: 'yoyo', maxCount: 2 },
+          { subclass: 'rocker', maxCount: 1 },
+          { subclass: 'sapo_thara', maxCount: 2 },
+          { subclass: 'louva_a_deus', maxCount: 1 },
+          { subclass: 'selvagem', maxCount: 1 },
+          { subclass: 'argos', maxCount: 1 },
+        ],
+        ruleIds: ['contract_02_sabotage'],
+        roomSeedOffset: 102,
+      },
+    },
+    seed,
+  );
+
+  return [
+    {
+      id: 'contract_01_extraction',
+      code: '0.1',
+      kind: 'extraction',
+      title: 'Extração: Minério Bruto de Prontera',
+      subtitle: '4 pacotes (2 slots + -1 AGI / -1 ESQ) · Ondas Budget 3–4 após 1º pacote',
+      description:
+        'Colete até 4 pacotes de minério bruto (2 espaços na mochila cada, aplicando -1 AGI e -1 Esquiva enquanto carregado) e acione o recuo pela Zona Segura. Metaling ou Besouro-Ladrão tentam saquear os pacotes.',
+      rewardSummary: 'Fragmentos de Forja (refinos +1 garantidos) + Ouro por pacote',
+      unlockedAtNode: bifurcationNodeIdx,
+      unlockStageLabel: 'Bifurcação do Ato 0',
+      completed: false,
+      arenaCard: extractionCard,
     },
     {
-      index: 5,
-      id: 'node_5_tactical',
-      title: isSewers ? 'Nó 5 · Fossas Contaminadas' : 'Nó 5 · Pântano das Mandrágoras',
-      subtitle: 'Ameaça Tática (Nv 7–10)',
+      id: 'contract_02_sabotage',
+      code: '0.2',
+      kind: 'sabotage',
+      title: 'Sabotagem: Ovos e Pupas Fortificadas',
+      subtitle: 'Destrua 3 alvos reais em até 5 rodadas · Guarda Budget 4+',
       description:
-        'Salas táticas de alto risco com composição fixa de inimigos — escolha livremente quantos heróis levar. Pistas sobre Glastheim e a Rekenber surgem nos espólios.',
-      kind: 'combat',
+        'Abata os 3 Ovos de Besouro-Ladrão ou Pupas fortificadas no mapa em até 5 rodadas enfrentando guarda de Budget 4+ e reforços pelas bordas.',
+      rewardSummary: 'MVP do Ato 0: Escolta pela metade (4→2) + -15% PV máx. + Ouro',
+      unlockedAtNode: stage2NodeIdx,
+      unlockStageLabel: 'Etapa 2 da Rota',
       completed: false,
-      arenaCard: node5Arena,
-    },
-    {
-      index: 6,
-      id: 'node_6_elite',
-      title: isSewers ? 'Nó 6 · Guarda da Matriarca' : 'Nó 6 · Bastião das Raízes',
-      subtitle: 'Pré-Chefe / Elite · Resgate de Reforço · Contratos 3',
-      description:
-        'Enfrentamento de Elite que abre a chance de expandir até 6 heróis e libera os Contratos de Resistência e Prova de Campeão.',
-      kind: 'elite',
-      completed: false,
-      arenaCard: node6Arena,
-      unlockedContractId: 'contract_arena',
-    },
-    {
-      index: 7,
-      id: 'node_7_boss',
-      title: isSewers
-        ? 'Nó 7 · Chefe: Matriarca dos Esgotos'
-        : 'Nó 7 · Chefe: Salgueiro Ancião',
-      subtitle: 'Clímax do Ato 1 · Grava Checkpoint do Ato 2 (Glastheim)',
-      description:
-        'Confronto decisivo do Ato 1. Ao vencer, a companhia retorna a Prontera com acesso ao Baú Espiritual e o Checkpoint do Ato 2 (Glastheim) gravado.',
-      kind: 'boss',
-      completed: false,
-      arenaCard: node7BossArena,
+      sabotageBossHpPenaltyPct: 15,
+      sabotageEscortBudgetHalved: true,
+      arenaCard: sabotageCard,
     },
   ];
 }
 
 // ============================================================================
-// ACT 1 INTERACTIVE ROAD LORE EVENTS (Bridge to Acts 2, 3 & 4 + Recruit Event 1)
+// ATO 1: PAYON — ARREDORES, ACAMPAMENTO, CAVERNA & CAMPOS (25 MONSTROS + 2 MVPs)
+// ============================================================================
+
+export function buildAct1PayonCampaignNodes(
+  seed: number,
+  route: Act1RouteBranch | null,
+): CampaignNodeState[] {
+  const isCave = route === 'payon_cave';
+  const isFields = route === 'payon_fields';
+  const nodes: CampaignNodeState[] = [];
+  let idx = 0;
+
+  // Ponto 0 — Base / Entrada de Payon
+  nodes.push({
+    index: idx++,
+    id: 'act1_node_0_base',
+    stageCode: 'Ponto 0',
+    title: 'Ponto 0 · Posto de Payon',
+    subtitle: 'Checkpoint do Ato 1 · Baú Espiritual & Preparação',
+    description:
+      'Acampamento base às portas de Payon. Ajuste equipamentos, use o Baú Espiritual e inicie a marcha pelos Arredores de Payon.',
+    kind: 'base',
+    completed: true,
+  });
+
+  // Etapa 1.1 — Arredores de Payon (Entrada Comum: 1 a 2 combates)
+  const stage11Count = rollStageCombatCount(seed, 301);
+  for (let c = 1; c <= stage11Count; c++) {
+    const isFirst = c === 1;
+    const card11 = buildBudgetArenaCard(
+      {
+        id: `act1_11_combat_${c}`,
+        districtId: 'wind_forest',
+        indexInDistrict: c - 1,
+        name:
+          stage11Count > 1
+            ? `Etapa 1.1 · Arredores de Payon (${c}/${stage11Count})`
+            : 'Etapa 1.1 · Arredores de Payon',
+        subtitle: `Entrada Comum · H_esp = 4 · B_base = 11${isFirst ? ' · Máx. 1 Rabo de Verme' : ''}`,
+        description:
+          'Trilhas arborizadas nos arredores de Payon com Esporos, Salgueiros, Rabos de Verme e Jiboias (máx. 2 Jiboias para controlar acúmulo de Veneno antes do Acampamento).',
+        mapSize: 12,
+        weather: c === 2 ? 'fog' : 'clear',
+        layoutId: 'payon_fields',
+        biome: 'payon_fields',
+        primaryObjective: 'Abrir caminho pelos Arredores de Payon até o Acampamento.',
+        secondaryChallengeId: 'no_deaths',
+        secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
+        secondaryGoldBonus: 28,
+        guaranteedGold: 62,
+        guaranteedLootSlots: 1,
+        budgetRoom: {
+          stageKey: `act1_11_combat_${c}`,
+          actId: 1,
+          expectedHeroes: 4,
+          baseBudget: 11,
+          minPoolCost: 1,
+          mustGroups: [{ pickOneOf: ['salgueiro', 'jiboia'] }],
+          pool: [
+            { subclass: 'esporo', maxCount: 3 },
+            { subclass: 'salgueiro', maxCount: 3 },
+            { subclass: 'rabo_de_verme', maxCount: isFirst ? 1 : 2 },
+            { subclass: 'jiboia', maxCount: 2 },
+          ],
+          ruleIds: isFirst ? ['act1_11_combat1_wormtail_cap'] : [],
+          roomSeedOffset: 200 + c,
+        },
+      },
+      seed,
+    );
+
+    nodes.push({
+      index: idx++,
+      id: `act1_node_11_${c}`,
+      stageCode: stage11Count > 1 ? `1.1 (${c}/${stage11Count})` : 'Etapa 1.1',
+      title: card11.name,
+      subtitle: 'Entrada Comum · H_esp 4 · Budget Base 11',
+      description: card11.description,
+      kind: 'combat',
+      completed: false,
+      arenaCard: card11,
+      unlockedContractId: c === stage11Count ? 'contract_extraction' : undefined,
+    });
+  }
+
+  // Ponto Central — Acampamento de Aventureiros (Sem Combate + Bifurcação Aleatória ao sair!)
+  nodes.push({
+    index: idx++,
+    id: 'act1_payon_camp',
+    stageCode: 'Acampamento',
+    title: 'Acampamento de Aventureiros',
+    subtitle:
+      route === null
+        ? 'Mercador · Ferreiro (+2) · Recruta · Sorteia Rota (Caverna vs. Campos)'
+        : `Mercador · Ferreiro (+2) · Rota definida: ${isCave ? 'Caverna de Payon' : 'Campos de Payon'}`,
+    description:
+      'Encontro único com o grupo retornando: negocie com o Mercador, refine até +2 no Ferreiro, recrute reforços e descanse. Ao partir, a Bifurcação Aleatória decide entre a Caverna de Payon (Rota A) e os Campos de Payon (Rota B).',
+    kind: 'outpost',
+    completed: Boolean(isCave || isFields),
+    recruitmentAvailable: true,
+    recruited: false,
+    unlockedContractId: 'contract_rescue',
+  });
+
+  const a1Count = rollStageCombatCount(seed, 311);
+  const a2Count = rollStageCombatCount(seed, 312);
+  const b1Count = rollStageCombatCount(seed, 321);
+  const b2Count = rollStageCombatCount(seed, 322);
+
+  if (route === null || (!isCave && !isFields)) {
+    nodes.push(
+      {
+        index: idx++,
+        id: 'act1_pending_stage1',
+        stageCode: 'Etapa A1/B1',
+        title: 'Etapa A1 / B1 · Rota Secreta de Payon',
+        subtitle: '1 a 2 combates · H_esp 4 · Budget Base 13',
+        description: 'Revelada ao partir do Acampamento de Aventureiros (50/50 Caverna vs. Campos).',
+        kind: 'combat',
+        completed: false,
+      },
+      {
+        index: idx++,
+        id: 'act1_pending_stage2',
+        stageCode: 'Etapa A2/B2',
+        title: 'Etapa A2 / B2 · Profundezas de Payon',
+        subtitle: '1 a 2 combates · H_esp 5 · Budget Base 17',
+        description: 'Confrontos intermediários da rota sorteada de Payon.',
+        kind: 'combat',
+        completed: false,
+      },
+      {
+        index: idx++,
+        id: 'act1_pending_stage3',
+        stageCode: 'Pré-Chefe',
+        title: 'Etapa A3 / B3 · Pré-Chefe / Elite',
+        subtitle: 'H_esp 5 · Budget Base 19–20 · Nove Caldas / Gato de Nove Caudas',
+        description: 'Guarda ancestral antes da Arena do MVP de Payon.',
+        kind: 'elite',
+        completed: false,
+      },
+      {
+        index: idx++,
+        id: 'act1_pending_mvp',
+        stageCode: 'MVP Ato 1',
+        title: 'Clímax do Ato 1 · Arena do MVP (Flor do Luar ou Eddga)',
+        subtitle: 'Chefe do Ato 1 · Grava Checkpoint do Ato 2 (Glastheim)',
+        description: 'O MVP correspondente à rota sorteada aguarda no final do Ato 1.',
+        kind: 'boss',
+        completed: false,
+      },
+    );
+    return nodes;
+  }
+
+  if (isCave) {
+    // ROTA A — CAVERNA DE PAYON (3 Etapas + MVP Flor do Luar)
+    for (let c = 1; c <= a1Count; c++) {
+      const cardA1 = buildBudgetArenaCard(
+        {
+          id: `act1_a1_cave_${c}`,
+          districtId: 'cavern_depths',
+          indexInDistrict: 2 + c,
+          name:
+            a1Count > 1
+              ? `Etapa A1 · Galerias Superiores (${c}/${a1Count})`
+              : 'Etapa A1 · Galerias Superiores',
+          subtitle: 'Caverna de Payon · H_esp = 4 · B_base = 13 · Min_pool = 2',
+          description:
+            'Galerias fúnebres lideradas por Esqueletos ou Zumbis, com Familiares, Poporings, Drainliars, Eggyras e aparições raras de Esqueleto Soldado/Arqueiro.',
+          mapSize: 12,
+          weather: 'cave',
+          layoutId: 'payon_cave',
+          biome: 'payon_cave',
+          primaryObjective: 'Avançar pelas Galerias Superiores da Caverna de Payon.',
+          secondaryChallengeId: 'no_deaths',
+          secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
+          secondaryGoldBonus: 32,
+          guaranteedGold: 72,
+          guaranteedLootSlots: 1,
+          budgetRoom: {
+            stageKey: `act1_a1_cave_${c}`,
+            actId: 1,
+            expectedHeroes: 4,
+            baseBudget: 13,
+            minPoolCost: 2,
+            mustGroups: [{ pickOneOf: ['esqueleto_bestiario', 'zumbi'] }],
+            pool: [
+              { subclass: 'familiar', maxCount: 2 },
+              { subclass: 'zumbi', maxCount: 3 },
+              { subclass: 'esqueleto_bestiario', maxCount: 3 },
+              { subclass: 'poporing', maxCount: 2 },
+              { subclass: 'drainliar', maxCount: 2 },
+              { subclass: 'eggyra', maxCount: 2 },
+              { subclass: 'esqueleto_soldado', maxCount: 1, weight: 0.4 },
+              {
+                subclass: 'esqueleto_arqueiro',
+                maxCount: 1,
+                rareChancePct: 20,
+                rareMinRemainingAfterMust: 4,
+              },
+            ],
+            ruleIds: ['act1_a1_cave_rare_archer'],
+            roomSeedOffset: 220 + c,
+          },
+        },
+        seed,
+      );
+
+      nodes.push({
+        index: idx++,
+        id: `act1_node_a1_${c}`,
+        stageCode: a1Count > 1 ? `A1 (${c}/${a1Count})` : 'Etapa A1',
+        title: cardA1.name,
+        subtitle: 'Caverna de Payon · H_esp 4 · Budget Base 13',
+        description: cardA1.description,
+        kind: 'combat',
+        completed: false,
+        arenaCard: cardA1,
+      });
+    }
+
+    for (let c = 1; c <= a2Count; c++) {
+      const cardA2 = buildBudgetArenaCard(
+        {
+          id: `act1_a2_cave_${c}`,
+          districtId: 'cavern_depths',
+          indexInDistrict: 4 + c,
+          name:
+            a2Count > 1
+              ? `Etapa A2 · Salões Profundos (${c}/${a2Count})`
+              : 'Etapa A2 · Salões Profundos',
+          subtitle: 'Caverna de Payon · H_esp = 5 · B_base = 17 · Arqueiro+Sohee ≤ 2',
+          description:
+            'Salões profundos sob pressão de Munak, Bongun ou Sohee. A soma de Esqueleto Arqueiro e Sohee é limitada a 2 unidades.',
+          mapSize: 12,
+          weather: 'cave',
+          layoutId: 'payon_temple',
+          biome: 'payon_temple',
+          primaryObjective: 'Superar a pressão dos Salões Profundos de Payon.',
+          secondaryChallengeId: 'no_deaths',
+          secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
+          secondaryGoldBonus: 38,
+          guaranteedGold: 84,
+          guaranteedLootSlots: 2,
+          budgetRoom: {
+            stageKey: `act1_a2_cave_${c}`,
+            actId: 1,
+            expectedHeroes: 5,
+            baseBudget: 17,
+            minPoolCost: 3,
+            mustGroups: [{ pickOneOf: ['munak', 'bongun', 'sohee'] }],
+            pool: [
+              { subclass: 'poporing', maxCount: 2 },
+              { subclass: 'drainliar', maxCount: 1 },
+              { subclass: 'eggyra', maxCount: 1 },
+              { subclass: 'esqueleto_soldado', maxCount: 2 },
+              { subclass: 'esqueleto_arqueiro', maxCount: 2 },
+              { subclass: 'munak', maxCount: 2 },
+              { subclass: 'bongun', maxCount: 2 },
+              { subclass: 'sohee', maxCount: 1 },
+            ],
+            ruleIds: ['act1_a2_archer_sohee_cap2'],
+            roomSeedOffset: 230 + c,
+          },
+        },
+        seed,
+      );
+
+      nodes.push({
+        index: idx++,
+        id: `act1_node_a2_${c}`,
+        stageCode: a2Count > 1 ? `A2 (${c}/${a2Count})` : 'Etapa A2',
+        title: cardA2.name,
+        subtitle: 'Caverna de Payon · H_esp 5 · Budget Base 17',
+        description: cardA2.description,
+        kind: 'combat',
+        completed: false,
+        arenaCard: cardA2,
+      });
+    }
+
+    // Etapa A3 — Pré-Chefe / Elite
+    const cardA3Elite = buildBudgetArenaCard(
+      {
+        id: 'act1_a3_cave_elite',
+        districtId: 'cavern_depths',
+        indexInDistrict: 8,
+        name: 'Etapa A3 · Câmara do Altar [Pré-Chefe / Elite]',
+        subtitle: 'Caverna de Payon · H_esp = 5 · B_base = 20 · Nove Caldas / Gato de Nove Caudas',
+        description:
+          'Guarda espiritual da Câmara do Altar comandada por Nove Caldas (7) ou Gato de Nove Caudas (8). Quando o Gato de Nove Caudas lidera, Horong limita-se a no máximo 1.',
+        mapSize: 12,
+        weather: 'cave',
+        layoutId: 'payon_temple',
+        biome: 'payon_temple',
+        primaryObjective: 'Derrotar o guardião da Câmara do Altar.',
+        secondaryChallengeId: 'no_deaths',
+        secondaryChallengeLabel: 'Vencer o Pré-Chefe sem nenhuma baixa.',
+        secondaryGoldBonus: 48,
+        guaranteedGold: 98,
+        guaranteedLootSlots: 2,
+        rescueHeroReward: true,
+        budgetRoom: {
+          stageKey: 'act1_a3_cave_elite',
+          actId: 1,
+          expectedHeroes: 5,
+          baseBudget: 20,
+          minPoolCost: 4,
+          mustGroups: [{ pickOneOf: ['nove_caldas', 'gato_nove_caudas'] }],
+          pool: [
+            { subclass: 'esqueleto_arqueiro', maxCount: 2 },
+            { subclass: 'munak', maxCount: 1 },
+            { subclass: 'bongun', maxCount: 1 },
+            { subclass: 'dokebi', maxCount: 2 },
+            { subclass: 'horong', maxCount: 2 },
+          ],
+          ruleIds: ['act1_a3_cat_caps_horong1'],
+          roomSeedOffset: 240,
+        },
+      },
+      seed,
+    );
+
+    nodes.push({
+      index: idx++,
+      id: 'act1_node_a3_elite',
+      stageCode: 'Etapa A3',
+      title: cardA3Elite.name,
+      subtitle: 'Pré-Chefe Elite · H_esp 5 · Budget Base 20',
+      description: cardA3Elite.description,
+      kind: 'elite',
+      completed: false,
+      arenaCard: cardA3Elite,
+      unlockedContractId: 'contract_arena',
+    });
+
+    // Sala do MVP — Flor do Luar
+    const cardMvpMoonlight = buildBudgetArenaCard(
+      {
+        id: 'act1_mvp_flor_do_luar',
+        districtId: 'cavern_depths',
+        indexInDistrict: 9,
+        name: 'Clímax · Sala do MVP: Flor do Luar',
+        subtitle: 'Caverna de Payon · H_esp = 5 · Escolta B_base = 11 (MVP fora do budget)',
+        description:
+          'Flor do Luar conjura Escudo Sagrado 3×3 que anula magias e dispara Bolas de Fogo acompanhada por Esqueleto Arqueiro, Dokebi e Horong. Derrote-a para concluir o Ato 1!',
+        mapSize: 12,
+        weather: 'cave',
+        layoutId: 'payon_temple',
+        biome: 'payon_temple',
+        primaryObjective: 'Derrotar Flor do Luar e concluir o Ato 1 (Payon)!',
+        secondaryChallengeId: 'no_deaths',
+        secondaryChallengeLabel: 'Derrotar Flor do Luar sem nenhuma baixa.',
+        secondaryGoldBonus: 65,
+        guaranteedGold: 135,
+        guaranteedLootSlots: 3,
+        isBossArena: true,
+        budgetRoom: {
+          stageKey: 'act1_mvp_flor_do_luar',
+          actId: 1,
+          expectedHeroes: 5,
+          baseBudget: 11,
+          minPoolCost: 4,
+          bossOutsideBudget: {
+            pickOneOf: ['flor_do_luar'],
+          },
+          pool: [
+            { subclass: 'esqueleto_arqueiro', maxCount: 1 },
+            { subclass: 'dokebi', maxCount: 2 },
+            { subclass: 'horong', maxCount: 1 },
+          ],
+          roomSeedOffset: 250,
+        },
+      },
+      seed,
+    );
+
+    nodes.push({
+      index: idx++,
+      id: 'act1_node_mvp',
+      stageCode: 'MVP Ato 1',
+      title: 'Clímax · MVP: Flor do Luar',
+      subtitle: 'Caverna de Payon · Grava Checkpoint do Ato 2 (Glastheim)',
+      description: cardMvpMoonlight.description,
+      kind: 'boss',
+      completed: false,
+      arenaCard: cardMvpMoonlight,
+    });
+  } else {
+    // ROTA B — CAMPOS DE PAYON (3 Etapas + MVP Eddga)
+    for (let c = 1; c <= b1Count; c++) {
+      const cardB1 = buildBudgetArenaCard(
+        {
+          id: `act1_b1_fields_${c}`,
+          districtId: 'wind_forest',
+          indexInDistrict: 2 + c,
+          name:
+            b1Count > 1
+              ? `Etapa B1 · Bosque Exterior (${c}/${b1Count})`
+              : 'Etapa B1 · Bosque Exterior',
+          subtitle: 'Campos de Payon · H_esp = 4 · B_base = 13 · Sinergia de Alcateia',
+          description:
+            'Bosque exterior habitado por Esporos Venenosos, Lobos e Creamys (slot reservado para Fumacento). Quando Lobo surge, tenta parear com outro Lobo para ativar horda.',
+          mapSize: 12,
+          weather: 'fog',
+          layoutId: 'payon_fields',
+          biome: 'payon_fields',
+          primaryObjective: 'Limpar o Bosque Exterior de Payon.',
+          secondaryChallengeId: 'no_deaths',
+          secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
+          secondaryGoldBonus: 32,
+          guaranteedGold: 72,
+          guaranteedLootSlots: 1,
+          budgetRoom: {
+            stageKey: `act1_b1_fields_${c}`,
+            actId: 1,
+            expectedHeroes: 4,
+            baseBudget: 13,
+            minPoolCost: 2,
+            mustGroups: [{ pickOneOf: ['esporo_venenoso', 'lobo_bestiario'] }],
+            pool: [
+              { subclass: 'lobo_bestiario', maxCount: 3 },
+              { subclass: 'creamy', maxCount: 2 },
+              { subclass: 'esporo_venenoso', maxCount: 2 },
+            ],
+            pendingSubclasses: ['fumacento'],
+            ruleIds: ['act1_b1_wolf_pack_pair'],
+            roomSeedOffset: 260 + c,
+          },
+        },
+        seed,
+      );
+
+      nodes.push({
+        index: idx++,
+        id: `act1_node_b1_${c}`,
+        stageCode: b1Count > 1 ? `B1 (${c}/${b1Count})` : 'Etapa B1',
+        title: cardB1.name,
+        subtitle: 'Campos de Payon · H_esp 4 · Budget Base 13',
+        description: cardB1.description,
+        kind: 'combat',
+        completed: false,
+        arenaCard: cardB1,
+      });
+    }
+
+    for (let c = 1; c <= b2Count; c++) {
+      const cardB2 = buildBudgetArenaCard(
+        {
+          id: `act1_b2_fields_${c}`,
+          districtId: 'wind_forest',
+          indexInDistrict: 4 + c,
+          name:
+            b2Count > 1
+              ? `Etapa B2 · Floresta Densa (${c}/${b2Count})`
+              : 'Etapa B2 · Floresta Densa',
+          subtitle: 'Campos de Payon · H_esp = 5 · B_base = 17 · Máx. 1 Salgueiro Ancião',
+          description:
+            'Floresta densa liderada por Salgueiro Ancião (6) ou Pé-Grande (5). Máximo 1 Salgueiro Ancião por sala — e, se presente, no máximo 1 Pé-Grande.',
+          mapSize: 12,
+          weather: 'fog',
+          layoutId: 'payon_fields_dense',
+          biome: 'payon_fields',
+          primaryObjective: 'Atravessar a Floresta Densa de Payon.',
+          secondaryChallengeId: 'no_deaths',
+          secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
+          secondaryGoldBonus: 38,
+          guaranteedGold: 84,
+          guaranteedLootSlots: 2,
+          budgetRoom: {
+            stageKey: `act1_b2_fields_${c}`,
+            actId: 1,
+            expectedHeroes: 5,
+            baseBudget: 17,
+            minPoolCost: 2,
+            mustGroups: [{ pickOneOf: ['salgueiro_anciao', 'pe_grande'] }],
+            pool: [
+              { subclass: 'lobo_bestiario', maxCount: 2 },
+              { subclass: 'eggyra', maxCount: 2 },
+              { subclass: 'esporo_venenoso', maxCount: 1 },
+              { subclass: 'pe_grande', maxCount: 2 },
+              { subclass: 'salgueiro_anciao', maxCount: 1 },
+            ],
+            pendingSubclasses: ['fumacento'],
+            ruleIds: ['act1_b2_elder_bigfoot_cap'],
+            roomSeedOffset: 270 + c,
+          },
+        },
+        seed,
+      );
+
+      nodes.push({
+        index: idx++,
+        id: `act1_node_b2_${c}`,
+        stageCode: b2Count > 1 ? `B2 (${c}/${b2Count})` : 'Etapa B2',
+        title: cardB2.name,
+        subtitle: 'Campos de Payon · H_esp 5 · Budget Base 17',
+        description: cardB2.description,
+        kind: 'combat',
+        completed: false,
+        arenaCard: cardB2,
+      });
+    }
+
+    // Etapa B3 — Clareira Ancestral (Pré-Chefe / Elite)
+    const cardB3Elite = buildBudgetArenaCard(
+      {
+        id: 'act1_b3_fields_elite',
+        districtId: 'wind_forest',
+        indexInDistrict: 8,
+        name: 'Etapa B3 · Clareira Ancestral [Pré-Chefe / Elite]',
+        subtitle: 'Campos de Payon · H_esp = 5 · B_base = 19 · DEVE Nove Caldas (7)',
+        description:
+          'Clareira sagrada guardada por Nove Caldas (7), Eggyra, Esporo Venenoso, Pé-Grande e Dokebis antes do território de Eddga.',
+        mapSize: 12,
+        weather: 'clear',
+        layoutId: 'payon_clearing',
+        biome: 'payon_clearing',
+        primaryObjective: 'Derrotar o guardião da Clareira Ancestral.',
+        secondaryChallengeId: 'no_deaths',
+        secondaryChallengeLabel: 'Vencer o Pré-Chefe sem nenhuma baixa.',
+        secondaryGoldBonus: 48,
+        guaranteedGold: 98,
+        guaranteedLootSlots: 2,
+        rescueHeroReward: true,
+        budgetRoom: {
+          stageKey: 'act1_b3_fields_elite',
+          actId: 1,
+          expectedHeroes: 5,
+          baseBudget: 19,
+          minPoolCost: 3,
+          mustGroups: [{ pickOneOf: ['nove_caldas'] }],
+          pool: [
+            { subclass: 'eggyra', maxCount: 1 },
+            { subclass: 'esporo_venenoso', maxCount: 1 },
+            { subclass: 'pe_grande', maxCount: 1 },
+            { subclass: 'dokebi', maxCount: 2 },
+          ],
+          roomSeedOffset: 280,
+        },
+      },
+      seed,
+    );
+
+    nodes.push({
+      index: idx++,
+      id: 'act1_node_b3_elite',
+      stageCode: 'Etapa B3',
+      title: cardB3Elite.name,
+      subtitle: 'Pré-Chefe Elite · H_esp 5 · Budget Base 19',
+      description: cardB3Elite.description,
+      kind: 'elite',
+      completed: false,
+      arenaCard: cardB3Elite,
+      unlockedContractId: 'contract_arena',
+    });
+
+    // Sala do MVP — Eddga
+    const cardMvpEddga = buildBudgetArenaCard(
+      {
+        id: 'act1_mvp_eddga',
+        districtId: 'wind_forest',
+        indexInDistrict: 9,
+        name: 'Clímax · Sala do MVP: Eddga',
+        subtitle: 'Campos de Payon · H_esp = 5 · Escolta B_base = 10 (MVP fora do budget)',
+        description:
+          'O colossal tigre Eddga (2×2) domina a clareira com Lanças de Fogo e convocações de feras, escoltado por Lobos, Dokebis (e Nove Caldas se H = 6). Derrote-o para concluir o Ato 1!',
+        mapSize: 12,
+        weather: 'clear',
+        layoutId: 'payon_clearing',
+        biome: 'payon_clearing',
+        primaryObjective: 'Derrotar Eddga e concluir o Ato 1 (Payon)!',
+        secondaryChallengeId: 'no_deaths',
+        secondaryChallengeLabel: 'Derrotar Eddga sem nenhuma baixa.',
+        secondaryGoldBonus: 65,
+        guaranteedGold: 135,
+        guaranteedLootSlots: 3,
+        isBossArena: true,
+        budgetRoom: {
+          stageKey: 'act1_mvp_eddga',
+          actId: 1,
+          expectedHeroes: 5,
+          baseBudget: 10,
+          minPoolCost: 2,
+          bossOutsideBudget: {
+            pickOneOf: ['eddga'],
+          },
+          pool: [
+            { subclass: 'lobo_bestiario', maxCount: 2 },
+            { subclass: 'dokebi', maxCount: 2 },
+            { subclass: 'nove_caldas', maxCount: 1, onlyIfHeroesAtLeast: 6 },
+          ],
+          ruleIds: ['act1_mvp_eddga_h6_ninetail'],
+          roomSeedOffset: 290,
+        },
+      },
+      seed,
+    );
+
+    nodes.push({
+      index: idx++,
+      id: 'act1_node_mvp',
+      stageCode: 'MVP Ato 1',
+      title: 'Clímax · MVP: Eddga',
+      subtitle: 'Campos de Payon · Grava Checkpoint do Ato 2 (Glastheim)',
+      description: cardMvpEddga.description,
+      kind: 'boss',
+      completed: false,
+      arenaCard: cardMvpEddga,
+    });
+  }
+
+  return nodes;
+}
+
+/**
+ * Contratos Secundários do Ato 1 — Payon (3 Contratos Progressivos):
+ * - Contrato 1.1 — Guarnição da Encosta: Trabalho (2 combates) OU Resistência ("Última Barricada", 5 rodadas) — escolha exclusiva
+ * - Contrato 1.2 — Resgate ("Batedores Perdidos"): libera após Etapa 1 da rota
+ * - Contrato 1.3 — Extermínio ("Prova de Campeão"): libera antes da Etapa 3 / Clímax
+ */
+export function buildAct1PayonSideContracts(
+  seed: number,
+  route: Act1RouteBranch | null,
+): SideContractState[] {
+  const act1Nodes = buildAct1PayonCampaignNodes(seed, route);
+  const campNodeIdx =
+    act1Nodes.find((n) => n.id === 'act1_payon_camp')?.index ?? 2;
+  const afterStage1NodeIdx =
+    act1Nodes.find(
+      (n) =>
+        n.id === 'act1_pending_stage2' ||
+        n.stageCode === 'Etapa A2' ||
+        n.stageCode === 'Etapa B2' ||
+        n.stageCode?.startsWith('A2 ') ||
+        n.stageCode?.startsWith('B2 '),
+    )?.index ?? 4;
+  const beforeStage3NodeIdx =
+    act1Nodes.find(
+      (n) =>
+        n.id === 'act1_node_a3_elite' ||
+        n.id === 'act1_node_b3_elite' ||
+        n.id === 'act1_pending_stage3',
+    )?.index ?? 6;
+
+  const isCave = route === 'payon_cave';
+
+  // Contrato 1.1 (Opção B) — Resistência: "Última Barricada"
+  const defenseCard = buildBudgetArenaCard(
+    {
+      id: 'act1_contract_11_defense',
+      districtId: 'wind_forest',
+      indexInDistrict: 10,
+      name: 'Última Barricada — Guarnição da Encosta',
+      subtitle: 'H_esp 4 · B_base 11 + Ondas Budget 5–6 nas Rodadas 2 e 4 · 5 Rodadas',
+      description:
+        'Defenda 3 caixas de suprimentos atrás da barricada de madeira na entrada da mata de Payon por 5 rodadas contra ondas sucessivas.',
+      mapSize: 12,
+      weather: 'fog',
+      layoutId: 'contract_defense',
+      biome: 'payon_fields',
+      contractArenaTheme: 'defense',
+      primaryObjective: 'Defender ao menos 1 caixa de suprimentos por 5 rodadas.',
+      secondaryChallengeId: 'no_deaths',
+      secondaryChallengeLabel: 'Resistir às 5 rodadas sem nenhuma baixa.',
+      secondaryGoldBonus: 36,
+      guaranteedGold: 70,
+      guaranteedLootSlots: 1,
+      budgetRoom: {
+        stageKey: 'act1_contract_11_defense',
+        actId: 1,
+        expectedHeroes: 4,
+        baseBudget: 11,
+        minPoolCost: 1,
+        mustGroups: [{ pickOneOf: ['salgueiro', 'esporo_venenoso'] }],
+        pool: [
+          { subclass: 'esporo', maxCount: 3 },
+          { subclass: 'salgueiro', maxCount: 2 },
+          { subclass: 'rabo_de_verme', maxCount: 2 },
+          { subclass: 'lobo_bestiario', maxCount: 3 },
+          { subclass: 'jiboia', maxCount: 2 },
+          { subclass: 'esporo_venenoso', maxCount: 1 },
+        ],
+        pendingSubclasses: ['fumacento'],
+        ruleIds: ['contract_11_defense'],
+        roomSeedOffset: 301,
+      },
+    },
+    seed,
+  );
+
+  // Contrato 1.2 — Resgate: "Batedores Perdidos"
+  const rescueMustChoices = isCave
+    ? (['esqueleto_soldado', 'munak'] as const)
+    : (['pe_grande', 'esporo_venenoso'] as const);
+
+  const rescueCard = buildBudgetArenaCard(
+    {
+      id: 'act1_contract_12_rescue',
+      districtId: isCave ? 'cavern_depths' : 'wind_forest',
+      indexInDistrict: 11,
+      name: 'Contrato 1.2 — Batedores Perdidos',
+      subtitle: 'H_esp 4 · B_base 10 + Reforços Budget 4–5 a cada 2 rodadas após alerta',
+      description:
+        'Alcance o batedor preso no fundo do mapa, liberte-o (1 PA adjacente) e escolte-o até a saída (3 caselas/turno; aceita Aumentar Agilidade). Sem danos = Épico; >50% PV = Raro.',
+      mapSize: 12,
+      weather: isCave ? 'cave' : 'fog',
+      layoutId: 'contract_rescue',
+      biome: isCave ? 'payon_cave' : 'payon_fields',
+      contractArenaTheme: 'rescue',
+      primaryObjective: 'Libertar o batedor (1 PA adjacente) e escoltá-lo até a Zona Segura.',
+      secondaryChallengeId: 'no_deaths',
+      secondaryChallengeLabel: 'Completar o resgate sem nenhuma baixa.',
+      secondaryGoldBonus: 42,
+      guaranteedGold: 88,
+      guaranteedLootSlots: 1,
+      budgetRoom: {
+        stageKey: 'act1_contract_12_rescue',
+        actId: 1,
+        expectedHeroes: 4,
+        baseBudget: 10,
+        minPoolCost: 2,
+        mustGroups: [{ pickOneOf: [...rescueMustChoices] }],
+        pool: [
+          { subclass: 'familiar', maxCount: 2 },
+          { subclass: 'zumbi', maxCount: 2 },
+          { subclass: 'esqueleto_bestiario', maxCount: 2 },
+          { subclass: 'lobo_bestiario', maxCount: 2 },
+          { subclass: 'poporing', maxCount: 2 },
+          { subclass: 'drainliar', maxCount: 2 },
+          { subclass: 'eggyra', maxCount: 2 },
+          { subclass: 'bongun', maxCount: 1 },
+          { subclass: 'esqueleto_arqueiro', maxCount: 1 },
+        ],
+        pendingSubclasses: ['fumacento'],
+        ruleIds: ['contract_12_rescue'],
+        roomSeedOffset: 302,
+      },
+    },
+    seed,
+  );
+
+  // Contrato 1.3 — Extermínio: "Prova de Campeão" (1 a 3 heróis, H_esp = 2, B_base = 10)
+  const exterminationCard = buildBudgetArenaCard(
+    {
+      id: 'act1_contract_13_extermination',
+      districtId: isCave ? 'cavern_depths' : 'wind_forest',
+      indexInDistrict: 12,
+      name: 'Contrato 1.3 — Prova de Campeão',
+      subtitle: '1 a 3 Heróis · H_esp 2 · B_base 10 · Elite calibrado + Apoio',
+      description:
+        'Envie de 1 a 3 heróis em arena fechada contra 1 Elite/Mini-Chefe (Horong, Salgueiro Ancião, Nove Caldas ou Gato de Nove Caudas) com calibração proporcional e apoio imediato (H=1 remove apoio).',
+      mapSize: 10,
+      weather: isCave ? 'cave' : 'clear',
+      layoutId: 'contract_arena',
+      biome: isCave ? 'payon_temple' : 'payon_clearing',
+      contractArenaTheme: 'arena',
+      primaryObjective: 'Vencer o Elite e seu apoio na arena fechada.',
+      secondaryChallengeId: 'no_deaths',
+      secondaryChallengeLabel: 'Vencer a Prova de Campeão sem cair em Exaustão.',
+      secondaryGoldBonus: 55,
+      guaranteedGold: 110,
+      guaranteedLootSlots: 2,
+      budgetRoom: {
+        stageKey: 'act1_contract_13_extermination',
+        actId: 1,
+        expectedHeroes: 2,
+        baseBudget: 10,
+        minPoolCost: 2,
+        mustGroups: [
+          {
+            pickOneOf: ['horong', 'salgueiro_anciao', 'nove_caldas', 'gato_nove_caudas'],
+          },
+        ],
+        pool: [
+          { subclass: 'familiar', maxCount: 1 },
+          { subclass: 'zumbi', maxCount: 1 },
+          { subclass: 'eggyra', maxCount: 1 },
+          { subclass: 'poporing', maxCount: 1 },
+          { subclass: 'esqueleto_arqueiro', maxCount: 1 },
+        ],
+        ruleIds: ['contract_13_extermination'],
+        roomSeedOffset: 303,
+      },
+    },
+    seed,
+  );
+
+  return [
+    {
+      id: 'contract_11_garrison',
+      code: '1.1',
+      kind: 'defense',
+      dualChoiceMode: 'work_or_defense',
+      title: 'Guarnição da Encosta (Trabalho OU Resistência)',
+      subtitle: 'Escolha exclusiva no Acampamento de Payon',
+      description:
+        'Opção A (Trabalho): delegue 1 reserva por 2 combates para retornar com Ouro, Fragmentos e 80% do XP. Opção B (Última Barricada): defenda suprimentos por 5 rodadas contra ondas (Budget 5–6 nas rodadas 2 e 4).',
+      rewardSummary:
+        'Opção A: Ouro + Fragmentos + 80% XP (2 comb.) · Opção B: Consumíveis superiores + Antídotos + XP',
+      unlockedAtNode: campNodeIdx,
+      unlockStageLabel: 'Acampamento de Payon',
+      completed: false,
+      arenaCard: defenseCard,
+    },
+    {
+      id: 'contract_12_rescue',
+      code: '1.2',
+      kind: 'rescue',
+      title: 'Resgate: Batedores Perdidos',
+      subtitle: 'Liberte o batedor (1 PA adjacente) · 3 caselas/turno + Aumentar Agilidade',
+      description:
+        'Alcance o batedor no fundo do mapa, liberte-o gastando 1 PA adjacente e proteja-o até a saída contra reforços (Budget 4–5 a cada 2 rodadas após alerta).',
+      rewardSummary: 'Ouro + Item Épico (100% PV) ou Item Raro (>50% PV)',
+      unlockedAtNode: afterStage1NodeIdx,
+      unlockStageLabel: 'Após Etapa 1 da Rota',
+      completed: false,
+      arenaCard: rescueCard,
+    },
+    {
+      id: 'contract_13_extermination',
+      code: '1.3',
+      kind: 'arena',
+      title: 'Extermínio: Prova de Campeão',
+      subtitle: '1 a 3 Heróis · Elite sorteado com status calibrados',
+      description:
+        'Envie 1 a 3 heróis contra Horong, Salgueiro Ancião, Nove Caldas ou Gato de Nove Caudas em arena fechada (H=1 remove apoio menor; Esqueleto Arqueiro só entra com Elite Budget 6).',
+      rewardSummary: 'Peça garantida de Conjunto de Sinergia (Rara) + Salto forte de XP',
+      unlockedAtNode: beforeStage3NodeIdx,
+      unlockStageLabel: 'Pré-Etapa 3 / Clímax',
+      minDeployed: 1,
+      maxDeployed: 3,
+      completed: false,
+      arenaCard: exterminationCard,
+    },
+  ];
+}
+
+// ============================================================================
+// UNIFIED ACT BUILDERS (Ato 0 Prontera + Ato 1 Payon)
+// ============================================================================
+
+export function buildCampaignNodesForAct(
+  actId: CampaignActId,
+  seed: number,
+  route: Act1RouteBranch | null,
+): CampaignNodeState[] {
+  if (actId === 0) return buildAct0CampaignNodes(seed, route);
+  return buildAct1PayonCampaignNodes(seed, route);
+}
+
+export function buildSideContractsForAct(
+  actId: CampaignActId,
+  seed: number,
+  route: Act1RouteBranch | null,
+): SideContractState[] {
+  if (actId === 0) return buildAct0SideContracts(seed, route);
+  return buildAct1PayonSideContracts(seed, route);
+}
+
+/** Backward-compatible exports used across runManager */
+export function buildAct1CampaignNodes(
+  seed: number,
+  route: Act1RouteBranch | null,
+): CampaignNodeState[] {
+  return buildAct0CampaignNodes(seed, route);
+}
+
+export function buildAct1SideContracts(
+  route: Act1RouteBranch | null,
+  seed = 1337,
+): SideContractState[] {
+  return buildAct0SideContracts(seed, route);
+}
+
+// ============================================================================
+// INTERACTIVE ROAD LORE EVENTS (Bridge to Acts 2, 3 & 4 + Recruit Event 1)
 // ============================================================================
 
 export const ACT1_ROAD_EVENTS: RoadEventDefinition[] = [
@@ -883,7 +1908,7 @@ export const ACT1_ROAD_EVENTS: RoadEventDefinition[] = [
     id: 'road_evt_geffen_scout',
     triggerAfterNode: 1,
     title: 'Batedor Sobrevivente & Rumores de Geffen',
-    subtitle: 'Evento de Caminho · Após Nó 1 · Ponte para o Ato 2',
+    subtitle: 'Evento de Caminho · Ponte para o Ato 2',
     narrative:
       'À beira da estrada oeste, um batedor ferido de Prontera carrega cartas lacradas vindas de Geffen. Entre tosses, ele alerta que a névoa sombria das ruínas proibidas de Glastheim voltou a avançar sobre os campos — e oferece juntar-se ao seu esquadrão se receber socorro imediato.',
     clue: {
@@ -913,9 +1938,9 @@ export const ACT1_ROAD_EVENTS: RoadEventDefinition[] = [
   },
   {
     id: 'road_evt_rekenber_caravan',
-    triggerAfterNode: 3,
+    triggerAfterNode: 4,
     title: 'Caravana da Corporação Rekenber',
-    subtitle: 'Evento de Caminho · Após Nó 3 · Ponte para o Ato 3',
+    subtitle: 'Evento de Caminho · Ponte para o Ato 3',
     narrative:
       'Uma escolta discreta ostentando o brasão prateado da Corporação Rekenber (República de Schwaltzwald) cruza o entroncamento comprando amostras biológicas e fragmentos estranhos das criaturas locais. Um emissário propõe uma troca rápida antes de seguir rumo ao norte.',
     clue: {
@@ -923,8 +1948,8 @@ export const ACT1_ROAD_EVENTS: RoadEventDefinition[] = [
       title: 'Interesse Oculto da Rekenber',
       regionTag: 'Rekenber',
       summary:
-        'Agentes da Corporação Rekenber de Lighthalzen estão coletando amostras orgânicas ao redor de Prontera sob sigilo — muito além de simples comércio.',
-      unlockedAtNode: 3,
+        'Agentes da Corporação Rekenber de Lighthalzen estão coletando amostras orgânicas ao redor de Prontera e Payon sob sigilo — muito além de simples comércio.',
+      unlockedAtNode: 4,
     },
     choices: [
       {
@@ -953,18 +1978,18 @@ export const ACT1_ROAD_EVENTS: RoadEventDefinition[] = [
   },
   {
     id: 'road_evt_morroc_hermit',
-    triggerAfterNode: 5,
+    triggerAfterNode: 6,
     title: 'Crônicas de Morroc & O Selo de Thanatos',
-    subtitle: 'Evento de Caminho · Após Nó 5 · Ponte para o Ato 4',
+    subtitle: 'Evento de Caminho · Ponte para o Ato 4',
     narrative:
-      'Num santuário antigo erguido cem anos após a batalha de Thanatos contra Morroc, um eremita alerta que tremores vindos do Deserto de Sograt ecoam sob as raízes e galerias de Prontera. Antes de enfrentar a guarda de Elite, ele oferece sua bênção ou relíquias de proteção.',
+      'Num santuário antigo erguido cem anos após a batalha de Thanatos contra Morroc, um eremita alerta que tremores vindos do Deserto de Sograt ecoam sob as raízes e galerias. Antes de enfrentar a guarda de Elite, ele oferece sua bênção ou relíquias de proteção.',
     clue: {
       id: 'clue_morroc_seal',
       title: 'Rachaduras no Selo de Morroc',
       regionTag: 'Morroc',
       summary:
         'Cem anos após Thanatos aprisionar o demônio Morroc sob o deserto, sinais subterrâneos sugerem que o selo ancestral começou a perder força.',
-      unlockedAtNode: 5,
+      unlockedAtNode: 6,
     },
     choices: [
       {
@@ -1003,22 +2028,22 @@ export function getRoadEventAfterNode(nodeIndex: number): RoadEventDefinition | 
 }
 
 // ============================================================================
-// ACT 1 MINI-ACT ("Expedição Relâmpago" — 2 Short Stages, 3–4 min each)
+// MINI-ACT ("Expedição Relâmpago" — 2 Short Stages, 3–4 min each)
 // ============================================================================
 
 export function buildAct1MiniActArenas(route: Act1RouteBranch | null): {
   stage1: ArenaMissionCard;
   stage2: ArenaMissionCard;
 } {
-  const isSewers = route === 'prontera_sewers';
+  const isUnderground = route === 'prontera_sewers' || route === 'payon_cave';
 
-  const stage1: ArenaMissionCard = isSewers
+  const stage1: ArenaMissionCard = isUnderground
     ? {
         id: 'act1_mini_act_stage_1_sewers',
         districtId: 'cavern_depths',
         indexInDistrict: 6,
         name: 'Mini-Ato (Etapa 1/2) · Túnel Relâmpago',
-        subtitle: 'Combate Curto de Vanguarda · Esgotos de Prontera',
+        subtitle: 'Combate Curto de Vanguarda · Galerias Subterrâneas',
         description:
           'Batalha rápida (3–4 min) contra batedores subterrâneos. Após a vitória, o grupo recupera 30% PV / 60% PM e escolhe enfrentar o Mini-Chefe ou encerrar com o espólio.',
         mapSize: 10,
@@ -1033,7 +2058,7 @@ export function buildAct1MiniActArenas(route: Act1RouteBranch | null): {
         enemies: [
           { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro Relâmpago', hpScale: 0.9, damageScale: 0.9 },
           { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Familiar Veloz', hpScale: 0.88, damageScale: 0.9 },
-          { family: 'esgotos_catacumbas', subclass: 'poporing', label: 'Poporing Batedor', hpScale: 0.88, damageScale: 0.88 },
+          { family: 'campos_prontera', subclass: 'poporing', label: 'Poporing Batedor', hpScale: 0.88, damageScale: 0.88 },
         ],
       }
     : {
@@ -1041,7 +2066,7 @@ export function buildAct1MiniActArenas(route: Act1RouteBranch | null): {
         districtId: 'wind_forest',
         indexInDistrict: 6,
         name: 'Mini-Ato (Etapa 1/2) · Trilha Relâmpago',
-        subtitle: 'Combate Curto de Vanguarda · Bosque de Payon',
+        subtitle: 'Combate Curto de Vanguarda · Bosque',
         description:
           'Batalha rápida (3–4 min) na trilha oculta do bosque. Após a vitória, o grupo recupera 30% PV / 60% PM e escolhe enfrentar o Mini-Chefe ou encerrar com o espólio.',
         mapSize: 10,
@@ -1060,7 +2085,7 @@ export function buildAct1MiniActArenas(route: Act1RouteBranch | null): {
         ],
       };
 
-  const stage2: ArenaMissionCard = isSewers
+  const stage2: ArenaMissionCard = isUnderground
     ? {
         id: 'act1_mini_act_stage_2_sewers',
         districtId: 'cavern_depths',
@@ -1068,7 +2093,7 @@ export function buildAct1MiniActArenas(route: Act1RouteBranch | null): {
         name: 'Mini-Ato (Etapa 2/2) · Executor Esqueleto',
         subtitle: 'Mini-Chefe Rápido · Peça Rara/Conjunto Garantida',
         description:
-          'O implacável Executor Esqueleto guarda um alçapão de relíquias nos esgotos. Vença-o para garantir uma Peça Rara de Conjunto, Fragmentos de Forja e XP extra!',
+          'O implacável Executor Esqueleto guarda um alçapão de relíquias nas galerias. Vença-o para garantir uma Peça Rara de Conjunto, Fragmentos de Forja e XP extra!',
         mapSize: 12,
         weather: 'cave',
         layoutId: 'cavern_mine',
@@ -1130,4 +2155,3 @@ export function buildAct1MiniActArenas(route: Act1RouteBranch | null): {
 
   return { stage1, stage2 };
 }
-

@@ -8,6 +8,7 @@ import {
   Swords,
   Users,
 } from 'lucide-react';
+import { resolveMissionCardEnemies } from '../game/campaignData';
 import { computeDerivedUnitStats } from '../game/classes';
 import { WEATHER_META } from '../game/elements';
 import { MAIN_HAND_WEAPONS } from '../game/equipment';
@@ -53,6 +54,21 @@ export const DeploymentScreen: React.FC<DeploymentScreenProps> = ({
   const deployedHeroes = run.reserveSquad.filter(
     (h) => run.deployedIds.includes(h.draftId) && !h.exhausted,
   );
+  const deployCap = run.campaignMode ? 6 : 4;
+  const isBossMission =
+    card.enemies.some((e) => e.isBoss) || Boolean(card.budgetRoom?.bossOutsideBudget);
+  const resolvedMission = resolveMissionCardEnemies(
+    card,
+    Math.max(1, deployedHeroes.length),
+    run.seed,
+    {
+      bossHpPenaltyPct: isBossMission ? (run.sabotageBossHpPenaltyPct ?? 0) : 0,
+      bossEscortReduction: isBossMission ? (run.sabotageEscortReduction ?? 0) : 0,
+      bossEscortBudgetScale:
+        isBossMission && run.sabotageEscortBudgetHalved ? 0.5 : undefined,
+    },
+  );
+  const previewEnemies = resolvedMission.enemies;
 
   const sanctuary = getRelicSanctuaryBonuses(metaProgress);
   const mapSize = card.mapSize;
@@ -123,17 +139,25 @@ export const DeploymentScreen: React.FC<DeploymentScreenProps> = ({
                 <strong>Desafio Secundário (+{card.secondaryGoldBonus}G · +10 Glória):</strong>{' '}
                 {card.secondaryChallengeLabel}
               </div>
+              {resolvedMission.budgetResult && (
+                <div className="rounded border border-amber-500/40 bg-amber-950/20 px-2.5 py-1.5 text-[11px] font-mono text-amber-200">
+                  Budget Procedural: {resolvedMission.budgetResult.spentBudget}/
+                  {resolvedMission.budgetResult.targetBudget}
+                  {resolvedMission.budgetResult.bossSubclass ? ' + MVP fora do budget' : ''} · Base{' '}
+                  {card.budgetRoom?.baseBudget} (H_esp {card.budgetRoom?.expectedHeroes} · H={Math.max(1, deployedHeroes.length)})
+                </div>
+              )}
               <div className="text-[11px] text-[#b7ab98]">
-                Inimigos ({card.enemies.length}): {card.enemies.map((e) => e.label).join(', ')}
+                Inimigos ({previewEnemies.length}): {previewEnemies.map((e) => e.label).join(', ')}
               </div>
             </div>
 
-            {/* Hero Escalation List (Max 4) */}
+            {/* Hero Escalation List */}
             <div className="rounded-xl border border-[#4a3723] bg-[#17130f] p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-300">
                   <Users className="w-4 h-4" />
-                  Escalar até 4 Heróis ({deployedHeroes.length}/4)
+                  Escalar até {deployCap} Heróis ({deployedHeroes.length}/{deployCap})
                 </div>
                 {run.potions > 0 && (
                   <span className="flex items-center gap-1 font-mono text-[11px] text-emerald-300">
@@ -200,7 +224,7 @@ export const DeploymentScreen: React.FC<DeploymentScreenProps> = ({
                           )}
                           <button
                             onClick={() => onToggleDeployHero(hero.draftId)}
-                            disabled={hero.exhausted || (!isDeployed && deployedHeroes.length >= 4)}
+                            disabled={hero.exhausted || (!isDeployed && deployedHeroes.length >= deployCap)}
                             className={`rounded border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
                               isDeployed
                                 ? 'border-sky-400 bg-sky-600/30 text-sky-200'

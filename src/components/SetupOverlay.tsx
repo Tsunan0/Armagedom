@@ -113,6 +113,7 @@ export const ArchetypeIcon: React.FC<{
   if (classId === 'esgotos_catacumbas') return <Skull className={className} />;
   if (classId === 'floresta_pantano') return <Mountain className={className} />;
   if (classId === 'deserto_savana') return <Flame className={className} />;
+  if (classId === 'adicionados') return <Sparkles className={className} />;
   if (classId === 'goblin') return <Swords className={className} />;
   if (classId === 'orc_monster') return <Swords className={className} />;
   if (classId === 'skeleton') return <Skull className={className} />;
@@ -836,6 +837,15 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                                 <span className="ml-1.5 text-[10px] font-mono font-normal text-[#b7ab98]">
                                   Nv {sub.bestiaryLevel}
                                   {sub.monsterRace ? ` · ${sub.monsterRace}` : ''}
+                                </span>
+                              ) : null}
+                              {typeof sub.budget === 'number' ? (
+                                <span className="ml-1.5 text-[10px] font-mono font-semibold text-sky-300">
+                                  · Budget {sub.budget}
+                                </span>
+                              ) : sub.isBoss ? (
+                                <span className="ml-1.5 text-[10px] font-mono font-semibold text-amber-300">
+                                  · MVP
                                 </span>
                               ) : null}
                             </span>

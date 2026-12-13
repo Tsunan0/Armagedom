@@ -70,6 +70,8 @@ const STATUS_LABELS: Record<TacticalStatusId, string> = {
   bleeding: 'Sangramento',
   feared: 'Medo',
   prone: 'Derrubado',
+  asleep: 'Sono',
+  silenced: 'Silêncio',
 };
 
 const SLOT_SHORT_LABELS: Record<EquipmentSlotKey, string> = {

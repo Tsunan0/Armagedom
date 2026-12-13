@@ -66,6 +66,7 @@ import {
   Act1MarketOffer,
   AmuletId,
   ArenaBiome,
+  LegacyArenaBiome,
   ArenaDensityType,
   ArmorId,
   AttributeKey,
@@ -486,7 +487,7 @@ export function rollTowerRecruitHero(
 }
 
 interface BiomeEnemyPool {
-  biome: ArenaBiome;
+  biome: LegacyArenaBiome;
   label: string;
   weathers: WeatherType[];
   boss: { family: MonsterFamilyId; subclass: MonsterSubclassId; label: string };
@@ -495,7 +496,7 @@ interface BiomeEnemyPool {
   tier3: Array<{ family: MonsterFamilyId; subclass: MonsterSubclassId }>;
 }
 
-const BIOME_CONFIGS: Record<ArenaBiome, BiomeEnemyPool> = {
+const BIOME_CONFIGS: Record<LegacyArenaBiome, BiomeEnemyPool> = {
   default: {
     biome: 'default',
     label: 'Arredores de Prontera (Torre)',
@@ -620,7 +621,7 @@ const BIOME_CONFIGS: Record<ArenaBiome, BiomeEnemyPool> = {
   },
 };
 
-const BIOME_ORDER: ArenaBiome[] = ['default', 'forest', 'cavern', 'snow', 'volcanic'];
+const BIOME_ORDER: LegacyArenaBiome[] = ['default', 'forest', 'cavern', 'snow', 'volcanic'];
 const DENSITY_OPTIONS: ArenaDensityType[] = ['open', 'tactical', 'mixed', 'closed'];
 
 interface ThematicEncounterTemplate {
@@ -631,7 +632,7 @@ interface ThematicEncounterTemplate {
   minFloor?: number;
 }
 
-const THEMATIC_ENCOUNTERS_BY_BIOME: Record<ArenaBiome, ThematicEncounterTemplate[]> = {
+const THEMATIC_ENCOUNTERS_BY_BIOME: Record<LegacyArenaBiome, ThematicEncounterTemplate[]> = {
   default: [
     {
       themeName: 'Prado dos Porings',

@@ -59,6 +59,7 @@ export type MonsterFamilyId =
   | 'esgotos_catacumbas'
   | 'floresta_pantano'
   | 'deserto_savana'
+  | 'adicionados'
   | 'goblin'
   | 'orc_monster'
   | 'skeleton'
@@ -116,6 +117,69 @@ export type MonsterSubclassId =
   | 'pecopeco'
   | 'yoyo'
   | 'salgueiro_anciao'
+  // Bestiário Lote 1 — Nv 21–29 (16 monstros + 2 invocáveis exclusivos)
+  | 'filhote_orc'
+  | 'senhor_orc_guardiao'
+  | 'senhora_orc_guardia'
+  | 'anaconda'
+  | 'zerom'
+  | 'drainliar'
+  | 'eggyra'
+  | 'goblin_maca'
+  | 'goblin_machado'
+  | 'goblin_adaga'
+  | 'argos'
+  | 'giro_goblin'
+  | 'golem_bestiario'
+  | 'lobo_bestiario'
+  | 'pe_grande'
+  | 'metaling'
+  | 'orc_esqueleto'
+  | 'esqueleto_soldado'
+  // Bestiário Lote 2 — Nv 21–30 (17 novos monstros)
+  | 'poeira'
+  | 'metaller'
+  | 'sapo_thara'
+  | 'caramelo'
+  | 'goblin_martelo'
+  | 'stapo'
+  | 'escorpiao'
+  | 'orc_guerreiro'
+  | 'orc_zumbi'
+  | 'hode'
+  | 'louva_a_deus'
+  | 'magnolia'
+  | 'selvagem'
+  | 'lobo_deserto'
+  | 'goblin_arqueiro'
+  | 'frilldora'
+  | 'munak'
+  // Bestiário Lote 3 (Parte 1) — Nv 31–40 (11 novos monstros)
+  | 'arenoso'
+  | 'bongun'
+  | 'carnical'
+  | 'dokebi'
+  | 'encouracado'
+  | 'esqueleto_arqueiro'
+  | 'goblin_vapor'
+  | 'horong'
+  | 'marduk'
+  | 'matyr'
+  | 'mumia'
+  // Bestiário Lote 4 — Nv 31–40 (Parte 2) + Especiais / MVPs Adaptados (10 novos monstros)
+  | 'requiem'
+  | 'senhora_orc'
+  | 'sohee'
+  | 'talo_de_verme'
+  | 'verit'
+  | 'zenorc'
+  | 'nove_caldas'
+  | 'gato_nove_caudas'
+  | 'flor_do_luar'
+  | 'eddga'
+  // Chefes MVPs do Ato de Prontera (Angeling & Deviling)
+  | 'angeling'
+  | 'deviling'
   | 'goblin_salteador'
   | 'goblin_furtivo'
   | 'goblin_piromaniaco'
@@ -504,6 +568,7 @@ export interface UnitCustomizationDraft {
   visualScale?: number;
   footprintSize?: 1 | 2 | 3;
   isBoss?: boolean;
+  isSabotageTarget?: boolean;
   forcedPos?: GridCoord;
   defaultAutoPersona?: AiPersonaId | null;
   isTemporaryMercenary?: boolean;
@@ -521,11 +586,59 @@ export type ObstacleType =
   | 'car'
   | 'hay_bale'
   | 'crate'
-  | 'pit';
+  | 'pit'
+  | 'water_canal';
 
 export type TerrainEffect = 'normal' | 'ice' | 'profane_throne';
 
-export type ArenaBiome = 'default' | 'forest' | 'snow' | 'cavern' | 'volcanic';
+export type LegacyArenaBiome = 'default' | 'forest' | 'snow' | 'cavern' | 'volcanic';
+
+export type ThematicArenaBiome =
+  | 'prontera_meadow'
+  | 'prontera_woods'
+  | 'prontera_sewers'
+  | 'climax_sanctuary'
+  | 'climax_profane'
+  | 'payon_fields'
+  | 'payon_clearing'
+  | 'payon_cave'
+  | 'payon_temple';
+
+export type ArenaBiome = LegacyArenaBiome | ThematicArenaBiome;
+
+export type TilePropVariant =
+  | 'bush'
+  | 'fence'
+  | 'stump'
+  | 'rock_low'
+  | 'tree_thick'
+  | 'tree_2x2_origin'
+  | 'tree_2x2_part'
+  | 'fallen_log'
+  | 'sewer_pillar'
+  | 'rotten_crate'
+  | 'rusted_barrel'
+  | 'iron_grate'
+  | 'broken_marble_pillar'
+  | 'brazier_holy'
+  | 'brazier_dark'
+  | 'brazier_blue'
+  | 'brazier_red'
+  | 'low_statue'
+  | 'bamboo'
+  | 'pine_tree'
+  | 'stone_lantern'
+  | 'wood_marker'
+  | 'moss_wall'
+  | 'fern_bush'
+  | 'stalagmite'
+  | 'temple_pillar'
+  | 'sarcophagus'
+  | 'ceramic_urn'
+  | 'broken_minecart'
+  | 'cobweb_fence'
+  | 'wood_barricade'
+  | 'rescue_cage';
 
 export type SpawnMode = 'standard' | 'scattered' | 'split_random' | 'manual_deployment';
 
@@ -548,6 +661,8 @@ export interface TileData {
   tempPillarTurns?: number;
   sacredBarrierTurns?: number;
   sacredBarrierTeam?: Team;
+  magicNullifyZoneTurns?: number;
+  magicNullifyZoneTeam?: Team;
   rotation: number;
   carGroupId?: string;
   carPart?: 'front' | 'back' | 'single';
@@ -555,6 +670,9 @@ export interface TileData {
   maxObstacleHp?: number;
   destroyed?: boolean;
   scorchMark?: boolean;
+  propVariant?: TilePropVariant;
+  isBridge?: boolean;
+  isTrail?: boolean;
 }
 
 export type TacticalStatusId =
@@ -567,7 +685,9 @@ export type TacticalStatusId =
   | 'poisoned'
   | 'bleeding'
   | 'feared'
-  | 'prone';
+  | 'prone'
+  | 'silenced'
+  | 'asleep';
 
 export type StatusResistances = Partial<Record<TacticalStatusId, number>>;
 
@@ -716,7 +836,9 @@ export interface SkillDefinition {
     | 'blind'
     | 'feared'
     | 'prone'
-    | 'paralyzed';
+    | 'paralyzed'
+    | 'silenced'
+    | 'asleep';
   statusTurns?: number;
   statusDamage?: number;
   statusChancePct?: number;
@@ -735,6 +857,37 @@ export interface SkillDefinition {
   appliesRotTurns?: number;
   leavesFireHazardTurns?: number;
   chargeLineMaxRange?: number;
+  // Bestiary Batch 1 (Nv 21–29) skill properties
+  minRoundToUse?: number;
+  summonSubclasses?: MonsterSubclassId[];
+  summonDurationTurns?: number;
+  selfDestructHpPct?: number;
+  reflectMeleePct?: number;
+  reflectMeleeTurns?: number;
+  blockRdBonus?: number;
+  blockRdTurns?: number;
+  // Bestiary Batch 2 (Nv 21–30) skill properties
+  flatMonsterDamageMin?: number;
+  flatMonsterDamageMax?: number;
+  stealthAmbushDcBonus?: number;
+  stealthAmbushDmgPct?: number;
+  // Bestiary Batch 3 (Nv 31–40) skill properties
+  isTeleportTile?: boolean;
+  // Bestiary Batch 4 (Nv 31–40 Parte 2 & Especiais/MVPs) skill properties
+  summonRandomPool?: MonsterSubclassId[][];
+  maxActiveSummons?: number;
+  summonStatScale?: number;
+  summonWeakenedLabel?: boolean;
+  placesMagicNullifyZoneRadius?: number;
+  placesMagicNullifyZoneTurns?: number;
+  healMin?: number;
+  healMax?: number;
+  aiHealSelfBelowPct?: number;
+  aiHealAllyBelowPct?: number;
+  teleportWhenSurrounded?: boolean;
+  // Prontera Act MVP Bosses (Angeling & Deviling) skill properties
+  blessingRadius?: number;
+  aiPreferLowRdOrRanged?: boolean;
   description: string;
   synergyHint: string;
 }
@@ -767,7 +920,10 @@ export interface MonsterSubclassDefinition {
   attackDc: number;
   isRanged: boolean;
   range: number;
+  footprintSize?: 1 | 2 | 3;
   isBoss?: boolean;
+  /** Custo de budget da criatura na composição procedural de salas (MVPs ficam fora do budget) */
+  budget?: number;
   bossCounterOnCrit?: boolean;
   passives: string[];
   canFly?: boolean;
@@ -892,6 +1048,17 @@ export interface UnitStatus {
   evasionDebuffTurns?: number;
   evasionDebuffAmount?: number;
   wardBarrierTurns?: number;
+  // Bestiary Batch 1 (Nv 21–29) statuses
+  meleeReflectTurns?: number;
+  meleeReflectPct?: number;
+  blockRdTurns?: number;
+  blockRdBonus?: number;
+  // Bestiary Batch 2 (Nv 21–30) statuses
+  silencedTurns?: number;
+  asleepTurns?: number;
+  stealthAmbushTurns?: number;
+  stealthAmbushDcBonus?: number;
+  stealthAmbushDmgPct?: number;
 }
 
 export interface DerivedUnitStats {
@@ -946,6 +1113,7 @@ export interface CombatUnit {
   visualScale?: number;
   footprintSize?: 1 | 2 | 3;
   isBoss?: boolean;
+  isSabotageTarget?: boolean;
   bossCounterOnCrit?: boolean;
   race: RaceId;
   humanBonusAttrs?: [AttributeKey, AttributeKey];
@@ -1036,6 +1204,8 @@ export interface CombatUnit {
   holyVulnerabilityMult?: number;
   territorialEngaged?: boolean;
   visionAlerted?: boolean;
+  summonTurnsRemaining?: number;
+  summonedByUnitId?: string;
   alive: boolean;
   pa: number;
   maxPa: number;
@@ -1286,9 +1456,13 @@ export interface GameState {
 // Meta-Progression (Vila, Baú Espiritual & Herança) & 4-Act Campaign
 // =====================================================================
 
-export type CampaignActId = 1 | 2 | 3 | 4;
+export type CampaignActId = 0 | 1 | 2 | 3 | 4;
 
-export type Act1RouteBranch = 'prontera_woods' | 'prontera_sewers';
+export type Act1RouteBranch =
+  | 'prontera_woods'
+  | 'prontera_sewers'
+  | 'payon_cave'
+  | 'payon_fields';
 
 export type CampaignNodeKind =
   | 'base'
@@ -1346,6 +1520,8 @@ export interface CombatContractRuntime {
   cargoTotal?: number;
   cargoTarget?: number;
   sabotageTargets?: ContractStructureTarget[];
+  sabotageUnitMode?: boolean;
+  sabotageTotalUnits?: number;
   defenseCrates?: ContractStructureTarget[];
   escortEscaped?: number;
   escortEscapedCount?: number;
@@ -1353,7 +1529,9 @@ export interface CombatContractRuntime {
   escortDeadCount?: number;
   escortTotal?: number;
   escortTotalNpcs?: number;
+  rescuedNpcHpRatio?: number;
   rescueAlarmTriggered?: boolean;
+  firstCargoCollectedRound?: number;
   canRetreat: boolean;
   retreated?: boolean;
   contractOutcome?: 'victory' | 'partial' | 'failed';
@@ -1361,16 +1539,23 @@ export interface CombatContractRuntime {
   reinforcementWave?: number;
   nextReinforcementRound?: number;
   reinforcementsSpawned?: number;
+  reinforcementBudgetMin?: number;
+  reinforcementBudgetMax?: number;
+  reinforcementScheduledRounds?: number[];
+  reinforcementTriggerMode?: 'after_first_cargo' | 'scheduled_rounds' | 'after_alarm' | 'periodic';
   reinforcementPool?: Array<{
     family: MonsterFamilyId;
     subclass: MonsterSubclassId;
     label: string;
+    budget?: number;
+    maxPerWave?: number;
   }>;
 }
 
 export interface CampaignNodeState {
-  index: number; // 0..7
+  index: number; // 0..N
   id: string;
+  stageCode?: string;
   title: string;
   subtitle: string;
   description: string;
@@ -1384,12 +1569,14 @@ export interface CampaignNodeState {
 
 export interface SideContractState {
   id: string;
+  code?: string;
   kind: SideContractKind;
   title: string;
   subtitle: string;
   description: string;
   rewardSummary: string;
   unlockedAtNode: number;
+  unlockStageLabel?: string;
   minDeployed?: number;
   maxDeployed?: number;
   completed: boolean;
@@ -1397,6 +1584,9 @@ export interface SideContractState {
   arenaCard?: ArenaMissionCard;
   sabotageBossHpPenaltyPct?: number;
   sabotageEscortReduction?: number;
+  sabotageEscortBudgetHalved?: boolean;
+  dualChoiceMode?: 'work_or_defense';
+  chosenDualOption?: 'work' | 'defense';
 }
 
 export interface WorkContractAssignment {
@@ -1405,6 +1595,9 @@ export interface WorkContractAssignment {
   actId: CampaignActId;
   expectedGold: number;
   expectedForgeFragments: number;
+  combatsRemaining: number;
+  totalCombats: number;
+  accumulatedXp: number;
 }
 
 export interface LoreClueEntry {
@@ -1522,7 +1715,22 @@ export type ArenaPresetLayoutId =
   | 'forest_canopy'
   | 'forest_glade'
   | 'forest_boss'
-  | 'rescue_stronghold';
+  | 'rescue_stronghold'
+  | 'prontera_meadow'
+  | 'prontera_woods'
+  | 'prontera_sewers'
+  | 'climax_sanctuary'
+  | 'climax_profane'
+  | 'payon_fields'
+  | 'payon_fields_dense'
+  | 'payon_clearing'
+  | 'payon_cave'
+  | 'payon_temple'
+  | 'contract_extraction'
+  | 'contract_sabotage'
+  | 'contract_defense'
+  | 'contract_rescue'
+  | 'contract_arena';
 
 export type SecondaryChallengeId =
   | 'no_deaths'
@@ -1537,6 +1745,7 @@ export interface ArenaEnemySpec {
   subclass: MonsterSubclassId;
   label: string;
   isBoss?: boolean;
+  isSabotageTarget?: boolean;
   forcedPos?: GridCoord;
   hpScale?: number;
   damageScale?: number;
@@ -1544,6 +1753,64 @@ export interface ArenaEnemySpec {
   dcBonus?: number;
   footprintSize?: 1 | 2 | 3;
   visualScale?: number;
+}
+
+export interface BudgetPoolEntry {
+  subclass: MonsterSubclassId;
+  maxCount: number;
+  budgetOverride?: number;
+  labelOverride?: string;
+  weight?: number;
+  rareChancePct?: number;
+  rareMinRemainingAfterMust?: number;
+  onlyIfHeroesAtLeast?: number;
+}
+
+export interface BudgetMustGroup {
+  pickOneOf: MonsterSubclassId[];
+  count?: number;
+  markSabotageTarget?: boolean;
+  budgetOverrideMap?: Partial<Record<MonsterSubclassId, number>>;
+  labelOverrideMap?: Partial<Record<MonsterSubclassId, string>>;
+  optional?: boolean;
+}
+
+export type BudgetRoomRuleId =
+  | 'act0_01_combat1'
+  | 'act0_01_combat2'
+  | 'act0_a1_max2_b3'
+  | 'act0_a2_elite_lock_5_6'
+  | 'act0_b1_egg_needs_2_mobile'
+  | 'act0_b2_female_swarm_priority'
+  | 'act0_mvp_angeling_or_deviling'
+  | 'act1_11_combat1_wormtail_cap'
+  | 'act1_a1_cave_rare_archer'
+  | 'act1_a2_archer_sohee_cap2'
+  | 'act1_a3_cat_caps_horong1'
+  | 'act1_b1_wolf_pack_pair'
+  | 'act1_b2_elder_bigfoot_cap'
+  | 'act1_mvp_eddga_h6_ninetail'
+  | 'contract_01_extraction'
+  | 'contract_02_sabotage'
+  | 'contract_11_defense'
+  | 'contract_12_rescue'
+  | 'contract_13_extermination';
+
+export interface BudgetRoomConfig {
+  stageKey: string;
+  actId: CampaignActId;
+  expectedHeroes: number;
+  baseBudget: number;
+  minPoolCost: number;
+  mustGroups?: BudgetMustGroup[];
+  pool: BudgetPoolEntry[];
+  bossOutsideBudget?: {
+    pickOneOf: MonsterSubclassId[];
+    escortPoolByBoss?: Partial<Record<MonsterSubclassId, BudgetPoolEntry[]>>;
+  };
+  ruleIds?: BudgetRoomRuleId[];
+  roomSeedOffset?: number;
+  pendingSubclasses?: string[];
 }
 
 export interface ArenaMissionCard {
@@ -1556,11 +1823,15 @@ export interface ArenaMissionCard {
   mapSize: MapSize;
   weather: WeatherType;
   layoutId: ArenaPresetLayoutId;
+  biome?: ArenaBiome;
+  contractArenaTheme?: 'extraction' | 'sabotage' | 'defense' | 'rescue' | 'arena';
   primaryObjective: string;
   secondaryChallengeId: SecondaryChallengeId;
   secondaryChallengeLabel: string;
   secondaryGoldBonus: number;
   enemies: ArenaEnemySpec[];
+  budgetRoom?: BudgetRoomConfig;
+  budgetSummaryText?: string;
   rescueHeroReward?: boolean;
   guaranteedGold: number;
   guaranteedLootSlots: number;
@@ -1803,8 +2074,11 @@ export interface RunState {
   bossSabotageEscortReduction?: number;
   sabotageBossHpPenaltyPct?: number;
   sabotageEscortReduction?: number;
+  sabotageEscortBudgetHalved?: boolean;
   actXpEarnedTotal?: number;
   actCheckpoint?: ActCheckpointSnapshot | null;
+  act0Completed?: boolean;
+  act1CheckpointUnlocked?: boolean;
   act2CheckpointReady?: boolean;
   act2CheckpointUnlocked?: boolean;
   lastContractSummary?: string | null;

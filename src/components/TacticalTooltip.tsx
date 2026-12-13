@@ -462,6 +462,30 @@ function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
       description: `Proteção Arcana: concede +${s.magicShieldRdBonus} RD Física e Mágica por ${s.magicShieldTurns}t.`,
     });
   }
+  if ((s.blockRdTurns ?? 0) > 0 && (s.blockRdBonus ?? 0) > 0) {
+    items.push({
+      id: 'block_rd',
+      label: `Bloqueio (+${s.blockRdBonus} RD · ${s.blockRdTurns}t)`,
+      badgeClass: 'bg-slate-400/20 text-slate-200 border-slate-400/40',
+      description: `Postura de Bloqueio: concede +${s.blockRdBonus} RD Física e Mágica por ${s.blockRdTurns}t.`,
+    });
+  }
+  if ((s.meleeReflectTurns ?? 0) > 0 && (s.meleeReflectPct ?? 0) > 0) {
+    items.push({
+      id: 'melee_reflect',
+      label: `Escudo Refletor (${Math.round((s.meleeReflectPct ?? 0) * 100)}% · ${s.meleeReflectTurns}t)`,
+      badgeClass: 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40',
+      description: `Escudo Refletor: devolve ${Math.round((s.meleeReflectPct ?? 0) * 100)}% do dano físico corpo a corpo ao atacante por ${s.meleeReflectTurns}t.`,
+    });
+  }
+  if (unit.summonTurnsRemaining !== undefined && unit.summonTurnsRemaining > 0) {
+    items.push({
+      id: 'summon_duration',
+      label: `Invocado (${unit.summonTurnsRemaining}t)`,
+      badgeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40',
+      description: `Protetor temporário invocado: desaparece automaticamente após ${unit.summonTurnsRemaining} rodada(s).`,
+    });
+  }
   if (s.concentrateTurns > 0) {
     items.push({
       id: 'concentrate',
@@ -564,6 +588,30 @@ function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
       label: `Imbuído: ${s.tempImbueElement} (+${s.tempImbueBonusDmg})`,
       badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
       description: `Elemento temporário (${s.tempImbueTurns}t): ataques físicos usam ${s.tempImbueElement} e ganham +${s.tempImbueBonusDmg} dano.`,
+    });
+  }
+  if ((s.silencedTurns ?? 0) > 0) {
+    items.push({
+      id: 'silenced',
+      label: `Silenciado (${s.silencedTurns}t)`,
+      badgeClass: 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-500/40',
+      description: `Silêncio (${s.silencedTurns}t): todas as habilidades ativas ficam bloqueadas; apenas Ataque Básico e manobras básicas disponíveis.`,
+    });
+  }
+  if ((s.asleepTurns ?? 0) > 0) {
+    items.push({
+      id: 'asleep',
+      label: `Dormindo (${s.asleepTurns}t)`,
+      badgeClass: 'bg-indigo-500/25 text-indigo-200 border-indigo-400/40',
+      description: `Sono (${s.asleepTurns}t): incapacitado durante o turno inteiro (0 PA, sem movimento e penalidade severa na esquiva).`,
+    });
+  }
+  if ((s.stealthAmbushTurns ?? 0) > 0) {
+    items.push({
+      id: 'stealth_ambush',
+      label: `Emboscada (+${s.stealthAmbushDcBonus ?? 4} DC / +${Math.round((s.stealthAmbushDmgPct ?? 0.25) * 100)}% Dano)`,
+      badgeClass: 'bg-slate-600/30 text-slate-200 border-slate-400/50',
+      description: `Furtividade (${s.stealthAmbushTurns}t): o próximo ataque ganha +${s.stealthAmbushDcBonus ?? 4} Precisão (DC) e +${Math.round((s.stealthAmbushDmgPct ?? 0.25) * 100)}% de dano.`,
     });
   }
 
@@ -694,7 +742,7 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
           </div>
           <div className="text-[11px] text-[#b7ab98] mt-0.5">
             {displayUnit.isMonster && displayUnit.monsterSubclass
-              ? `${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].bestiaryLevel ? `Nv ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].bestiaryLevel} · ` : ''}${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].monsterRace ? `${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].monsterRace} · ` : ''}${MONSTER_FAMILIES[MONSTER_SUBCLASSES[displayUnit.monsterSubclass].familyId].name} · ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].name}${
+              ? `${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].bestiaryLevel ? `Nv ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].bestiaryLevel} · ` : ''}${typeof MONSTER_SUBCLASSES[displayUnit.monsterSubclass].budget === 'number' ? `Budget ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].budget} · ` : ''}${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].monsterRace ? `${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].monsterRace} · ` : ''}${MONSTER_FAMILIES[MONSTER_SUBCLASSES[displayUnit.monsterSubclass].familyId].name} · ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].name}${
                   displayUnit.equippedArmorName ? ` (${displayUnit.equippedArmorName})` : ''
                 } · ${displayUnit.element}`
               : `${RACE_DEFINITIONS[displayUnit.race]?.name ?? 'Humano'} · ${PROFESSION_DEFINITIONS[resolveProfessionId(displayUnit.profession)].name} · ${formatRefinedName(
@@ -864,7 +912,8 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
           hoveredTile.terrainEffect === 'ice' ||
           hoveredTile.terrainEffect === 'profane_throne' ||
           (hoveredTile.fireTurns ?? 0) > 0 ||
-          (hoveredTile.sacredBarrierTurns ?? 0) > 0) && (
+          (hoveredTile.sacredBarrierTurns ?? 0) > 0 ||
+          (hoveredTile.magicNullifyZoneTurns ?? 0) > 0) && (
           <div className="flex flex-wrap gap-1 pt-0.5">
             {hoveredTile.elevation > 0 && (
               <span className="rounded border border-amber-500/35 bg-amber-950/30 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
@@ -897,6 +946,11 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
             {(hoveredTile.sacredBarrierTurns ?? 0) > 0 && (
               <span className="rounded border border-yellow-400/60 bg-yellow-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-yellow-200">
                 Escudo Sagrado — Bloqueia 100% Ranged ({hoveredTile.sacredBarrierTurns}t)
+              </span>
+            )}
+            {(hoveredTile.magicNullifyZoneTurns ?? 0) > 0 && (
+              <span className="rounded border border-amber-400/70 bg-amber-950/45 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                Escudo Sagrado Mágico — Anula 100% Magias ({hoveredTile.magicNullifyZoneTurns}t)
               </span>
             )}
           </div>

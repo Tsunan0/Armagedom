@@ -29,10 +29,12 @@ import { getRoadEventById } from './game/campaignData';
 import {
   ActionResolution,
   buildUnitDraftsFromSlotLists,
+  canLiberateAdjacentRescueCaptive,
   createCombatMatch,
   createInitialStats,
   endUnitTurn,
   executeConsumableInCombat,
+  executeLiberateRescueCaptive,
   executeMove,
   executeSkill,
   filterReachableTilesForTaunt,
@@ -77,6 +79,7 @@ import {
   abortMiniActBetweenStages,
   buildAct1MissionContext,
   buildMiniActCombatContext,
+  advanceToAct1Payon,
   buildSideContractCombatContext,
   buyMarketOfferInRun,
   claimLegacyItemIntoRun,
@@ -1417,6 +1420,9 @@ export default function App() {
       if (step.type === 'retreat_contract') {
         const res = retreatFromContractCombat(latestState);
         applyResolution(res.state === latestState ? endUnitTurn(latestState) : res);
+      } else if (step.type === 'liberate_captive') {
+        const res = executeLiberateRescueCaptive(latestState);
+        applyResolution(res.state === latestState ? endUnitTurn(latestState) : res);
       } else if (step.type === 'consumable') {
         const res = executeConsumableInCombat(
           latestState,
@@ -2253,6 +2259,12 @@ export default function App() {
     setRunState(startAct1MarchFromBase(runState));
   };
 
+  const handleAdvanceToAct1Payon = () => {
+    if (!runState || !runState.active) return;
+    audioEngine.play('buff');
+    setRunState(advanceToAct1Payon(runState, metaProgress));
+  };
+
   const handleResolveBifurcation = () => {
     if (!runState || !runState.active) return;
     audioEngine.play('dice');
@@ -2461,7 +2473,7 @@ export default function App() {
       'split_random',
       {
         metaBonus: getRelicSanctuaryBonuses(metaProgress),
-        biome: districtToBiome(ctx.card.districtId),
+        biome: ctx.card.biome ?? districtToBiome(ctx.card.districtId),
         inRunMode: true,
       },
       false,
@@ -2514,7 +2526,7 @@ export default function App() {
       'split_random',
       {
         metaBonus: getRelicSanctuaryBonuses(metaProgress),
-        biome: districtToBiome(ctx.card.districtId),
+        biome: ctx.card.biome ?? districtToBiome(ctx.card.districtId),
         inRunMode: true,
         contractRuntime: ctx.contractRuntime,
       },
@@ -2529,6 +2541,15 @@ export default function App() {
     const res = retreatFromContractCombat(gameState);
     if (res.state !== gameState) {
       if (combatPausedRef.current) setCombatPaused(false);
+      applyResolution(res);
+    }
+  };
+
+  const handleLiberateRescueCaptive = () => {
+    if (gameState.phase !== 'combat' || isAnimating) return;
+    const res = executeLiberateRescueCaptive(gameState);
+    if (res.state !== gameState) {
+      setSelectedAction(null);
       applyResolution(res);
     }
   };
@@ -2620,7 +2641,7 @@ export default function App() {
       'split_random',
       {
         metaBonus: getRelicSanctuaryBonuses(metaProgress),
-        biome: districtToBiome(ctx.card.districtId),
+        biome: ctx.card.biome ?? districtToBiome(ctx.card.districtId),
         inRunMode: true,
       },
       false,
@@ -3716,6 +3737,7 @@ export default function App() {
           onAbandonRun={runState.campaignMode ? handleAbandonWithLegacy : handleAbandonRun}
           onRetireAdventurers={handleRetireAdventurers}
           onStartAct1March={handleStartAct1March}
+          onAdvanceToAct1Payon={handleAdvanceToAct1Payon}
           onStartCampaignNode={handleStartCampaignNode}
           onResolveBifurcation={handleResolveBifurcation}
           onRecruitOutpostHero={handleRecruitOutpostHero}
@@ -4001,20 +4023,51 @@ export default function App() {
               </p>
               <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-amber-200 tabular-nums">
                 {gameState.contractRuntime.kind === 'extraction' && (
-                  <span>
-                    Cargas Extraídas: {gameState.contractRuntime.cargoExtracted ?? 0}/{gameState.contractRuntime.cargoTarget ?? 4}
-                    {(gameState.contractRuntime.cargoNodes ?? []).some((n) => n.destroyed)
-                      ? ` · Perdidas: ${(gameState.contractRuntime.cargoNodes ?? []).filter((n) => n.destroyed).length}`
-                      : ''}
-                  </span>
+                  <div className="flex flex-col gap-0.5">
+                    <span>
+                      Minérios Extraídos: {gameState.contractRuntime.cargoExtracted ?? 0}/
+                      {gameState.contractRuntime.cargoTarget ?? 4}
+                      {(gameState.contractRuntime.cargoNodes ?? []).some((n) => n.destroyed)
+                        ? ` · Saqueados: ${(gameState.contractRuntime.cargoNodes ?? []).filter((n) => n.destroyed).length}`
+                        : ''}
+                    </span>
+                    <span className="text-amber-300/85">
+                      Carregando: 2 slots · Diminuir Agilidade (-1 AGI / -1 ESQ)
+                    </span>
+                    <span className="text-sky-300/90">
+                      {gameState.contractRuntime.firstCargoCollectedRound !== undefined
+                        ? `Ondas Budget 3–4 ativas · Próx. Rodada ${gameState.contractRuntime.nextReinforcementRound ?? '-'}`
+                        : 'Ondas Budget 3–4 iniciam 2 rodadas após o 1º pacote'}
+                    </span>
+                  </div>
                 )}
-                {gameState.contractRuntime.kind === 'sabotage' && (
-                  <span>
-                    Alvos Destruídos:{' '}
-                    {(gameState.contractRuntime.sabotageTargets ?? []).filter((t) => t.destroyed).length}/
-                    {(gameState.contractRuntime.sabotageTargets ?? []).length}
-                  </span>
-                )}
+                {gameState.contractRuntime.kind === 'sabotage' && (() => {
+                  const cr = gameState.contractRuntime!;
+                  if (cr.sabotageUnitMode) {
+                    const total = cr.sabotageTotalUnits ?? 3;
+                    const aliveTargets = gameState.units.filter(
+                      (u) => u.alive && u.isSabotageTarget,
+                    ).length;
+                    const destroyed = Math.max(0, total - aliveTargets);
+                    return (
+                      <div className="flex flex-col gap-0.5">
+                        <span>
+                          Alvos Abatidos: {destroyed}/{total} (Ovos/Pupas reais)
+                        </span>
+                        <span className="text-emerald-300/90">
+                          Impacto MVP: Escolta 4→2 e -15% PV máximo
+                        </span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <span>
+                      Alvos Destruídos:{' '}
+                      {(cr.sabotageTargets ?? []).filter((t) => t.destroyed).length}/
+                      {(cr.sabotageTargets ?? []).length}
+                    </span>
+                  );
+                })()}
                 {gameState.contractRuntime.kind === 'escort' && (
                   <span>
                     NPCs Salvos: {gameState.contractRuntime.escortEscapedCount ?? 0}/
@@ -4028,12 +4081,17 @@ export default function App() {
                   const scout = gameState.units.find((u) => u.isEscortNpc);
                   const rescued = Boolean(scout?.npcRescued);
                   const alarmed = Boolean(gameState.contractRuntime?.rescueAlarmTriggered);
+                  const hpPct = scout
+                    ? Math.round((Math.max(0, scout.hp) / Math.max(1, scout.maxHp)) * 100)
+                    : 100;
+                  const tierLabel =
+                    hpPct >= 100 ? 'Épico garantido' : hpPct > 50 ? 'Raro garantido' : 'Normal';
                   return (
                     <div className="flex flex-col gap-1">
                       <span className={rescued ? 'text-emerald-300' : 'text-amber-200'}>
                         {rescued
-                          ? 'Batedor: Resgatado (alvejável · 5 casas/turno) → proteja-o até a Zona Segura'
-                          : 'Batedor: Cativo atrás da guarda (alcance a 1 casela)'}
+                          ? `Batedor: Resgatado (3 caselas/t · PV ${hpPct}% → ${tierLabel})`
+                          : 'Batedor: Cativo — fique adjacente e gaste 1 PA para libertar'}
                       </span>
                       <span
                         className={
@@ -4043,20 +4101,37 @@ export default function App() {
                         }
                       >
                         {alarmed
-                          ? 'Alarme: ATIVO — Guarnição hostil!'
-                          : 'Alarme: Inativo — Cruzar para a metade inimiga aciona a guarda'}
+                          ? 'Alarme: ATIVO — Ondas Budget 4–5 a cada 2 rodadas!'
+                          : 'Alarme: Inativo — Cruzar metade inimiga ou libertar aciona a guarda'}
                       </span>
                     </div>
                   );
                 })()}
                 {gameState.contractRuntime.kind === 'defense' && (
-                  <span>
-                    Caixas Intactas:{' '}
-                    {(gameState.contractRuntime.defenseCrates ?? []).filter((c) => !c.destroyed).length}/
-                    {(gameState.contractRuntime.defenseCrates ?? []).length}
-                  </span>
+                  <div className="flex flex-col gap-0.5">
+                    <span>
+                      Caixas Intactas:{' '}
+                      {(gameState.contractRuntime.defenseCrates ?? []).filter((c) => !c.destroyed).length}/
+                      {(gameState.contractRuntime.defenseCrates ?? []).length}
+                    </span>
+                    <span className="text-amber-300/90">
+                      Ondas Budget 5–6 nas Rodadas 2 e 4
+                    </span>
+                  </div>
                 )}
               </div>
+              {gameState.contractRuntime.kind === 'rescue' &&
+                !isActiveUnitAuto &&
+                Boolean(canLiberateAdjacentRescueCaptive(gameState)) && (
+                  <button
+                    type="button"
+                    disabled={isAnimating}
+                    onClick={handleLiberateRescueCaptive}
+                    className="w-full rounded-lg border border-emerald-400 bg-emerald-500/35 px-2.5 py-1.5 text-[11px] font-bold text-emerald-100 hover:bg-emerald-500/50 disabled:opacity-40 transition cursor-pointer"
+                  >
+                    Libertar Batedor (1 PA)
+                  </button>
+                )}
               {gameState.contractRuntime.canRetreat && (
                 <button
                   type="button"
@@ -4115,6 +4190,8 @@ export default function App() {
               taunterName={
                 activeUnit ? getActiveTaunter(gameState, activeUnit)?.name : undefined
               }
+              canLiberateCaptive={Boolean(canLiberateAdjacentRescueCaptive(gameState))}
+              onLiberateCaptive={handleLiberateRescueCaptive}
               selectedElement={selectedElement}
               onChangeSelectedElement={setSelectedElement}
               selectedAssistMode={selectedAssistMode}

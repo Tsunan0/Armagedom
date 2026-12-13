@@ -24,11 +24,17 @@ import {
   buildMossyRockMesh,
   buildPitMesh,
   buildSacredBarrierMesh,
+  buildMagicNullifyZoneMesh,
   buildStonePillarMesh,
   buildUnitTokenMesh,
   buildWallMesh,
 } from './models';
 import { createProceduralTextures, ProceduralTextures } from './textures';
+import {
+  buildSewerBridgeMesh,
+  buildSewerCanalRimMesh,
+  buildThematicPropMesh,
+} from './thematicProps';
 
 export interface HighlightState {
   moveTiles: Set<string>;
@@ -176,6 +182,8 @@ export class TacticalSceneManager {
   private isSoftwareGl: boolean;
   private envRenderTarget: THREE.WebGLRenderTarget;
   private keyLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private rimLight!: THREE.DirectionalLight;
 
   private boardGroup = new THREE.Group();
   private obstacleGroup = new THREE.Group();
@@ -200,6 +208,8 @@ export class TacticalSceneManager {
       isIce: boolean;
       isFire: boolean;
       isThrone: boolean;
+      isTrail: boolean;
+      isWaterCanal: boolean;
     }
   >();
   private tileElevations = new Map<string, number>();
@@ -323,6 +333,7 @@ export class TacticalSceneManager {
 
     // 3-Point Warm/Cool Studio Lighting Rig
     const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e1b24, 0.72);
+    this.hemiLight = hemi;
     this.scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xfff3e0, 1.9);
@@ -343,6 +354,7 @@ export class TacticalSceneManager {
 
     const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.55);
     rimLight.position.set(-14, 12, -12);
+    this.rimLight = rimLight;
     this.scene.add(rimLight);
 
     this.textures = createProceduralTextures(this.renderer);
@@ -582,13 +594,126 @@ export class TacticalSceneManager {
     this.weatherMesh.instanceMatrix.needsUpdate = true;
   }
 
+  private applyBiomeLighting(biome: ArenaBiome): { bgHex: number; fogHex: number; fogDensity: number } {
+    if (biome === 'prontera_meadow') {
+      this.keyLight.color.setHex(0xfff7dc);
+      this.keyLight.intensity = 2.2;
+      this.hemiLight.color.setHex(0xbfe4ff);
+      this.hemiLight.groundColor.setHex(0x3a5228);
+      this.hemiLight.intensity = 0.92;
+      this.rimLight.color.setHex(0xfde68a);
+      this.rimLight.intensity = 0.45;
+      return { bgHex: 0x1a281d, fogHex: 0x263b2a, fogDensity: 0.011 };
+    }
+    if (biome === 'prontera_woods') {
+      this.keyLight.color.setHex(0xdff2cc);
+      this.keyLight.intensity = 1.62;
+      this.hemiLight.color.setHex(0x86efac);
+      this.hemiLight.groundColor.setHex(0x162415);
+      this.hemiLight.intensity = 0.72;
+      this.rimLight.color.setHex(0x4ade80);
+      this.rimLight.intensity = 0.42;
+      return { bgHex: 0x0d1710, fogHex: 0x16261a, fogDensity: 0.019 };
+    }
+    if (biome === 'prontera_sewers') {
+      this.keyLight.color.setHex(0xffcb8c);
+      this.keyLight.intensity = 1.5;
+      this.hemiLight.color.setHex(0x649488);
+      this.hemiLight.groundColor.setHex(0x131d1b);
+      this.hemiLight.intensity = 0.65;
+      this.rimLight.color.setHex(0x2dd4bf);
+      this.rimLight.intensity = 0.48;
+      return { bgHex: 0x0c1414, fogHex: 0x142221, fogDensity: 0.022 };
+    }
+    if (biome === 'climax_sanctuary') {
+      this.keyLight.color.setHex(0xfffbeb);
+      this.keyLight.intensity = 2.25;
+      this.hemiLight.color.setHex(0xfef3c7);
+      this.hemiLight.groundColor.setHex(0x4b4235);
+      this.hemiLight.intensity = 0.96;
+      this.rimLight.color.setHex(0xfbbf24);
+      this.rimLight.intensity = 0.6;
+      return { bgHex: 0x1f1b16, fogHex: 0x332c22, fogDensity: 0.012 };
+    }
+    if (biome === 'climax_profane') {
+      this.keyLight.color.setHex(0xd8b4fe);
+      this.keyLight.intensity = 1.52;
+      this.hemiLight.color.setHex(0x9333ea);
+      this.hemiLight.groundColor.setHex(0x140b24);
+      this.hemiLight.intensity = 0.7;
+      this.rimLight.color.setHex(0xc084fc);
+      this.rimLight.intensity = 0.92;
+      return { bgHex: 0x11091f, fogHex: 0x261240, fogDensity: 0.024 };
+    }
+    if (biome === 'payon_fields' || biome === 'payon_clearing') {
+      const isClearing = biome === 'payon_clearing';
+      this.keyLight.color.setHex(isClearing ? 0xfff0cc : 0xffe4bc);
+      this.keyLight.intensity = isClearing ? 2.05 : 1.85;
+      this.hemiLight.color.setHex(0xcbd5e1);
+      this.hemiLight.groundColor.setHex(0x3b2618);
+      this.hemiLight.intensity = 0.84;
+      this.rimLight.color.setHex(0xf59e0b);
+      this.rimLight.intensity = 0.46;
+      return {
+        bgHex: isClearing ? 0x1c1712 : 0x181412,
+        fogHex: isClearing ? 0x32281e : 0x2d2623,
+        fogDensity: isClearing ? 0.014 : 0.019,
+      };
+    }
+    if (biome === 'payon_cave') {
+      this.keyLight.color.setHex(0xcfe4ff);
+      this.keyLight.intensity = 1.52;
+      this.hemiLight.color.setHex(0x64748b);
+      this.hemiLight.groundColor.setHex(0x131922);
+      this.hemiLight.intensity = 0.65;
+      this.rimLight.color.setHex(0x38bdf8);
+      this.rimLight.intensity = 0.56;
+      return { bgHex: 0x0d121a, fogHex: 0x16202e, fogDensity: 0.022 };
+    }
+    if (biome === 'payon_temple') {
+      this.keyLight.color.setHex(0xffd2a8);
+      this.keyLight.intensity = 1.62;
+      this.hemiLight.color.setHex(0x94a3b8);
+      this.hemiLight.groundColor.setHex(0x1f151a);
+      this.hemiLight.intensity = 0.68;
+      this.rimLight.color.setHex(0x38bdf8);
+      this.rimLight.intensity = 0.68;
+      return { bgHex: 0x140e14, fogHex: 0x241721, fogDensity: 0.02 };
+    }
+    // Classic default lighting
+    this.keyLight.color.setHex(0xfff3e0);
+    this.keyLight.intensity = 1.9;
+    this.hemiLight.color.setHex(0x93c5fd);
+    this.hemiLight.groundColor.setHex(0x1e1b24);
+    this.hemiLight.intensity = 0.72;
+    this.rimLight.color.setHex(0x60a5fa);
+    this.rimLight.intensity = 0.55;
+    return { bgHex: 0x0c0b0e, fogHex: 0x0c0b0e, fogDensity: 0.016 };
+  }
+
   public setWeather(weather: WeatherType): void {
     this.currentWeather = weather;
     const mat = this.weatherMesh.material as THREE.MeshBasicMaterial;
     const fogScale = Math.min(1, 26 / Math.max(26, this.camDist));
+    const biomeAtmo = this.applyBiomeLighting(this.currentBiome);
+
+    if (this.currentBiome === 'climax_profane') {
+      // Deviling arena always preserves eerie purple mist
+      this.scene.fog = new THREE.FogExp2(0x281242, 0.025 * fogScale);
+      (this.scene.background as THREE.Color).setHex(0x11091f);
+      this.weatherMesh.visible = false;
+      return;
+    }
+
     if (weather === 'fog') {
-      this.scene.fog = new THREE.FogExp2(0x475569, 0.036 * fogScale);
-      (this.scene.background as THREE.Color).setHex(0x131a26);
+      const fogColor =
+        this.currentBiome === 'payon_fields' || this.currentBiome === 'payon_clearing'
+          ? 0x3b3634
+          : 0x475569;
+      this.scene.fog = new THREE.FogExp2(fogColor, 0.028 * fogScale);
+      (this.scene.background as THREE.Color).setHex(
+        this.currentBiome === 'payon_fields' ? 0x1a1715 : 0x131a26,
+      );
       this.weatherMesh.visible = false;
     } else if (weather === 'darkness') {
       this.scene.fog = new THREE.FogExp2(0x030712, 0.044 * fogScale);
@@ -616,15 +741,15 @@ export class TacticalSceneManager {
       mat.opacity = 0.82;
       this.configureWeatherInstances(weather);
     } else if (weather === 'cave') {
-      this.scene.fog = new THREE.FogExp2(0x1c1714, 0.028 * fogScale);
-      (this.scene.background as THREE.Color).setHex(0x120f0d);
+      this.scene.fog = new THREE.FogExp2(biomeAtmo.fogHex, Math.max(0.022, biomeAtmo.fogDensity) * fogScale);
+      (this.scene.background as THREE.Color).setHex(biomeAtmo.bgHex);
       this.weatherMesh.visible = true;
-      mat.color.setHex(0xd6d3d1);
-      mat.opacity = 0.45;
+      mat.color.setHex(this.currentBiome === 'prontera_sewers' ? 0x99f6e4 : 0xd6d3d1);
+      mat.opacity = 0.38;
       this.configureWeatherInstances(weather);
     } else {
-      this.scene.fog = new THREE.FogExp2(0x0c0b0e, 0.016 * fogScale);
-      (this.scene.background as THREE.Color).setHex(0x0c0b0e);
+      this.scene.fog = new THREE.FogExp2(biomeAtmo.fogHex, biomeAtmo.fogDensity * fogScale);
+      (this.scene.background as THREE.Color).setHex(biomeAtmo.bgHex);
       this.weatherMesh.visible = false;
     }
   }
@@ -698,12 +823,35 @@ export class TacticalSceneManager {
       spawnRed: { color: 0xfecaca, emissive: 0xdc2626, emissiveIntensity: 0.42 },
     };
 
-    const biomes: ArenaBiome[] = ['default', 'forest', 'snow', 'cavern', 'volcanic'];
+    const biomes: ArenaBiome[] = [
+      'default',
+      'forest',
+      'snow',
+      'cavern',
+      'volcanic',
+      'prontera_meadow',
+      'prontera_woods',
+      'prontera_sewers',
+      'climax_sanctuary',
+      'climax_profane',
+      'payon_fields',
+      'payon_clearing',
+      'payon_cave',
+      'payon_temple',
+    ];
     for (const biome of biomes) {
       const quad = this.textures.biomeFloors[biome];
       const roughness =
-        biome === 'forest' ? 0.92 : biome === 'snow' ? 0.84 : biome === 'cavern' ? 0.91 : 0.86;
-      const metalness = biome === 'snow' ? 0.04 : 0.06;
+        biome === 'forest' || biome === 'prontera_meadow' || biome === 'prontera_woods' || biome === 'payon_fields' || biome === 'payon_clearing'
+          ? 0.92
+          : biome === 'climax_sanctuary'
+            ? 0.56
+            : biome === 'prontera_sewers' || biome === 'payon_cave'
+              ? 0.78
+              : biome === 'snow'
+                ? 0.84
+                : 0.86;
+      const metalness = biome === 'climax_sanctuary' || biome === 'climax_profane' ? 0.14 : 0.06;
 
       for (let v = 0; v < 4; v++) {
         const tex = quad[v];
@@ -711,22 +859,22 @@ export class TacticalSceneManager {
           let tileColor = cfg.color;
           let tileEmissive = cfg.emissive;
           let tileEmissiveIntensity = cfg.emissiveIntensity;
-          if (biome === 'snow') {
+          if (biome === 'snow' || biome === 'climax_sanctuary') {
             if (stateKey === 'move') {
               tileColor = 0x1d4ed8;
               tileEmissive = 0x1e3a8a;
-              tileEmissiveIntensity = 0.58;
+              tileEmissiveIntensity = 0.54;
             } else if (stateKey === 'moveHover') {
               tileColor = 0x2563eb;
               tileEmissive = 0x1d4ed8;
-              tileEmissiveIntensity = 0.85;
+              tileEmissiveIntensity = 0.82;
             } else if (stateKey === 'spawnBlue') {
               tileColor = 0x1e40af;
               tileEmissive = 0x1e3a8a;
-              tileEmissiveIntensity = 0.5;
+              tileEmissiveIntensity = 0.48;
             } else if (stateKey === 'hover') {
               tileEmissive = 0x0ea5e9;
-              tileEmissiveIntensity = 0.36;
+              tileEmissiveIntensity = 0.34;
             }
           }
           const mat = new THREE.MeshStandardMaterial({
@@ -743,7 +891,7 @@ export class TacticalSceneManager {
     }
 
     const specialBases: Array<{
-      key: 'scorch' | 'ice' | 'vines' | 'fire' | 'throne';
+      key: 'scorch' | 'ice' | 'vines' | 'fire' | 'throne' | 'trail' | 'sewer_water';
       map: THREE.Texture | null;
       baseColor: number;
       roughness: number;
@@ -784,6 +932,20 @@ export class TacticalSceneManager {
         roughness: 0.32,
         metalness: 0.48,
       },
+      {
+        key: 'trail',
+        map: this.textures.dirtTrail,
+        baseColor: 0xe7d6bd,
+        roughness: 0.94,
+        metalness: 0.02,
+      },
+      {
+        key: 'sewer_water',
+        map: this.textures.sewerWater,
+        baseColor: 0x86c7b4,
+        roughness: 0.18,
+        metalness: 0.24,
+      },
     ];
 
     for (const b of specialBases) {
@@ -793,6 +955,7 @@ export class TacticalSceneManager {
         const isNormalThrone = b.key === 'throne' && stateKey === 'normal';
         const isNormalIce = b.key === 'ice' && stateKey === 'normal';
         const isNormalVines = b.key === 'vines' && stateKey === 'normal';
+        const isNormalSewerWater = b.key === 'sewer_water' && stateKey === 'normal';
         const mat = new THREE.MeshStandardMaterial({
           map: b.map,
           color: tint,
@@ -804,7 +967,9 @@ export class TacticalSceneManager {
                 ? 0x0369a1
                 : isNormalVines
                   ? 0x166534
-                  : cfg.emissive,
+                  : isNormalSewerWater
+                    ? 0x115e59
+                    : cfg.emissive,
           emissiveIntensity:
             isNormalFire || isNormalThrone
               ? 0.55
@@ -812,7 +977,9 @@ export class TacticalSceneManager {
                 ? 0.16
                 : isNormalVines
                   ? 0.14
-                  : cfg.emissiveIntensity,
+                  : isNormalSewerWater
+                    ? 0.18
+                    : cfg.emissiveIntensity,
           roughness: b.roughness,
           metalness: b.metalness,
         });
@@ -835,7 +1002,15 @@ export class TacticalSceneManager {
     isFire: boolean,
     isThrone: boolean,
     stateKey: string,
+    isTrail = false,
+    isWaterCanal = false,
   ): THREE.MeshStandardMaterial {
+    if (isWaterCanal) {
+      return (
+        this.tileMaterials.get(`sewer_water_${stateKey}`) ??
+        this.tileMaterials.get('default_v0_normal')!
+      );
+    }
     if (isFire) {
       return (
         this.tileMaterials.get(`fire_${stateKey}`) ??
@@ -858,6 +1033,12 @@ export class TacticalSceneManager {
       const hazardKey = biome === 'forest' ? `vines_${stateKey}` : `ice_${stateKey}`;
       return (
         this.tileMaterials.get(hazardKey) ??
+        this.tileMaterials.get('default_v0_normal')!
+      );
+    }
+    if (isTrail) {
+      return (
+        this.tileMaterials.get(`trail_${stateKey}`) ??
         this.tileMaterials.get('default_v0_normal')!
       );
     }
@@ -932,15 +1113,31 @@ export class TacticalSceneManager {
     this.pathLine = null;
 
     const biomePalette =
-      biome === 'forest'
-        ? { plinth: 0x162415, rim: 0x4d3b22, elev: 0x3b5234 }
-        : biome === 'snow'
-          ? { plinth: 0x182536, rim: 0x64748b, elev: 0x8ea4bc }
-          : biome === 'cavern'
-            ? { plinth: 0x1c140e, rim: 0x5c432d, elev: 0x574334 }
-            : biome === 'volcanic'
-              ? { plinth: 0x1e0e0d, rim: 0x7c2d12, elev: 0x45211d }
-              : { plinth: 0x161210, rim: 0x78562b, elev: 0x475569 };
+      biome === 'prontera_meadow'
+        ? { plinth: 0x263d1e, rim: 0x7c5b2b, elev: 0x5c7c3e }
+        : biome === 'prontera_woods'
+          ? { plinth: 0x142214, rim: 0x4b3822, elev: 0x52524a }
+          : biome === 'prontera_sewers'
+            ? { plinth: 0x141f21, rim: 0x3f524c, elev: 0x3b484d }
+            : biome === 'climax_sanctuary'
+              ? { plinth: 0x383229, rim: 0xd4af37, elev: 0xcbc2ae }
+              : biome === 'climax_profane'
+                ? { plinth: 0x170f24, rim: 0x9333ea, elev: 0x3b2c52 }
+                : biome === 'payon_fields' || biome === 'payon_clearing'
+                  ? { plinth: 0x2a1b12, rim: 0x9a5b2c, elev: 0x705139 }
+                  : biome === 'payon_cave'
+                    ? { plinth: 0x141b24, rim: 0x475569, elev: 0x485666 }
+                    : biome === 'payon_temple'
+                      ? { plinth: 0x1c151c, rim: 0x991b1b, elev: 0x4b4352 }
+                      : biome === 'forest'
+                        ? { plinth: 0x162415, rim: 0x4d3b22, elev: 0x3b5234 }
+                        : biome === 'snow'
+                          ? { plinth: 0x182536, rim: 0x64748b, elev: 0x8ea4bc }
+                          : biome === 'cavern'
+                            ? { plinth: 0x1c140e, rim: 0x5c432d, elev: 0x574334 }
+                            : biome === 'volcanic'
+                              ? { plinth: 0x1e0e0d, rim: 0x7c2d12, elev: 0x45211d }
+                              : { plinth: 0x161210, rim: 0x78562b, elev: 0x475569 };
 
     // Tabletop diorama plinth
     const plinthGeo = new THREE.BoxGeometry(this.mapWidth + 0.7, 0.6, this.mapHeight + 0.7);
@@ -997,9 +1194,11 @@ export class TacticalSceneManager {
         }
 
         const isPit = tile.obstacle === 'pit' && !tile.destroyed;
+        const isWaterCanal = tile.obstacle === 'water_canal' && !tile.destroyed;
         const isIce = tile.terrainEffect === 'ice' && tile.obstacle === 'floor';
         const isThrone = tile.terrainEffect === 'profane_throne';
         const isFire = (tile.fireTurns ?? 0) > 0;
+        const isTrail = Boolean(tile.isTrail) && tile.obstacle === 'floor' && !tile.isBridge;
         const scorchMark = Boolean(tile.scorchMark) || (isPit && biome !== 'volcanic');
         const topY = pos.y;
 
@@ -1022,10 +1221,12 @@ export class TacticalSceneManager {
           isFire,
           isThrone,
           stateKey,
+          isTrail,
+          isWaterCanal,
         );
         const tileMesh = new THREE.Mesh(tileGeo, mat);
         tileMesh.userData.sharedTileMat = true;
-        tileMesh.position.set(pos.x, topY - 0.03, pos.z);
+        tileMesh.position.set(pos.x, isWaterCanal ? topY - 0.085 : topY - 0.03, pos.z);
         tileMesh.receiveShadow = true;
         this.boardGroup.add(tileMesh);
         this.tileMeshes.set(key, {
@@ -1036,6 +1237,8 @@ export class TacticalSceneManager {
           isIce,
           isFire,
           isThrone,
+          isTrail,
+          isWaterCanal,
         });
       }
     }
@@ -1072,6 +1275,8 @@ export class TacticalSceneManager {
               entry.isFire,
               entry.isThrone,
               'normal',
+              entry.isTrail,
+              entry.isWaterCanal,
             );
           }
         }
@@ -1086,11 +1291,26 @@ export class TacticalSceneManager {
         const key = `${x},${z}`;
         const worldPos = this.gridToWorld(x, z, new THREE.Vector3());
 
+        // Narrow wooden/stone bridge over sewer canal (walkable floor tile)
+        if (tile.isBridge && tile.obstacle === 'floor') {
+          const bridge = buildSewerBridgeMesh(this.textures);
+          bridge.position.copy(worldPos);
+          this.obstacleGroup.add(bridge);
+          this.obstacleMeshes.set(`${key}_bridge`, bridge);
+        }
+
         if ((tile.sacredBarrierTurns ?? 0) > 0) {
           const barrier = buildSacredBarrierMesh();
           barrier.position.copy(worldPos);
           this.obstacleGroup.add(barrier);
           this.obstacleMeshes.set(`${key}_sacred_barrier`, barrier);
+        }
+
+        if ((tile.magicNullifyZoneTurns ?? 0) > 0) {
+          const magicZone = buildMagicNullifyZoneMesh();
+          magicZone.position.copy(worldPos);
+          this.obstacleGroup.add(magicZone);
+          this.obstacleMeshes.set(`${key}_magic_nullify_zone`, magicZone);
         }
 
         if ((tile.tempPillarTurns ?? 0) > 0 && tile.obstacle === 'floor') {
@@ -1102,6 +1322,27 @@ export class TacticalSceneManager {
         }
 
         if (tile.obstacle === 'floor' || tile.destroyed) continue;
+
+        if (tile.obstacle === 'water_canal') {
+          const canalRim = buildSewerCanalRimMesh(this.textures);
+          canalRim.position.set(worldPos.x, worldPos.y - 0.05, worldPos.z);
+          this.obstacleGroup.add(canalRim);
+          this.obstacleMeshes.set(key, canalRim);
+          continue;
+        }
+
+        if (tile.propVariant) {
+          const prop = buildThematicPropMesh(tile.propVariant, this.textures, biome);
+          if (tile.propVariant === 'tree_2x2_origin') {
+            prop.position.set(worldPos.x + 0.5, worldPos.y, worldPos.z + 0.5);
+          } else {
+            prop.position.copy(worldPos);
+          }
+          prop.rotation.y = tile.rotation;
+          this.obstacleGroup.add(prop);
+          this.obstacleMeshes.set(key, prop);
+          continue;
+        }
 
         if (tile.obstacle === 'wall') {
           const wall =
@@ -1801,6 +2042,8 @@ export class TacticalSceneManager {
         entry.isFire,
         entry.isThrone,
         stateKey,
+        entry.isTrail,
+        entry.isWaterCanal,
       );
       if (entry.mesh.material !== targetMat) {
         entry.mesh.material = targetMat;

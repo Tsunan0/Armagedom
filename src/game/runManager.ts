@@ -17,8 +17,12 @@ import {
   buildAct1CampaignNodes,
   buildAct1MiniActArenas,
   buildAct1SideContracts,
+  buildCampaignNodesForAct,
+  buildSideContractsForAct,
   getRoadEventAfterNode,
   getRoadEventById,
+  getRouteDisplayLabel,
+  resolveMissionCardEnemies,
   scaleEnemiesProportionally,
 } from './campaignData';
 import { computeDerivedUnitStats } from './classes';
@@ -98,6 +102,7 @@ import {
   ArmorId,
   AttributeKey,
   CampaignActId,
+  CampaignNodeState,
   CombatContractRuntime,
   CombatUnit,
   ConsumableId,
@@ -282,36 +287,57 @@ function syncSquadWithReserve(run: RunState): RunState {
       : Math.max(0, (run.oridecon ?? 0) + (run.elunium ?? 0));
 
   const campaignMode = run.campaignMode ?? true;
-  const freshNodesForMigration = buildAct1CampaignNodes(run.seed, run.act1Route ?? null);
+  const isLegacyOldAct1 =
+    run.campaignNodes?.some((n) => n.id === 'node_1_gates' || n.id === 'node_7_boss') ?? false;
+  const resolvedAct: CampaignActId = isLegacyOldAct1
+    ? 0
+    : run.currentAct !== undefined
+      ? run.currentAct
+      : 0;
+  const freshNodesForMigration = buildCampaignNodesForAct(
+    resolvedAct,
+    run.seed,
+    isLegacyOldAct1 ? null : (run.act1Route ?? null),
+  );
   const campaignNodes =
-    run.campaignNodes && run.campaignNodes.length > 0
-      ? run.campaignNodes.map((n) => {
-          if (n.id === 'node_2_bifurcation' && !n.completed && n.kind === 'bifurcation') {
-            const migrated = freshNodesForMigration.find((fn) => fn.id === 'node_2_bifurcation');
-            return migrated ? { ...migrated, completed: false } : n;
-          }
-          return n;
-        })
+    run.campaignNodes && run.campaignNodes.length > 0 && !isLegacyOldAct1
+      ? run.campaignNodes
       : freshNodesForMigration;
-  const freshContracts = buildAct1SideContracts(run.act1Route ?? null);
+  const freshContracts = buildSideContractsForAct(
+    resolvedAct,
+    run.seed,
+    isLegacyOldAct1 ? null : (run.act1Route ?? null),
+  );
+  const freshContractIds = new Set(freshContracts.map((c) => c.id));
+  const hasLegacyContracts =
+    !run.sideContracts ||
+    run.sideContracts.length === 0 ||
+    run.sideContracts.some((c) => !freshContractIds.has(c.id)) ||
+    run.sideContracts.length !== freshContracts.length;
   const sideContracts =
-    run.sideContracts && run.sideContracts.length > 0
-      ? run.sideContracts.map((c) => {
-          if (c.kind === 'rescue' || c.kind === 'arena') {
-            const updated = freshContracts.find((fc) => fc.id === c.id);
-            return updated ? { ...updated, completed: c.completed, failed: c.failed } : c;
-          }
-          return c;
-        })
-      : freshContracts;
+    !hasLegacyContracts && !isLegacyOldAct1
+      ? run.sideContracts!
+      : freshContracts.map((fc) => {
+          const prev = (run.sideContracts ?? []).find((p) => p.id === fc.id);
+          return prev
+            ? {
+                ...fc,
+                completed: prev.completed,
+                failed: prev.failed,
+                chosenDualOption: prev.chosenDualOption,
+              }
+            : fc;
+        });
 
   return {
     ...run,
     campaignMode,
-    currentAct: run.currentAct ?? 1,
-    inActActive: run.inActActive ?? false,
-    currentNodeIndex: run.currentNodeIndex ?? 1,
-    act1Route: run.act1Route ?? null,
+    currentAct: resolvedAct,
+    inActActive: isLegacyOldAct1 ? false : (run.inActActive ?? false),
+    currentNodeIndex: isLegacyOldAct1 ? 1 : (run.currentNodeIndex ?? 1),
+    act1Route: isLegacyOldAct1 ? null : (run.act1Route ?? null),
+    act0Completed: run.act0Completed ?? false,
+    act1CheckpointUnlocked: run.act1CheckpointUnlocked ?? false,
     campaignNodes,
     sideContracts,
     forgeFragments,
@@ -325,6 +351,7 @@ function syncSquadWithReserve(run: RunState): RunState {
     miniActProgress: run.miniActProgress ?? null,
     sabotageBossHpPenaltyPct: run.sabotageBossHpPenaltyPct ?? 0,
     sabotageEscortReduction: run.sabotageEscortReduction ?? 0,
+    sabotageEscortBudgetHalved: run.sabotageEscortBudgetHalved ?? false,
     actXpEarnedTotal: run.actXpEarnedTotal ?? 0,
     skillManuals: Math.max(0, run.skillManuals ?? 0),
     oridecon: Math.max(0, run.oridecon ?? 0),
@@ -935,8 +962,8 @@ export function createNewAct1RunState(
     manualPositions[h.draftId] = { x: 1, z: Math.min(7, 2 + idx * 2) };
   });
 
-  const campaignNodes = buildAct1CampaignNodes(seed, null);
-  const sideContracts = buildAct1SideContracts(null);
+  const campaignNodes = buildCampaignNodesForAct(0, seed, null);
+  const sideContracts = buildSideContractsForAct(0, seed, null);
 
   const baseRun: RunState = syncSquadWithReserve({
     version: 4,
@@ -988,7 +1015,7 @@ export function createNewAct1RunState(
       gloryClaimed: false,
     },
     campaignMode: true,
-    currentAct: 1,
+    currentAct: 0,
     inActActive: false, // Starts at Ponto 0 (Base de Prontera — Spiritual Chest open!)
     currentNodeIndex: 1,
     act1Route: null,
@@ -996,14 +1023,17 @@ export function createNewAct1RunState(
     sideContracts,
     sabotageBossHpPenaltyPct: 0,
     sabotageEscortReduction: 0,
+    sabotageEscortBudgetHalved: false,
     workContract: null,
     actXpEarnedTotal: 0,
+    act0Completed: false,
+    act1CheckpointUnlocked: false,
     act2CheckpointUnlocked: false,
   });
 
   const initialRun: RunState = {
     ...baseRun,
-    actCheckpoint: buildActCheckpointSnapshot(baseRun, 1, 'Checkpoint Inicial · Base de Prontera (Ato 1)'),
+    actCheckpoint: buildActCheckpointSnapshot(baseRun, 0, 'Checkpoint Inicial · Base de Prontera (Ato 0)'),
   };
 
   saveRunState(initialRun);
@@ -3005,6 +3035,7 @@ export function rewindRunToActCheckpoint(run: RunState): RunState {
     miniActProgress: cp.miniActProgress ? { ...cp.miniActProgress } : null,
     sabotageBossHpPenaltyPct: 0,
     sabotageEscortReduction: 0,
+    sabotageEscortBudgetHalved: false,
     workContract: null,
     inActActive: false, // Re-opens Ponto 0 so player can adjust gear/chest before marching again
     lastContractSummary: 'Coração de Ymir ativado: o destino rebobinou para o último Checkpoint do Ato!',
@@ -3351,52 +3382,107 @@ export function usePotionFromBackpackOutsideCombat(
 }
 
 /**
- * Act 1 Node 2 — Random Route Bifurcation (Campos & Bosque de Prontera vs Esgotos de Prontera)
+ * Random Route Bifurcation for Act 0 (Campos & Bosque vs Esgotos) or Act 1 (Caverna vs Campos de Payon).
  */
 export function resolveAct1Node2Bifurcation(
   run: RunState,
   meta: MetaProgressState,
 ): RunState {
-  const nodes = run.campaignNodes ?? buildAct1CampaignNodes(run.seed, run.act1Route ?? null);
-  const node2 = nodes.find((n) => n.index === 2);
-  if (!node2 || node2.completed) return run;
+  const activeAct: CampaignActId = run.currentAct ?? 0;
+  const nodes = run.campaignNodes ?? buildCampaignNodesForAct(activeAct, run.seed, run.act1Route ?? null);
+  const bifNode = nodes.find((n) => n.kind === 'bifurcation' && !n.completed);
+  if (!bifNode) return run;
 
   const chosenRoute: Act1RouteBranch =
-    Math.random() < 0.5 ? 'prontera_woods' : 'prontera_sewers';
-  const freshNodes = buildAct1CampaignNodes(run.seed, chosenRoute).map((n) => {
-    const prev = nodes.find((p) => p.index === n.index);
-    if (n.index <= 2) {
+    activeAct === 0
+      ? Math.random() < 0.5
+        ? 'prontera_woods'
+        : 'prontera_sewers'
+      : Math.random() < 0.5
+        ? 'payon_cave'
+        : 'payon_fields';
+
+  const freshNodes = buildCampaignNodesForAct(activeAct, run.seed, chosenRoute).map((n) => {
+    const prev = nodes.find((p) => p.id === n.id);
+    if (n.index <= bifNode.index) {
       return { ...n, completed: true };
     }
     return prev ? { ...n, completed: prev.completed, recruited: prev.recruited } : n;
   });
 
-  const freshContracts = buildAct1SideContracts(chosenRoute).map((c) => {
+  const freshContracts = buildSideContractsForAct(activeAct, run.seed, chosenRoute).map((c) => {
     const prev = (run.sideContracts ?? []).find((p) => p.id === c.id);
-    return prev ? { ...c, completed: prev.completed, failed: prev.failed } : c;
+    return prev
+      ? { ...c, completed: prev.completed, failed: prev.failed, chosenDualOption: prev.chosenDualOption }
+      : c;
   });
 
-  const routeLabel =
-    chosenRoute === 'prontera_sewers'
-      ? 'Esgotos de Prontera (Chefe: Matriarca dos Esgotos)'
-      : 'Campos & Bosque de Prontera (Chefe: Salgueiro Ancião)';
+  const routeLabel = getRouteDisplayLabel(activeAct, chosenRoute);
+  const marketBiome =
+    chosenRoute === 'prontera_sewers' || chosenRoute === 'payon_cave'
+      ? 'cavern_depths'
+      : 'wind_forest';
 
   const next = syncSquadWithReserve({
     ...run,
     inActActive: true,
     act1Route: chosenRoute,
-    currentNodeIndex: Math.max(3, run.currentNodeIndex ?? 3),
+    currentNodeIndex: Math.max(bifNode.index + 1, run.currentNodeIndex ?? bifNode.index + 1),
     campaignNodes: freshNodes,
     sideContracts: freshContracts,
-    marketOffers: generateAct1MarketOffers(
-      meta,
-      (run.seed + 202) % 10000,
-      chosenRoute === 'prontera_sewers' ? 'cavern_depths' : 'wind_forest',
-    ),
-    lastContractSummary: `Bifurcação sorteada: Rota ${routeLabel}! Contratos de Extração e Sabotagem liberados no Quadro.`,
+    marketOffers: generateAct1MarketOffers(meta, (run.seed + 202) % 10000, marketBiome),
+    lastContractSummary: `Bifurcação sorteada: ${routeLabel}!`,
   });
   saveRunState(next);
   return next;
+}
+
+/**
+ * Transitions the campaign from completed Act 0 (Prontera) into Act 1 (Payon).
+ */
+export function advanceToAct1Payon(
+  run: RunState,
+  meta: MetaProgressState,
+): RunState {
+  if (!run.act1CheckpointUnlocked) return run;
+  const act1Seed = (run.seed + 101) % 99999;
+  const nodes = buildCampaignNodesForAct(1, act1Seed, null);
+  const contracts = buildSideContractsForAct(1, act1Seed, null);
+  const avgLvl = Math.max(
+    1,
+    Math.round(
+      run.reserveSquad.reduce((s, h) => s + (h.level ?? 1), 0) /
+        Math.max(1, run.reserveSquad.length),
+    ),
+  );
+
+  const transitioned = syncSquadWithReserve({
+    ...run,
+    currentAct: 1,
+    inActActive: false, // Re-opens Ponto 0 (Posto de Payon) before marching into Payon
+    currentNodeIndex: 1,
+    act1Route: null,
+    campaignNodes: nodes,
+    sideContracts: contracts,
+    sabotageBossHpPenaltyPct: 0,
+    sabotageEscortReduction: 0,
+    sabotageEscortBudgetHalved: false,
+    actXpEarnedTotal: 0,
+    marketOffers: generateAct1MarketOffers(meta, (act1Seed + 33) % 10000, 'wind_forest', avgLvl),
+    lastContractSummary:
+      'Ato 1: Payon iniciado! Prepare sua equipe no Posto de Payon e parta para os Arredores de Payon.',
+  });
+
+  const withCheckpoint: RunState = {
+    ...transitioned,
+    actCheckpoint: buildActCheckpointSnapshot(
+      transitioned,
+      1,
+      'Checkpoint Inicial · Posto de Payon (Ato 1)',
+    ),
+  };
+  saveRunState(withCheckpoint);
+  return withCheckpoint;
 }
 
 /**
@@ -3467,8 +3553,11 @@ export function recruitOutpostHeroInRun(
 
   const nextDeployed =
     run.deployedIds.length < 6 ? [...run.deployedIds, recruited.draftId] : [...run.deployedIds];
+  const activeOutpost = (run.campaignNodes ?? []).find(
+    (n) => n.kind === 'outpost' && !n.completed,
+  );
   const nextNodes = (run.campaignNodes ?? []).map((n) =>
-    n.index === 4 ? { ...n, recruited: true } : n,
+    activeOutpost && n.id === activeOutpost.id ? { ...n, recruited: true } : n,
   );
 
   const next = syncSquadWithReserve({
@@ -3486,10 +3575,12 @@ export function recruitOutpostHeroInRun(
 }
 
 export function completeAct1Node4Outpost(run: RunState, meta: MetaProgressState): RunState {
-  const nextNodes = (run.campaignNodes ?? []).map((n) =>
-    n.index === 4 ? { ...n, completed: true } : n,
-  );
-  // Short rest recovery (+40% HP / +60% PM) on leaving Outpost
+  const activeAct: CampaignActId = run.currentAct ?? 0;
+  const nodes = run.campaignNodes ?? [];
+  const activeOutpost = nodes.find((n) => n.kind === 'outpost' && !n.completed);
+  if (!activeOutpost) return run;
+
+  // Short rest recovery (+40% HP / +60% PM) on leaving Outpost / Camp
   const sanctuary = getRelicSanctuaryBonuses(meta);
   const restedReserve = run.reserveSquad.map((hero) => {
     const derived = computeDerivedUnitStats(
@@ -3520,19 +3611,51 @@ export function completeAct1Node4Outpost(run: RunState, meta: MetaProgressState)
       restedReserve.reduce((s, h) => s + (h.level ?? 1), 0) / Math.max(1, restedReserve.length),
     ),
   );
+
+  // In Act 1 (Payon), leaving the Acampamento de Aventureiros rolls the random 50/50 route bifurcation!
+  let nextRoute: Act1RouteBranch | null = run.act1Route ?? null;
+  let nextNodes: CampaignNodeState[];
+  let nextContracts = run.sideContracts ?? [];
+  let summaryMsg =
+    'Posto Avançado concluído: grupo descansou (+40% PV / +60% PM) e liberou novos Contratos!';
+
+  if (activeAct === 1 && activeOutpost.id === 'act1_payon_camp' && !nextRoute) {
+    nextRoute = Math.random() < 0.5 ? 'payon_cave' : 'payon_fields';
+    const act1Seed = (run.seed + 101) % 99999;
+    nextNodes = buildCampaignNodesForAct(1, act1Seed, nextRoute).map((n) => {
+      const prev = nodes.find((p) => p.id === n.id);
+      if (n.index <= activeOutpost.index) {
+        return { ...n, completed: true, recruited: prev?.recruited ?? n.recruited };
+      }
+      return prev ? { ...n, completed: prev.completed, recruited: prev.recruited } : n;
+    });
+    nextContracts = buildSideContractsForAct(1, act1Seed, nextRoute).map((c) => {
+      const prev = (run.sideContracts ?? []).find((p) => p.id === c.id);
+      return prev ? { ...c, completed: prev.completed, failed: prev.failed } : c;
+    });
+    summaryMsg = `Acampamento concluído (+40% PV / +60% PM)! Bifurcação sorteada: ${getRouteDisplayLabel(1, nextRoute)}!`;
+  } else {
+    nextNodes = nodes.map((n) =>
+      n.id === activeOutpost.id ? { ...n, completed: true } : n,
+    );
+  }
+
   const next = syncSquadWithReserve({
     ...run,
-    currentNodeIndex: Math.max(5, run.currentNodeIndex ?? 5),
+    act1Route: nextRoute,
+    currentNodeIndex: Math.max(activeOutpost.index + 1, run.currentNodeIndex ?? activeOutpost.index + 1),
     campaignNodes: nextNodes,
+    sideContracts: nextContracts,
     reserveSquad: restedReserve,
     marketOffers: generateAct1MarketOffers(
       meta,
       (run.seed + 404) % 10000,
-      run.act1Route === 'prontera_sewers' ? 'cavern_depths' : 'wind_forest',
+      nextRoute === 'prontera_sewers' || nextRoute === 'payon_cave'
+        ? 'cavern_depths'
+        : 'wind_forest',
       avgLvlOutpost,
     ),
-    lastContractSummary:
-      'Posto Avançado concluído: grupo descansou (+40% PV / +60% PM) e liberou Contratos de Escolta, Resgate e Trabalho!',
+    lastContractSummary: summaryMsg,
   });
   saveRunState(next);
   return next;
@@ -3543,6 +3666,11 @@ export function completeAct1Node4Outpost(run: RunState, meta: MetaProgressState)
  */
 export function dispatchHeroOnWorkContract(run: RunState, draftId: string): RunState {
   if (run.workContract) return run;
+  const dualOrWork = (run.sideContracts ?? []).find(
+    (c) => (c.dualChoiceMode === 'work_or_defense' || c.kind === 'work') && !c.completed,
+  );
+  if (!dualOrWork) return run;
+
   const hero = run.reserveSquad.find((h) => h.draftId === draftId);
   if (!hero || hero.isTemporaryMercenary) return run;
   // Must keep at least 1 other active hero available for combat
@@ -3551,7 +3679,7 @@ export function dispatchHeroOnWorkContract(run: RunState, draftId: string): RunS
 
   const forAttr = getHeroBaseAttributesForRequirements(hero).FOR;
   const level = Math.max(1, hero.level ?? 1);
-  const expectedGold = 55 + level * 15 + forAttr * 8;
+  const expectedGold = 65 + level * 16 + forAttr * 8;
   const expectedForgeFragments = Math.max(2, Math.floor((level + forAttr) / 2));
 
   const nextDeployed = run.deployedIds.filter((id) => id !== draftId);
@@ -3560,7 +3688,9 @@ export function dispatchHeroOnWorkContract(run: RunState, draftId: string): RunS
   }
 
   const nextContracts = (run.sideContracts ?? []).map((c) =>
-    c.kind === 'work' ? { ...c, completed: true } : c,
+    c.id === dualOrWork.id
+      ? { ...c, completed: true, chosenDualOption: 'work' as const }
+      : c,
   );
 
   const next = syncSquadWithReserve({
@@ -3573,8 +3703,11 @@ export function dispatchHeroOnWorkContract(run: RunState, draftId: string): RunS
       actId: run.currentAct ?? 1,
       expectedGold,
       expectedForgeFragments,
+      combatsRemaining: 2,
+      totalCombats: 2,
+      accumulatedXp: 0,
     },
-    lastContractSummary: `${hero.label} partiu em Contrato de Trabalho! Retornará no Checkpoint do Ato 2 com +${expectedGold} Ouro, +${expectedForgeFragments} Fragmentos e 80% do XP do Ato.`,
+    lastContractSummary: `${hero.label} partiu na Opção A (Contrato de Trabalho)! Retornará após 2 combates com +${expectedGold} Ouro, +${expectedForgeFragments} Fragmentos e 80% do XP obtido pela equipe. (Opção B bloqueada neste Ato.)`,
   });
   saveRunState(next);
   return next;
@@ -3583,7 +3716,7 @@ export function dispatchHeroOnWorkContract(run: RunState, draftId: string): RunS
 function buildInitialContractRuntime(
   contract: SideContractState,
   mapSize: number,
-  isSewers: boolean,
+  _isSewers: boolean,
 ): CombatContractRuntime {
   const safeZoneTiles: GridCoord[] = [
     { x: 0, z: Math.floor(mapSize / 2) - 1 },
@@ -3592,119 +3725,154 @@ function buildInitialContractRuntime(
     { x: 1, z: Math.floor(mapSize / 2) },
   ];
 
+  // Contrato 0.1 — Extração (Ato 0 Prontera)
   if (contract.kind === 'extraction') {
     return {
       contractId: contract.id,
       kind: 'extraction',
       title: contract.title,
-      objectiveText: 'Colete pacotes (2 slots na mochila) e pise na Zona Segura ou clique em Recuar/Extrair.',
+      objectiveText:
+        'Colete até 4 pacotes de minério bruto (2 slots na mochila; Diminuir Agilidade: -1 AGI e -1 ESQ enquanto carrega) e recua na Zona Segura. Ondas de Budget 3–4 surgem a cada 2 rodadas após o 1º pacote.',
       safeZoneTiles,
       cargoNodes: [
-        { id: 'cargo_1', label: 'Minério de Forja I', x: Math.floor(mapSize * 0.5), z: 2, pos: { x: Math.floor(mapSize * 0.5), z: 2 }, collected: false, extracted: false },
-        { id: 'cargo_2', label: 'Minério de Forja II', x: Math.floor(mapSize * 0.65), z: Math.floor(mapSize * 0.5), pos: { x: Math.floor(mapSize * 0.65), z: Math.floor(mapSize * 0.5) }, collected: false, extracted: false },
-        { id: 'cargo_3', label: 'Minério de Forja III', x: Math.floor(mapSize * 0.55), z: mapSize - 3, pos: { x: Math.floor(mapSize * 0.55), z: mapSize - 3 }, collected: false, extracted: false },
-        { id: 'cargo_4', label: 'Baú de Suprimentos', x: mapSize - 3, z: Math.floor(mapSize * 0.5), pos: { x: mapSize - 3, z: Math.floor(mapSize * 0.5) }, collected: false, extracted: false },
+        { id: 'cargo_1', label: 'Minério Bruto I', x: Math.floor(mapSize * 0.45), z: 2, pos: { x: Math.floor(mapSize * 0.45), z: 2 }, collected: false, extracted: false },
+        { id: 'cargo_2', label: 'Minério Bruto II', x: Math.floor(mapSize * 0.62), z: Math.floor(mapSize * 0.5) - 1, pos: { x: Math.floor(mapSize * 0.62), z: Math.floor(mapSize * 0.5) - 1 }, collected: false, extracted: false },
+        { id: 'cargo_3', label: 'Minério Bruto III', x: Math.floor(mapSize * 0.55), z: mapSize - 3, pos: { x: Math.floor(mapSize * 0.55), z: mapSize - 3 }, collected: false, extracted: false },
+        { id: 'cargo_4', label: 'Minério Bruto IV', x: mapSize - 3, z: Math.floor(mapSize * 0.5) + 1, pos: { x: mapSize - 3, z: Math.floor(mapSize * 0.5) + 1 }, collected: false, extracted: false },
       ],
       cargoExtracted: 0,
       cargoTotal: 4,
       cargoTarget: 4,
       canRetreat: true,
       reinforcementWave: 0,
-      reinforcementInterval: 3,
-      nextReinforcementRound: 3,
+      reinforcementTriggerMode: 'after_first_cargo',
+      reinforcementInterval: 2,
+      nextReinforcementRound: undefined,
+      reinforcementBudgetMin: 3,
+      reinforcementBudgetMax: 4,
       reinforcementsSpawned: 0,
-      reinforcementPool: isSewers
-        ? [
-            { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro Saqueador' },
-            { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Familiar das Galerias' },
-          ]
-        : [
-            { family: 'campos_prontera', subclass: 'chonchon', label: 'ChonChon Saqueador' },
-            { family: 'campos_prontera', subclass: 'lunatico', label: 'Lunático Emboscador' },
-          ],
+      reinforcementPool: [
+        { family: 'floresta_pantano', subclass: 'zangao', label: 'Zangão Reforço', budget: 1, maxPerWave: 2 },
+        { family: 'floresta_pantano', subclass: 'caramelo', label: 'Caramelo Reforço', budget: 2, maxPerWave: 2 },
+        { family: 'esgotos_catacumbas', subclass: 'poeira', label: 'Poeira Reforço', budget: 2, maxPerWave: 2 },
+        { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda', budget: 2, maxPerWave: 2 },
+        { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro Saqueador', budget: 2, maxPerWave: 2 },
+        { family: 'campos_prontera', subclass: 'metaling', label: 'Metaling Saqueador', budget: 3, maxPerWave: 1 },
+        { family: 'campos_prontera', subclass: 'stapo', label: 'Stapo Reforço', budget: 4, maxPerWave: 1 },
+      ],
     };
   }
 
+  // Contrato 0.2 — Sabotagem (Ato 0 Prontera: 3 Ovos/Pupas reais em até 5 rodadas)
   if (contract.kind === 'sabotage') {
     return {
       contractId: contract.id,
       kind: 'sabotage',
       title: contract.title,
-      objectiveText: 'Destrua os 2 Alvos de Sabotagem em até 5 rodadas e evacue pela Zona Segura!',
+      objectiveText:
+        'Destrua os 3 Alvos de Sabotagem (Ovos de Besouro-Ladrão ou Pupas) em até 5 rodadas! Sucesso reduz Escolta do MVP pela metade (4→2) e -15% de PV máximo.',
       safeZoneTiles,
       maxRounds: 5,
-      sabotageTargets: [
-        {
-          id: 'sab_1',
-          label: isSewers ? 'Ninhada de Ovos I' : 'Cristal de Seiva I',
-          name: isSewers ? 'Ninhada de Ovos I' : 'Cristal de Seiva I',
-          x: Math.floor(mapSize * 0.65),
-          z: 2,
-          pos: { x: Math.floor(mapSize * 0.65), z: 2 },
-          hp: 28,
-          maxHp: 28,
-          destroyed: false,
-        },
-        {
-          id: 'sab_2',
-          label: isSewers ? 'Ninhada de Ovos II' : 'Cristal de Seiva II',
-          name: isSewers ? 'Ninhada de Ovos II' : 'Cristal de Seiva II',
-          x: Math.floor(mapSize * 0.7),
-          z: mapSize - 3,
-          pos: { x: Math.floor(mapSize * 0.7), z: mapSize - 3 },
-          hp: 28,
-          maxHp: 28,
-          destroyed: false,
-        },
-      ],
+      sabotageUnitMode: true,
+      sabotageTotalUnits: 3,
+      sabotageTargets: [],
       canRetreat: true,
       reinforcementWave: 0,
-      reinforcementInterval: 3,
-      nextReinforcementRound: 3,
-      reinforcementsSpawned: 0,
-      reinforcementPool: isSewers
-        ? [{ family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Reforço Besouro' }]
-        : [{ family: 'floresta_pantano', subclass: 'zangao', label: 'Reforço Zangão' }],
-    };
-  }
-
-  if (contract.kind === 'escort') {
-    const exitTiles: GridCoord[] = [
-      { x: mapSize - 1, z: Math.floor(mapSize / 2) - 1 },
-      { x: mapSize - 1, z: Math.floor(mapSize / 2) },
-      { x: mapSize - 1, z: Math.floor(mapSize / 2) + 1 },
-    ];
-    return {
-      contractId: contract.id,
-      kind: 'escort',
-      title: contract.title,
-      objectiveText: 'Proteja os 2 Emissários (avançam 2 caselas/rodada) até a Zona Segura à direita.',
-      safeZoneTiles: exitTiles,
-      escortTotal: 2,
-      escortTotalNpcs: 2,
-      escortEscaped: 0,
-      escortEscapedCount: 0,
-      escortDied: 0,
-      escortDeadCount: 0,
-      canRetreat: false,
-      reinforcementWave: 0,
-      reinforcementInterval: 3,
-      nextReinforcementRound: 3,
+      reinforcementTriggerMode: 'scheduled_rounds',
+      reinforcementScheduledRounds: [2, 4],
+      reinforcementBudgetMin: 3,
+      reinforcementBudgetMax: 4,
       reinforcementsSpawned: 0,
       reinforcementPool: [
-        { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Emboscador da Estrada' },
-        { family: 'campos_prontera', subclass: 'rocker', label: 'Rocker Saqueador' },
+        { family: 'floresta_pantano', subclass: 'zangao', label: 'Zangão da Guarda', budget: 1, maxPerWave: 2 },
+        { family: 'esgotos_catacumbas', subclass: 'poeira', label: 'Poeira da Guarda', budget: 2, maxPerWave: 2 },
+        { family: 'floresta_pantano', subclass: 'yoyo', label: 'Yoyo da Guarda', budget: 3, maxPerWave: 1 },
+        { family: 'campos_prontera', subclass: 'rocker', label: 'Rocker da Guarda', budget: 3, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'sapo_thara', label: 'Sapo de Thara', budget: 3, maxPerWave: 1 },
+        { family: 'floresta_pantano', subclass: 'louva_a_deus', label: 'Louva-a-Deus', budget: 4, maxPerWave: 1 },
+        { family: 'floresta_pantano', subclass: 'selvagem', label: 'Selvagem', budget: 4, maxPerWave: 1 },
+        { family: 'floresta_pantano', subclass: 'argos', label: 'Argos', budget: 4, maxPerWave: 1 },
       ],
     };
   }
 
+  // Contrato 1.1 Opção B — Resistência "Última Barricada" (Ato 1 Payon: 5 rodadas, ondas R2 & R4 Budget 5–6)
+  if (contract.kind === 'defense') {
+    return {
+      contractId: contract.id,
+      kind: 'defense',
+      title: contract.title,
+      objectiveText:
+        'Defenda ao menos 1 das 3 Caixas de Suprimentos atrás da barricada de madeira por 5 rodadas! Ondas de Budget 5–6 atacam nas Rodadas 2 e 4.',
+      safeZoneTiles: [],
+      surviveRounds: 5,
+      defenseCrates: [
+        {
+          id: 'crate_1',
+          label: 'Caixa de Suprimentos I',
+          name: 'Caixa de Suprimentos I',
+          x: 2,
+          z: Math.max(1, Math.floor(mapSize / 2) - 1),
+          pos: { x: 2, z: Math.max(1, Math.floor(mapSize / 2) - 1) },
+          hp: 45,
+          maxHp: 45,
+          destroyed: false,
+        },
+        {
+          id: 'crate_2',
+          label: 'Caixa de Suprimentos II',
+          name: 'Caixa de Suprimentos II',
+          x: 2,
+          z: Math.floor(mapSize / 2),
+          pos: { x: 2, z: Math.floor(mapSize / 2) },
+          hp: 45,
+          maxHp: 45,
+          destroyed: false,
+        },
+        {
+          id: 'crate_3',
+          label: 'Caixa de Suprimentos III',
+          name: 'Caixa de Suprimentos III',
+          x: 2,
+          z: Math.min(mapSize - 2, Math.floor(mapSize / 2) + 1),
+          pos: { x: 2, z: Math.min(mapSize - 2, Math.floor(mapSize / 2) + 1) },
+          hp: 45,
+          maxHp: 45,
+          destroyed: false,
+        },
+      ],
+      canRetreat: false,
+      reinforcementWave: 0,
+      reinforcementTriggerMode: 'scheduled_rounds',
+      reinforcementScheduledRounds: [2, 4],
+      reinforcementBudgetMin: 5,
+      reinforcementBudgetMax: 6,
+      reinforcementsSpawned: 0,
+      reinforcementPool: [
+        { family: 'floresta_pantano', subclass: 'esporo', label: 'Onda Esporo', budget: 1, maxPerWave: 2 },
+        { family: 'floresta_pantano', subclass: 'salgueiro', label: 'Onda Salgueiro', budget: 2, maxPerWave: 2 },
+        { family: 'floresta_pantano', subclass: 'rabo_de_verme', label: 'Onda Rabo de Verme', budget: 2, maxPerWave: 2 },
+        { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Onda Familiar', budget: 2, maxPerWave: 2 },
+        { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Onda Zumbi', budget: 2, maxPerWave: 2 },
+        { family: 'esgotos_catacumbas', subclass: 'esqueleto_bestiario', label: 'Onda Esqueleto', budget: 2, maxPerWave: 2 },
+        { family: 'floresta_pantano', subclass: 'lobo_bestiario', label: 'Onda Lobo', budget: 2, maxPerWave: 2 },
+        { family: 'floresta_pantano', subclass: 'jiboia', label: 'Onda Jiboia', budget: 3, maxPerWave: 1 },
+        { family: 'floresta_pantano', subclass: 'poporing', label: 'Onda Poporing', budget: 3, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'drainliar', label: 'Onda Drainliar', budget: 3, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'eggyra', label: 'Onda Eggyra', budget: 3, maxPerWave: 1 },
+        { family: 'campos_prontera', subclass: 'creamy', label: 'Onda Creamy', budget: 3, maxPerWave: 1 },
+      ],
+    };
+  }
+
+  // Contrato 1.2 — Resgate (Ato 1 Payon: 1 PA adjacente, 3 caselas/turno, fim da fila, ondas Budget 4–5 pós-alarme)
   if (contract.kind === 'rescue') {
     return {
       contractId: contract.id,
       kind: 'rescue',
       title: contract.title,
       objectiveText:
-        'A guarnição só agressiva ao cruzar para a metade inimiga! Liberte o Batedor (≤ 1 casela) e proteja a fuga até a Zona Segura.',
+        'Aproxime-se do Batedor e gaste 1 PA adjacente para libertá-lo (3 caselas/turno, fim da fila; afetado por Aumentar Agilidade). 100% PV = Épico · >50% PV = Raro.',
       safeZoneTiles,
       escortTotal: 1,
       escortTotalNpcs: 1,
@@ -3715,69 +3883,36 @@ function buildInitialContractRuntime(
       rescueAlarmTriggered: false,
       canRetreat: true,
       reinforcementWave: 0,
-      reinforcementInterval: 3,
-      nextReinforcementRound: 3,
+      reinforcementTriggerMode: 'after_alarm',
+      reinforcementInterval: 2,
+      nextReinforcementRound: undefined,
+      reinforcementBudgetMin: 4,
+      reinforcementBudgetMax: 5,
       reinforcementsSpawned: 0,
-      reinforcementPool: isSewers
-        ? [
-            { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Patrulha de Alerta' },
-            { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Vigia de Alerta' },
-          ]
-        : [
-            { family: 'campos_prontera', subclass: 'chonchon', label: 'Batedor de Alerta' },
-            { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda de Alerta' },
-          ],
-    };
-  }
-
-  if (contract.kind === 'defense') {
-    return {
-      contractId: contract.id,
-      kind: 'defense',
-      title: contract.title,
-      objectiveText: 'Defenda ao menos 1 Caixa de Suprimentos por 4 rodadas contra as ondas!',
-      safeZoneTiles: [],
-      surviveRounds: 4,
-      defenseCrates: [
-        {
-          id: 'crate_1',
-          label: 'Caixa de Suprimentos I',
-          name: 'Caixa de Suprimentos I',
-          x: 2,
-          z: Math.floor(mapSize / 2) - 1,
-          pos: { x: 2, z: Math.floor(mapSize / 2) - 1 },
-          hp: 40,
-          maxHp: 40,
-          destroyed: false,
-        },
-        {
-          id: 'crate_2',
-          label: 'Caixa de Suprimentos II',
-          name: 'Caixa de Suprimentos II',
-          x: 2,
-          z: Math.floor(mapSize / 2) + 1,
-          pos: { x: 2, z: Math.floor(mapSize / 2) + 1 },
-          hp: 40,
-          maxHp: 40,
-          destroyed: false,
-        },
-      ],
-      canRetreat: false,
-      reinforcementWave: 0,
-      nextReinforcementRound: 2,
       reinforcementPool: [
-        { family: 'floresta_pantano', subclass: 'esporo', label: 'Onda Esporo' },
-        { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Onda Zumbi' },
+        { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Patrulha Familiar', budget: 2, maxPerWave: 2 },
+        { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Patrulha Zumbi', budget: 2, maxPerWave: 2 },
+        { family: 'esgotos_catacumbas', subclass: 'esqueleto_bestiario', label: 'Patrulha Esqueleto', budget: 2, maxPerWave: 2 },
+        { family: 'floresta_pantano', subclass: 'lobo_bestiario', label: 'Patrulha Lobo', budget: 2, maxPerWave: 2 },
+        { family: 'floresta_pantano', subclass: 'poporing', label: 'Patrulha Poporing', budget: 3, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'drainliar', label: 'Patrulha Drainliar', budget: 3, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'eggyra', label: 'Patrulha Eggyra', budget: 3, maxPerWave: 1 },
+        { family: 'campos_prontera', subclass: 'creamy', label: 'Patrulha Creamy', budget: 3, maxPerWave: 1 },
+        { family: 'floresta_pantano', subclass: 'esporo_venenoso', label: 'Esporo Venenoso', budget: 4, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'esqueleto_soldado', label: 'Esqueleto Soldado', budget: 4, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'munak', label: 'Munak de Alerta', budget: 4, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'bongun', label: 'Bongun de Alerta', budget: 4, maxPerWave: 1 },
       ],
     };
   }
 
-  // Arena (1–2 heroes)
+  // Contrato 1.3 — Extermínio "Prova de Campeão" (1–3 heróis, arena fechada)
   return {
     contractId: contract.id,
     kind: 'arena',
     title: contract.title,
-    objectiveText: 'Duelo Restrito (1–2 Heróis): Derrote a Dupla de Elites para ganhar Peça de Conjunto Rara!',
+    objectiveText:
+      'Prova de Campeão (1–3 Heróis): Derrote o Elite de Payon e sua escolta na arena fechada para ganhar Peça de Conjunto de Sinergia garantida e salto de XP!',
     safeZoneTiles: [],
     canRetreat: false,
   };
@@ -3795,6 +3930,7 @@ function buildRedDraftsFromSpecs(
     d.rdBonus = Math.max(0, spec.rdBonus ?? 0);
     d.dcBonus = Math.max(0, spec.dcBonus ?? 0);
     d.isBoss = Boolean(spec.isBoss);
+    d.isSabotageTarget = spec.isSabotageTarget ? true : undefined;
     d.footprintSize = spec.footprintSize;
     d.visualScale = spec.visualScale;
     d.forcedPos = spec.forcedPos;
@@ -3875,16 +4011,27 @@ export function buildCampaignNodeCombatContext(
   const blueDrafts = synced.squad.filter((h) => !h.exhausted);
   if (blueDrafts.length === 0) return null;
 
-  const scaledEnemies = scaleEnemiesProportionally(node.arenaCard.enemies, blueDrafts.length, {
-    bossHpPenaltyPct: node.kind === 'boss' ? (synced.sabotageBossHpPenaltyPct ?? 0) : 0,
-    bossEscortReduction: node.kind === 'boss' ? (synced.sabotageEscortReduction ?? 0) : 0,
-  });
+  const resolved = resolveMissionCardEnemies(
+    node.arenaCard,
+    blueDrafts.length,
+    synced.seed,
+    {
+      bossHpPenaltyPct: node.kind === 'boss' ? (synced.sabotageBossHpPenaltyPct ?? 0) : 0,
+      bossEscortReduction: node.kind === 'boss' ? (synced.sabotageEscortReduction ?? 0) : 0,
+      bossEscortBudgetScale:
+        node.kind === 'boss' && synced.sabotageEscortBudgetHalved ? 0.5 : undefined,
+    },
+  );
 
   return {
-    card: { ...node.arenaCard, enemies: scaledEnemies },
+    card: {
+      ...node.arenaCard,
+      enemies: resolved.enemies,
+      budgetSummaryText: resolved.budgetSummaryText,
+    },
     nodeIndex: node.index,
     blueDrafts,
-    redDrafts: buildRedDraftsFromSpecs(scaledEnemies),
+    redDrafts: buildRedDraftsFromSpecs(resolved.enemies),
   };
 }
 
@@ -3906,165 +4053,36 @@ export function buildSideContractCombatContext(
   if (blueDrafts.length < (contract.minDeployed ?? 1)) return null;
   if (contract.maxDeployed && blueDrafts.length > contract.maxDeployed) return null;
 
-  const sanitizedEnemies = contract.arenaCard.enemies.map((e) => {
-    if (e.subclass === 'esqueleto_mago_necrotico' || e.subclass === 'skeleton_necromante') {
-      return {
-        ...e,
-        family: 'esgotos_catacumbas' as const,
-        subclass: contract.kind === 'rescue' ? ('besouro_ladrao' as const) : ('esporo_venenoso' as const),
-        label: contract.kind === 'rescue' ? 'Besouro-Ladrão da Guarita Sul' : 'Esporo Venenoso da Guarita Sul',
-        hpScale: contract.kind === 'rescue' ? 0.85 : e.hpScale,
-        damageScale: contract.kind === 'rescue' ? 0.82 : e.damageScale,
+  const resolvedContract = contract.arenaCard.budgetRoom
+    ? resolveMissionCardEnemies(contract.arenaCard, blueDrafts.length, synced.seed, {
+        isArenaContract: contract.kind === 'arena',
+        isRescueContract: contract.kind === 'rescue',
+      })
+    : {
+        enemies: scaleEnemiesProportionally(contract.arenaCard.enemies, blueDrafts.length, {
+          isArenaContract: contract.kind === 'arena',
+          isRescueContract: contract.kind === 'rescue',
+        }),
+        budgetSummaryText: contract.arenaCard.budgetSummaryText,
       };
-    }
-    if (e.subclass === 'skeleton_guardiao' || e.subclass === 'skeleton_combatente') {
-      return {
-        ...e,
-        family: 'esgotos_catacumbas' as const,
-        subclass: 'esqueleto_bestiario' as const,
-        label: 'Esqueleto da Barricada',
-        footprintSize: contract.kind === 'rescue' ? (1 as const) : e.footprintSize,
-        hpScale: contract.kind === 'rescue' ? 0.84 : e.hpScale,
-        damageScale: contract.kind === 'rescue' ? 0.78 : e.damageScale,
-      };
-    }
-    if (e.subclass === 'skeleton_arqueiro') {
-      return {
-        ...e,
-        family: 'esgotos_catacumbas' as const,
-        subclass: 'familiar' as const,
-        label: 'Familiar da Guarita Norte',
-      };
-    }
-    if (e.subclass === 'orc_guardiao') {
-      return {
-        ...e,
-        family: 'floresta_pantano' as const,
-        subclass: contract.kind === 'rescue' ? ('salgueiro' as const) : ('besouro_chifre' as const),
-        label: contract.kind === 'rescue' ? 'Salgueiro da Barricada' : 'Besouro-Chifre da Barricada',
-      };
-    }
-    if (e.subclass === 'goblin_furtivo') {
-      return {
-        ...e,
-        family: 'campos_prontera' as const,
-        subclass: 'mandragora' as const,
-        label: 'Mandrágora da Guarita Norte',
-      };
-    }
-    if (e.subclass === 'goblin_piromaniaco') {
-      return {
-        ...e,
-        family: contract.kind === 'rescue' ? ('floresta_pantano' as const) : ('campos_prontera' as const),
-        subclass: contract.kind === 'rescue' ? ('zangao' as const) : ('creamy' as const),
-        label: contract.kind === 'rescue' ? 'Zangão da Guarita Sul' : 'Creamy da Guarita Sul',
-      };
-    }
-    if (e.subclass === 'lobo_nevasca') {
-      return {
-        ...e,
-        family: contract.kind === 'rescue' ? ('campos_prontera' as const) : ('floresta_pantano' as const),
-        subclass: contract.kind === 'rescue' ? ('rocker' as const) : ('jiboia' as const),
-        label: contract.kind === 'rescue' ? 'Rocker Carcereiro da Cela' : 'Jiboia Carcereira da Cela',
-      };
-    }
-    // Rebalance already-saved overtuned Rescue garrisons from active campaigns
-    if (contract.kind === 'rescue') {
-      if (e.subclass === 'esporo_venenoso') {
-        return {
-          ...e,
-          family: 'esgotos_catacumbas' as const,
-          subclass: 'besouro_ladrao' as const,
-          label: 'Besouro-Ladrão da Guarita Sul',
-          footprintSize: 1 as const,
-          hpScale: 0.85,
-          damageScale: 0.82,
-        };
-      }
-      if (e.subclass === 'zumbi') {
-        return {
-          ...e,
-          family: 'esgotos_catacumbas' as const,
-          subclass: 'besouro_ladrao_femea' as const,
-          label: 'Carcereira da Ninhada',
-          footprintSize: 1 as const,
-          hpScale: 0.9,
-          damageScale: 0.84,
-        };
-      }
-      if (e.subclass === 'esqueleto_bestiario') {
-        return {
-          ...e,
-          footprintSize: 1 as const,
-          hpScale: Math.min(e.hpScale ?? 1, 0.84),
-          damageScale: Math.min(e.damageScale ?? 1, 0.78),
-        };
-      }
-      if (e.subclass === 'besouro_chifre') {
-        return {
-          ...e,
-          family: 'floresta_pantano' as const,
-          subclass: 'salgueiro' as const,
-          label: 'Salgueiro da Barricada',
-          footprintSize: 1 as const,
-          hpScale: 0.86,
-          damageScale: 0.82,
-        };
-      }
-      if (e.subclass === 'yoyo') {
-        return {
-          ...e,
-          family: 'floresta_pantano' as const,
-          subclass: 'sapo_rodda' as const,
-          label: 'Sapo de Rodda do Flanco',
-          footprintSize: 1 as const,
-          hpScale: 0.84,
-          damageScale: 0.82,
-        };
-      }
-      if (e.subclass === 'creamy') {
-        return {
-          ...e,
-          family: 'floresta_pantano' as const,
-          subclass: 'zangao' as const,
-          label: 'Zangão da Guarita Sul',
-          footprintSize: 1 as const,
-          hpScale: 0.82,
-          damageScale: 0.8,
-        };
-      }
-      if (e.subclass === 'jiboia') {
-        return {
-          ...e,
-          family: 'campos_prontera' as const,
-          subclass: 'rocker' as const,
-          label: 'Rocker Carcereiro da Cela',
-          footprintSize: 1 as const,
-          hpScale: 0.9,
-          damageScale: 0.84,
-        };
-      }
-    }
-    return e;
-  });
 
-  const scaledEnemies = scaleEnemiesProportionally(sanitizedEnemies, blueDrafts.length, {
-    isArenaContract: contract.kind === 'arena',
-    isRescueContract: contract.kind === 'rescue',
-  });
-
-  const isSewers = synced.act1Route === 'prontera_sewers';
+  const isUnderground =
+    synced.act1Route === 'prontera_sewers' || synced.act1Route === 'payon_cave';
   const contractRuntime = buildInitialContractRuntime(
     contract,
     contract.arenaCard.mapSize,
-    isSewers,
+    isUnderground,
   );
 
   return {
     contract,
-    card: { ...contract.arenaCard, enemies: scaledEnemies },
+    card: {
+      ...contract.arenaCard,
+      enemies: resolvedContract.enemies,
+      budgetSummaryText: resolvedContract.budgetSummaryText,
+    },
     blueDrafts,
-    redDrafts: buildRedDraftsFromSpecs(scaledEnemies),
+    redDrafts: buildRedDraftsFromSpecs(resolvedContract.enemies),
     contractRuntime,
   };
 }
@@ -4404,7 +4422,13 @@ export function finalizeCampaignCombatOutcome(
     }
 
     const alloc = xpAllocations[draft.draftId];
-    const mult = scholarXpMult * (draft.xpBonusMult ?? 1.0);
+    const contractXpBonusMult =
+      contract?.kind === 'arena'
+        ? 1.6
+        : contract?.kind === 'defense'
+          ? 1.4
+          : 1.0;
+    const mult = scholarXpMult * (draft.xpBonusMult ?? 1.0) * contractXpBonusMult;
     const baseEarned = alloc ? alloc.totalXp : baseArenaXp;
     const xpEarned = Math.round(baseEarned * mult);
     roomXpEarnedSum += xpEarned;
@@ -4487,12 +4511,22 @@ export function finalizeCampaignCombatOutcome(
   let bonusWardScrolls = 0;
   let sabotageBossHpPenaltyPct = run.sabotageBossHpPenaltyPct ?? 0;
   let sabotageEscortReduction = run.sabotageEscortReduction ?? 0;
+  let sabotageEscortBudgetHalved = run.sabotageEscortBudgetHalved ?? false;
   let lastContractSummary: string | null = null;
   let rescuedHero: UnitCustomizationDraft | null = null;
   let nextMiniActProgress = run.miniActProgress ? { ...run.miniActProgress } : null;
 
-  const pushInst = (slot: EquipmentSlotKey, itemId: string, forceRare = false) => {
-    const rarity = forceRare ? 'rare' : rollItemRarity(1, Boolean(node?.kind === 'boss' || miniActStage === 2));
+  const pushInst = (
+    slot: EquipmentSlotKey,
+    itemId: string,
+    forcedRarity?: 'normal' | 'rare' | 'epic' | boolean,
+  ) => {
+    const rarity =
+      typeof forcedRarity === 'string'
+        ? forcedRarity
+        : forcedRarity === true
+          ? 'rare'
+          : rollItemRarity(1, Boolean(node?.kind === 'boss' || miniActStage === 2));
     const rBonus = rollRarityBonuses(rarity, slot, itemId);
     const added = addItemInstance(nextInstances, nextItemUid, slot, itemId, {
       rarity,
@@ -4522,7 +4556,7 @@ export function finalizeCampaignCombatOutcome(
     }
   };
 
-  // Mini-Act Stages 1 & 2
+  // Mini-Act Stages 1 & 2 (legacy compatibility)
   if (isMiniAct && miniActStage === 1) {
     nextMiniActProgress = {
       status: 'between_stages',
@@ -4532,10 +4566,10 @@ export function finalizeCampaignCombatOutcome(
       stage1GoldEarned: totalGoldEarned,
       stage1FragmentsEarned: forgeFragmentsEarned,
     };
-    lastContractSummary = `Mini-Ato Etapa 1 vencida (+${totalGoldEarned} Ouro, +${forgeFragmentsEarned} Fragmentos · +30% PV / +60% PM)! Decida no Quadro: Enfrentar o Mini-Chefe (Etapa 2) ou Encerrar com o Espólio.`;
+    lastContractSummary = `Mini-Ato Etapa 1 vencida (+${totalGoldEarned} Ouro, +${forgeFragmentsEarned} Fragmentos · +30% PV / +60% PM)!`;
   } else if (isMiniAct && miniActStage === 2) {
     const pickedSet = pickRandom(ALL_SET_ITEMS);
-    const created = pushInst(pickedSet.slot, pickedSet.itemId, true);
+    const created = pushInst(pickedSet.slot, pickedSet.itemId, 'rare');
     nextMiniActProgress = {
       status: 'completed',
       stage1Cleared: true,
@@ -4544,58 +4578,74 @@ export function finalizeCampaignCombatOutcome(
       stage1GoldEarned: run.miniActProgress?.stage1GoldEarned,
       stage1FragmentsEarned: run.miniActProgress?.stage1FragmentsEarned,
     };
-    lastContractSummary = `Mini-Chefe derrotado! Mini-Ato concluído: Peça Rara de Conjunto garantida (${created ? formatItemInstanceLabel(created) : pickedSet.itemId}), +${forgeFragmentsEarned} Fragmentos e +${totalGoldEarned} Ouro!`;
+    lastContractSummary = `Mini-Chefe derrotado! Peça Rara de Conjunto garantida (${created ? formatItemInstanceLabel(created) : pickedSet.itemId}), +${forgeFragmentsEarned} Fragmentos e +${totalGoldEarned} Ouro!`;
   }
 
-  // Side Contract Specific Rewards
+  // Side Contract Specific Rewards (Act 0 Prontera & Act 1 Payon)
   if (contract) {
     if (contract.kind === 'extraction') {
       const extracted = Math.max(1, contractRuntime?.cargoExtracted ?? 1);
-      forgeFragmentsEarned = extracted * 2 + 1;
-      totalGoldEarned = extracted * 20 + secondaryGold;
-      lastContractSummary = `Extração concluída (${extracted}/${contractRuntime?.cargoTarget ?? 4} pacotes): +${forgeFragmentsEarned} Fragmentos de Forja e +${totalGoldEarned} Ouro!`;
+      forgeFragmentsEarned = Math.max(2, extracted * 2);
+      totalGoldEarned = extracted * 22 + secondaryGold;
+      lastContractSummary = `Contrato 0.1 Extração concluído (${extracted}/${contractRuntime?.cargoTarget ?? 4} pacotes): +${forgeFragmentsEarned} Fragmentos de Forja (refino +1) e +${totalGoldEarned} Ouro!`;
     } else if (contract.kind === 'sabotage') {
-      sabotageBossHpPenaltyPct += contract.sabotageBossHpPenaltyPct ?? 15;
-      sabotageEscortReduction += contract.sabotageEscortReduction ?? 1;
-      forgeFragmentsEarned = 2;
-      lastContractSummary = `Sabotagem bem-sucedida! Chefe do Ato 1 enfraquecido (-${sabotageBossHpPenaltyPct}% PV e -${sabotageEscortReduction} escolta).`;
-    } else if (contract.kind === 'escort') {
-      const survivors = contractRuntime?.escortEscapedCount ?? 1;
-      if (survivors >= 2) {
-        totalGoldEarned = 85 + secondaryGold;
-        forgeFragmentsEarned = 3;
-        const hm = pushInst('helmet', pickRandom(ALL_HELMETS));
-        lastContractSummary = `Escolta perfeita (2/2 Emissários salvos): +${totalGoldEarned} Ouro, +3 Fragmentos e ${hm ? formatItemInstanceLabel(hm) : 'Capacete'}!`;
+      sabotageBossHpPenaltyPct = Math.max(
+        sabotageBossHpPenaltyPct,
+        contract.sabotageBossHpPenaltyPct ?? 15,
+      );
+      if (contract.sabotageEscortBudgetHalved) {
+        sabotageEscortBudgetHalved = true;
       } else {
-        totalGoldEarned = 45;
-        forgeFragmentsEarned = 1;
-        lastContractSummary = `Escolta parcial (1/2 Emissário salvo): +45 Ouro e +1 Fragmento de Forja.`;
+        sabotageEscortReduction += contract.sabotageEscortReduction ?? 1;
       }
-    } else if (contract.kind === 'rescue') {
-      totalGoldEarned = 75 + secondaryGold;
+      totalGoldEarned = 80 + secondaryGold;
       forgeFragmentsEarned = 2;
-      const hm = pushInst('helmet', pickRandom(ALL_HELMETS));
-      lastContractSummary = `Batedor resgatado com sucesso! +${totalGoldEarned} Ouro, +2 Fragmentos e ${hm ? formatItemInstanceLabel(hm) : 'Equipamento'}!`;
+      lastContractSummary = `Contrato 0.2 Sabotagem concluído! MVP do Ato 0 enfraquecido: Escolta pela metade (Budget 4→2) E -${sabotageBossHpPenaltyPct}% de PV máximo, além de +${totalGoldEarned} Ouro!`;
+    } else if (contract.kind === 'rescue') {
+      const hpRatio = contractRuntime?.rescuedNpcHpRatio ?? 1;
+      const rescuePool: Array<{ slot: EquipmentSlotKey; itemId: string }> = [
+        ...RARE_MAIN_HANDS.map((id) => ({ slot: 'mainHand' as EquipmentSlotKey, itemId: id })),
+        ...RARE_OFF_HANDS.map((id) => ({ slot: 'offHand' as EquipmentSlotKey, itemId: id })),
+        ...ADVANCED_HELMETS.map((id) => ({ slot: 'helmet' as EquipmentSlotKey, itemId: id })),
+        ...ALL_SET_ITEMS.map((s) => ({ slot: s.slot, itemId: s.itemId })),
+      ];
+      const picked = pickRandom(rescuePool);
+      if (hpRatio >= 0.999) {
+        totalGoldEarned = 95 + secondaryGold;
+        forgeFragmentsEarned = 2;
+        const created = pushInst(picked.slot, picked.itemId, 'epic');
+        lastContractSummary = `Contrato 1.2 Resgate perfeito (100% PV)! Equipamento ÉPICO garantido: ${created ? formatItemInstanceLabel(created) : picked.itemId}, +${totalGoldEarned} Ouro e +2 Fragmentos!`;
+      } else if (hpRatio > 0.5) {
+        totalGoldEarned = 75 + secondaryGold;
+        forgeFragmentsEarned = 2;
+        const created = pushInst(picked.slot, picked.itemId, 'rare');
+        lastContractSummary = `Contrato 1.2 Resgate sólido (${Math.round(hpRatio * 100)}% PV)! Equipamento RARO garantido: ${created ? formatItemInstanceLabel(created) : picked.itemId}, +${totalGoldEarned} Ouro e +2 Fragmentos!`;
+      } else {
+        totalGoldEarned = 60 + secondaryGold;
+        forgeFragmentsEarned = 1;
+        const created = pushInst(picked.slot, picked.itemId, 'normal');
+        lastContractSummary = `Contrato 1.2 Resgate concluído (${Math.round(hpRatio * 100)}% PV): ${created ? formatItemInstanceLabel(created) : picked.itemId}, +${totalGoldEarned} Ouro e +1 Fragmento.`;
+      }
     } else if (contract.kind === 'defense') {
       bonusPotions = 1;
-      bonusGreaterPotions = 1;
-      bonusManaHerbs = 1;
-      bonusAntidotes = 1;
+      bonusGreaterPotions = 2;
+      bonusManaHerbs = 2;
+      bonusAntidotes = 2;
       bonusElementalOils = 1;
       bonusWardScrolls = 1;
       forgeFragmentsEarned = 2;
-      awardConsumableToBackpacks('greater_potion', 1);
-      awardConsumableToBackpacks('mana_herb', 1);
+      awardConsumableToBackpacks('greater_potion', 2);
+      awardConsumableToBackpacks('mana_herb', 2);
+      awardConsumableToBackpacks('antidote', 2);
       awardConsumableToBackpacks('elemental_oil', 1);
       awardConsumableToBackpacks('ward_scroll', 1);
       awardConsumableToBackpacks('potion', 1);
-      awardConsumableToBackpacks('antidote', 1);
-      lastContractSummary = `Última Barricada resistiu às 4 rodadas! +1 Poção Superior, +1 Erva Azul, +1 Óleo Elemental, +1 Perg. Barreira, +1 Poção, +1 Antídoto e +2 Fragmentos!`;
+      lastContractSummary = `Contrato 1.1 Opção B (Última Barricada) venceu as 5 rodadas! +2 Poções Superiores, +2 Ervas Azuis, +2 Antídotos, +1 Óleo Elemental, +1 Perg. Barreira, +40% XP bônus e +2 Fragmentos!`;
     } else if (contract.kind === 'arena') {
       const pickedSet = pickRandom(ALL_SET_ITEMS);
-      const created = pushInst(pickedSet.slot, pickedSet.itemId, true);
+      const created = pushInst(pickedSet.slot, pickedSet.itemId, 'rare');
       forgeFragmentsEarned = 2;
-      lastContractSummary = `Prova de Campeão vencida! Peça de Conjunto Rara garantida: ${created ? formatItemInstanceLabel(created) : pickedSet.itemId}!`;
+      lastContractSummary = `Contrato 1.3 Prova de Campeão vencida! Peça de Conjunto de Sinergia Rara garantida: ${created ? formatItemInstanceLabel(created) : pickedSet.itemId}, +60% XP bônus e +2 Fragmentos!`;
     }
   }
 
@@ -4632,11 +4682,16 @@ export function finalizeCampaignCombatOutcome(
   const nextNodes = (run.campaignNodes ?? []).map((n) =>
     node && n.id === node.id ? { ...n, completed: true } : n,
   );
-  const nextContracts = (run.sideContracts ?? []).map((c) =>
-    contract && c.id === contract.id ? { ...c, completed: true } : c,
-  );
+  const nextContracts = (run.sideContracts ?? []).map((c) => {
+    if (!contract || c.id !== contract.id) return c;
+    return {
+      ...c,
+      completed: true,
+      chosenDualOption: c.dualChoiceMode === 'work_or_defense' ? ('defense' as const) : c.chosenDualOption,
+    };
+  });
 
-  // Trigger Act 1 Road Lore Events after Nodes 1, 3, and 5
+  // Trigger Road Lore Events after Nodes 1, 3, and 5
   let pendingRoadEventId = run.pendingRoadEventId ?? null;
   if (node) {
     const roadEv = getRoadEventAfterNode(node.index);
@@ -4645,39 +4700,52 @@ export function finalizeCampaignCombatOutcome(
     }
   }
 
-  // Unlock Mini-Act upon reaching/clearing Node 6 (or clearing Boss if somehow not initialized)
-  if ((node && (node.index >= 6 || node.kind === 'boss')) && !nextMiniActProgress) {
-    nextMiniActProgress = {
-      status: 'available',
-      stage1Cleared: false,
-      stage2Cleared: false,
-      routeBranch: run.act1Route ?? 'prontera_woods',
-    };
-  }
-
-  const act1BossCleared = Boolean(node && node.kind === 'boss');
-  let nextWorkContract = run.workContract ?? null;
+  const activeAct: CampaignActId = run.currentAct ?? 0;
+  const actBossCleared = Boolean(node && node.kind === 'boss');
+  const act0BossCleared = actBossCleared && activeAct === 0;
+  const act1BossCleared = actBossCleared && activeAct === 1;
+  let nextWorkContract = run.workContract ? { ...run.workContract } : null;
   let workReturnBonusGold = 0;
   let workReturnBonusFrags = 0;
 
-  if (act1BossCleared && nextWorkContract) {
-    const workerId = nextWorkContract.draftId;
-    const workerXp = Math.max(80, Math.round(nextActXpTotal * 0.8));
-    workReturnBonusGold = nextWorkContract.expectedGold;
-    workReturnBonusFrags = nextWorkContract.expectedForgeFragments;
-    updatedReserve = updatedReserve.map((h) =>
-      h.draftId === workerId ? addHeroXpToDraft(h, workerXp).draft : h,
-    );
-    lastContractSummary = `Ato 1 Concluído & Checkpoint do Ato 2 (Glastheim) gravado! ${nextWorkContract.heroLabel} retornou do Contrato de Trabalho trazendo +${workReturnBonusGold} Ouro, +${workReturnBonusFrags} Fragmentos e +${workerXp} XP!`;
-    nextWorkContract = null;
+  if (nextWorkContract) {
+    const nextAccumXp = (nextWorkContract.accumulatedXp ?? 0) + avgHeroXpEarned;
+    const nextRemaining = Math.max(0, (nextWorkContract.combatsRemaining ?? 2) - 1);
+    if (nextRemaining <= 0 || actBossCleared) {
+      const workerId = nextWorkContract.draftId;
+      const workerXp = Math.max(45, Math.round(nextAccumXp * 0.8));
+      workReturnBonusGold = nextWorkContract.expectedGold;
+      workReturnBonusFrags = nextWorkContract.expectedForgeFragments;
+      updatedReserve = updatedReserve.map((h) =>
+        h.draftId === workerId ? addHeroXpToDraft(h, workerXp).draft : h,
+      );
+      const returnNotice = `${nextWorkContract.heroLabel} retornou do Contrato de Trabalho trazendo +${workReturnBonusGold} Ouro, +${workReturnBonusFrags} Fragmentos e +${workerXp} XP (80% da equipe)!`;
+      lastContractSummary = lastContractSummary
+        ? `${lastContractSummary} ${returnNotice}`
+        : returnNotice;
+      nextWorkContract = null;
+    } else {
+      nextWorkContract = {
+        ...nextWorkContract,
+        combatsRemaining: nextRemaining,
+        accumulatedXp: nextAccumXp,
+      };
+    }
+  }
+
+  if (act0BossCleared) {
+    const bossMsg =
+      'MVP do Ato 0 derrotado! Baú Espiritual reaberto na Base e Ato 1 (Payon) desbloqueado para avançar.';
+    lastContractSummary = lastContractSummary ? `${bossMsg} ${lastContractSummary}` : bossMsg;
   } else if (act1BossCleared) {
-    lastContractSummary =
-      'Chefe do Ato 1 derrotado! Checkpoint do Ato 2 (Glastheim) gravado e Baú Espiritual reaberto na Base de Prontera.';
+    const bossMsg =
+      'MVP do Ato 1 (Payon) derrotado! Checkpoint do Ato 2 (Glastheim) gravado e Baú Espiritual reaberto.';
+    lastContractSummary = lastContractSummary ? `${bossMsg} ${lastContractSummary}` : bossMsg;
   }
 
   const nextAct1Stats = {
     arenasCompleted: run.act1Stats.arenasCompleted + 1,
-    bossesDefeated: run.act1Stats.bossesDefeated + (act1BossCleared ? 1 : 0),
+    bossesDefeated: run.act1Stats.bossesDefeated + (actBossCleared ? 1 : 0),
     secondaryChallengesCompleted:
       run.act1Stats.secondaryChallengesCompleted + (secondaryDone ? 1 : 0),
     gloryAwarded: 0,
@@ -4686,7 +4754,7 @@ export function finalizeCampaignCombatOutcome(
   nextAct1Stats.gloryAwarded = calculateGloryShardsFromStats(nextAct1Stats);
 
   const rewardChoices: RunRewardOption[] = [];
-  if (!act1BossCleared && !(isMiniAct && miniActStage === 1)) {
+  if (!actBossCleared && !(isMiniAct && miniActStage === 1)) {
     const opt1 = pickRandomLootReward(
       run,
       [],
@@ -4706,7 +4774,7 @@ export function finalizeCampaignCombatOutcome(
   }
 
   const nextNodeIdx = node
-    ? Math.min(8, Math.max(run.currentNodeIndex ?? 1, node.index + 1))
+    ? Math.min(nextNodes.length, Math.max(run.currentNodeIndex ?? 1, node.index + 1))
     : run.currentNodeIndex ?? 1;
 
   const participatedDraftIds = new Set(participatingEntries.map((p) => p.draftId));
@@ -4721,15 +4789,6 @@ export function finalizeCampaignCombatOutcome(
   nextInstances = mercResult.itemInstances;
 
   const summaryParts: string[] = [];
-  if (node?.id === 'node_2_bifurcation') {
-    const routeName =
-      run.act1Route === 'prontera_sewers'
-        ? 'Esgotos de Prontera'
-        : 'Campos & Bosque de Prontera';
-    summaryParts.push(
-      `Nó 2 vencido! Rota revelada: ${routeName}. Contratos de Extração e Sabotagem liberados no Quadro.`,
-    );
-  }
   if (lastContractSummary) summaryParts.push(lastContractSummary);
   if (mercResult.expiredNotices.length > 0) summaryParts.push(...mercResult.expiredNotices);
   const finalSummary = summaryParts.length > 0 ? summaryParts.join(' ') : null;
@@ -4737,9 +4796,11 @@ export function finalizeCampaignCombatOutcome(
   let nextRun = syncSquadWithReserve({
     ...run,
     active: true,
-    inActActive: act1BossCleared ? false : run.inActActive ?? true,
-    currentAct: act1BossCleared ? 2 : run.currentAct ?? 1,
+    inActActive: actBossCleared ? false : run.inActActive ?? true,
+    currentAct: act1BossCleared ? 2 : activeAct,
     currentNodeIndex: nextNodeIdx,
+    act0Completed: run.act0Completed || act0BossCleared,
+    act1CheckpointUnlocked: run.act1CheckpointUnlocked || act0BossCleared,
     act2CheckpointUnlocked: run.act2CheckpointUnlocked || act1BossCleared,
     campaignNodes: nextNodes,
     sideContracts: nextContracts,
@@ -4748,6 +4809,7 @@ export function finalizeCampaignCombatOutcome(
     workContract: nextWorkContract,
     sabotageBossHpPenaltyPct,
     sabotageEscortReduction,
+    sabotageEscortBudgetHalved,
     actXpEarnedTotal: nextActXpTotal,
     gold: Math.max(0, run.gold - goldSpentInBattle + totalGoldEarned + workReturnBonusGold),
     lastGoldEarned: totalGoldEarned + workReturnBonusGold,
@@ -4779,7 +4841,16 @@ export function finalizeCampaignCombatOutcome(
     act1Stats: nextAct1Stats,
   });
 
-  if (act1BossCleared) {
+  if (act0BossCleared) {
+    nextRun = {
+      ...nextRun,
+      actCheckpoint: buildActCheckpointSnapshot(
+        nextRun,
+        1,
+        'Checkpoint do Ato 1 · Payon (Ato 0 Concluído)',
+      ),
+    };
+  } else if (act1BossCleared) {
     nextRun = {
       ...nextRun,
       actCheckpoint: buildActCheckpointSnapshot(

@@ -48,8 +48,8 @@ export const GEOMETRIC_DEFENSE_REFINE_RD: readonly number[] = [0, 1, 2, 4, 8, 14
 export const GEOMETRIC_UTILITY_REFINE_STAT: readonly number[] = [0, 1, 2, 4, 6, 8];
 export const GEOMETRIC_UTILITY_REFINE_RESIST: readonly number[] = [0, 10, 20, 40, 60, 100];
 
-export function getActRefineCap(actId: CampaignActId = 1): number {
-  if (actId === 1) return 2;
+export function getActRefineCap(actId: CampaignActId = 0): number {
+  if (actId === 0 || actId === 1) return 2;
   if (actId === 2) return 4;
   return 5;
 }

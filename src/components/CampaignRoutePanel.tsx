@@ -22,7 +22,11 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { CAMPAIGN_ACTS } from '../game/campaignData';
+import {
+  CAMPAIGN_ACTS,
+  getRouteDisplayLabel,
+  resolveMissionCardEnemies,
+} from '../game/campaignData';
 import { RARITY_LABELS, RARITY_TEXT_CLASSES } from '../game/equipment';
 import {
   formatItemInstanceLabel,
@@ -44,6 +48,7 @@ interface CampaignRoutePanelProps {
   meta: MetaProgressState;
   healthyDeployedCount: number;
   onStartAct1March: () => void;
+  onAdvanceToAct1Payon?: () => void;
   onStartCampaignNode: (nodeId: string) => void;
   onResolveBifurcation: () => void;
   onRecruitOutpostHero: (candidate: UnitCustomizationDraft, cost: number) => void;
@@ -58,12 +63,12 @@ interface CampaignRoutePanelProps {
 
 const CONTRACT_KIND_LABEL: Record<SideContractState['kind'], string> = {
   extraction: 'Extração · Carga Pesada',
-  sabotage: 'Sabotagem · Enfraquece Chefe',
-  escort: 'Escolta · 2 NPCs IA',
-  rescue: 'Resgate · Guarnição + Cativo',
-  defense: 'Resistência · 4 Rodadas',
-  arena: 'Arena · 1–2 Heróis',
-  work: 'Trabalho · Envio de Reserva',
+  sabotage: 'Sabotagem · 3 Alvos / 5 Rodadas',
+  escort: 'Escolta · NPCs IA',
+  rescue: 'Resgate · Batedor Cativo',
+  defense: 'Resistência · 5 Rodadas',
+  arena: 'Extermínio · 1–3 Heróis',
+  work: 'Trabalho · Reserva (2 Combates)',
   mini_act: 'Mini-Ato · 2 Etapas',
 };
 
@@ -80,6 +85,7 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
   meta,
   healthyDeployedCount,
   onStartAct1March,
+  onAdvanceToAct1Payon,
   onStartCampaignNode,
   onResolveBifurcation,
   onRecruitOutpostHero,
@@ -95,10 +101,13 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
   const [selectedWorkerId, setSelectedWorkerId] = useState<string>('');
 
   const nodes = run.campaignNodes ?? [];
+  const totalNodes = Math.max(1, nodes.length);
   const contracts = run.sideContracts ?? [];
-  const currentAct = run.currentAct ?? 1;
+  const currentAct = run.currentAct ?? 0;
   const currentNodeIndex = run.currentNodeIndex ?? 1;
-  const isAtBasePonto0 = !run.inActActive && !run.act2CheckpointUnlocked;
+  const isAct0ClearedWaiting =
+    currentAct === 0 && Boolean(run.act1CheckpointUnlocked || run.act0Completed);
+  const isAtBasePonto0 = !run.inActActive && !isAct0ClearedWaiting && !run.act2CheckpointUnlocked;
   const pendingLegacyCount = meta.pendingLegacyItems?.length ?? 0;
   const chestCount = meta.spiritualChest?.length ?? 0;
 
@@ -132,16 +141,16 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* 4-Act Campaign Roadmap Strip */}
+      {/* 5-Act Campaign Roadmap Strip */}
       <div className="rounded-xl border border-[#3f3122] bg-[#17120e] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-widest text-amber-300 flex items-center gap-1.5">
               <Compass className="w-3.5 h-3.5" />
-              Linha do Tempo Condensada · Campanha em 4 Atos
+              Linha do Tempo Continental · Campanha (Ato 0 ao Ato 4)
             </div>
             <p className="text-xs text-[#b7ab98] mt-0.5">
-              Checkpoints automáticos no início de cada Ato. Ferreiro Geométrico sobe de teto conforme o progresso continental.
+              Comece em Prontera (Ato 0), derrote o MVP para liberar Payon (Ato 1) e avance pelos checkpoints continentais.
             </p>
           </div>
           {run.actCheckpoint && (
@@ -151,11 +160,15 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           {CAMPAIGN_ACTS.map((act) => {
-            const isCurrent = currentAct === act.id && !run.act2CheckpointUnlocked;
-            const isCompleted = act.id === 1 && Boolean(run.act2CheckpointUnlocked);
-            const isNextCheckpoint = act.id === 2 && Boolean(run.act2CheckpointUnlocked);
+            const isCompleted =
+              (act.id === 0 && Boolean(run.act0Completed || currentAct > 0)) ||
+              (act.id === 1 && Boolean(run.act2CheckpointUnlocked));
+            const isCurrent = currentAct === act.id && !isCompleted;
+            const isNextCheckpoint =
+              (act.id === 1 && isAct0ClearedWaiting) ||
+              (act.id === 2 && Boolean(run.act2CheckpointUnlocked));
             return (
               <div
                 key={act.id}
@@ -181,12 +194,18 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                 <div className="pt-1 text-[10px] font-semibold">
                   {isCompleted ? (
                     <span className="text-emerald-300 flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" /> Concluído · Checkpoint Ato 2
+                      <CheckCircle2 className="w-3 h-3" /> Concluído
                     </span>
                   ) : isCurrent ? (
-                    <span className="text-amber-300">Em Andamento · Nó {Math.min(7, currentNodeIndex)}/7</span>
+                    <span className="text-amber-300">
+                      Em Andamento · Nó {Math.min(totalNodes, currentNodeIndex)}/{totalNodes}
+                    </span>
+                  ) : isNextCheckpoint && act.id === 1 ? (
+                    <span className="text-emerald-300">Liberado · Pronto para Avançar</span>
                   ) : isNextCheckpoint ? (
                     <span className="text-sky-300">Checkpoint Gravado · Próxima Expansão</span>
+                  ) : act.playableNow ? (
+                    <span className="text-amber-200/80">Desbloqueia ao vencer o Ato 0</span>
                   ) : (
                     <span className="text-[#7e7262]">Previsto na Campanha</span>
                   )}
@@ -207,19 +226,21 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
         </div>
       )}
 
-      {/* Ponto 0 — Base de Prontera Preparation Banner */}
+      {/* Ponto 0 — Base Preparation Banner */}
       {isAtBasePonto0 && (
         <div className="rounded-xl border border-amber-400/50 bg-[#1c150f] p-4 space-y-3">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="space-y-1">
               <div className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
                 <MapPin className="w-4 h-4" />
-                Ponto 0 · Base de Prontera (Preparação antes da Marcha)
+                {currentAct === 1
+                  ? 'Ponto 0 · Posto de Payon (Preparação antes do Ato 1)'
+                  : 'Ponto 0 · Base de Prontera (Preparação antes do Ato 0)'}
               </div>
               <p className="text-xs text-[#d6cbb8]">
                 O <span className="text-amber-200 font-semibold">Baú Espiritual</span> ({chestCount} itens) e a{' '}
                 <span className="text-amber-200 font-semibold">Herança da Geração Anterior</span> ({pendingLegacyCount} itens) estão abertos agora.
-                Ao partir para o Ato 1, o Checkpoint Inicial será salvo e o Baú Espiritual permanecerá selado até derrotar o Chefe do Ato 1.
+                Ao partir para o Ato {currentAct}, o Checkpoint Inicial será salvo e o Baú Espiritual permanecerá selado até derrotar o MVP do Ato {currentAct}.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -237,7 +258,7 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[#4a3723] bg-[#241b13] px-3 py-2 text-xs font-semibold text-[#e6dac6] hover:bg-[#312519] transition whitespace-nowrap"
               >
                 <Hammer className="w-3.5 h-3.5 text-amber-300" />
-                Ferreiro (+{getActRefineCap(1)}) & Mercado
+                Ferreiro (+{getActRefineCap(currentAct)}) & Mercado
               </button>
               <button
                 type="button"
@@ -246,9 +267,47 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-[#15100a] hover:bg-amber-400 disabled:opacity-50 transition whitespace-nowrap"
               >
                 <Swords className="w-4 h-4" />
-                Partir para o Ato 1
+                Partir para o Ato {currentAct}
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Act 0 Completed / Unlock Act 1: Payon Banner */}
+      {isAct0ClearedWaiting && (
+        <div className="rounded-xl border border-emerald-500/55 bg-emerald-950/25 p-4 space-y-2.5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                <Crown className="w-4 h-4" />
+                Ato 0 Concluído · Ato 1: Payon (Caverna & Campos) Desbloqueado!
+              </div>
+              <p className="text-xs text-emerald-100/85 mt-1">
+                O MVP de Prontera foi derrotado! O Baú Espiritual foi reaberto para você guardar ou trocar equipamentos antes de marchar rumo aos bosques e cavernas de Payon.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenSpiritualChestTab}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-950/40 px-3 py-2 text-xs font-semibold text-emerald-100 hover:bg-emerald-900/50 transition whitespace-nowrap"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                Baú Espiritual
+              </button>
+              {onAdvanceToAct1Payon && (
+                <button
+                  type="button"
+                  onClick={onAdvanceToAct1Payon}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-[#15100a] hover:bg-amber-400 transition whitespace-nowrap"
+                >
+                  <Swords className="w-4 h-4" />
+                  Avançar para o Ato 1: Payon
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -261,11 +320,11 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
                 <Crown className="w-4 h-4" />
-                Ato 1 Concluído · Checkpoint do Ato 2 (Geffen / Glastheim) Gravado!
+                Ato 1 (Payon) Concluído · Checkpoint do Ato 2 (Geffen / Glastheim) Gravado!
               </div>
               <p className="text-xs text-emerald-100/85 mt-1">
-                O esquadrão limpou as fronteiras de Prontera e garantiu passagem segura para o oeste de Geffen.
-                O Baú Espiritual foi reaberto na Base para você guardar suas peças de conjunto para as próximas jornadas ou continuar concluindo Contratos Secundários.
+                O esquadrão venceu o MVP de Payon e garantiu passagem para Geffen e Glastheim.
+                O Baú Espiritual foi reaberto na Base para você guardar suas peças de conjunto para as próximas jornadas ou concluir Contratos Secundários.
               </p>
             </div>
             <button
@@ -280,27 +339,29 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
         </div>
       )}
 
-      {/* 7-Node Act 1 Route Progression */}
+      {/* Dynamic Act 0 / Act 1 Route Progression */}
       <div className="rounded-xl border border-[#3f3122] bg-[#17120e] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-sm font-bold text-[#f7f1e3] flex items-center gap-2">
               <Swords className="w-4 h-4 text-amber-400" />
-              Trilha do Ato 1: A Expansão de Prontera (7 Nós)
+              {currentAct === 0
+                ? `Trilha do Ato 0: Prontera — Campos & Esgotos (${totalNodes} Nós)`
+                : `Trilha do Ato 1: Payon — Caverna & Campos (${totalNodes} Nós)`}
             </h3>
             <p className="text-[11px] text-[#a79b89] mt-0.5">
               Rota sorteada:{' '}
               <span className="text-amber-200 font-semibold">
-                {run.act1Route === 'prontera_sewers'
-                  ? 'Esgotos de Prontera (Chefe: Matriarca dos Esgotos)'
-                  : run.act1Route === 'prontera_woods'
-                    ? 'Campos & Bosque de Prontera (Chefe: Salgueiro Ancião)'
-                    : 'A definir na Bifurcação do Nó 2'}
+                {getRouteDisplayLabel(currentAct, run.act1Route ?? null)}
               </span>
-              {' · '}Escala proporcional ativa para <span className="font-mono text-[#f7f1e3]">{healthyDeployedCount}</span> herói(s) escalado(s).
-              {(run.sabotageBossHpPenaltyPct ?? 0) > 0 && (
+              {' · '}Budget procedural calculado para{' '}
+              <span className="font-mono text-[#f7f1e3]">{Math.max(1, healthyDeployedCount)}</span> herói(s) escalado(s).
+              {((run.sabotageBossHpPenaltyPct ?? 0) > 0 || run.sabotageEscortBudgetHalved) && (
                 <span className="text-emerald-300 font-semibold">
-                  {' · '}Sabotagem ativa: Chefe -{run.sabotageBossHpPenaltyPct}% PV e -{run.sabotageEscortReduction ?? 0} escolta!
+                  {' · '}Sabotagem ativa:{' '}
+                  {run.sabotageEscortBudgetHalved
+                    ? `Escolta pela metade (4→2) e -${run.sabotageBossHpPenaltyPct ?? 15}% PV no MVP!`
+                    : `Chefe -${run.sabotageBossHpPenaltyPct}% PV e -${run.sabotageEscortReduction ?? 0} escolta!`}
                 </span>
               )}
             </p>
@@ -308,7 +369,7 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
           {run.inActActive && (
             <div className="text-[11px] font-mono text-amber-200/90 flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5 text-amber-400" />
-              Em Marcha · Baú selado até Nó 7
+              Em Marcha · Baú selado até o MVP (Nó {totalNodes})
             </div>
           )}
         </div>
@@ -317,6 +378,21 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
           {nodes.map((node) => {
             const isCurrent = !isAtBasePonto0 && activeNode?.id === node.id && !node.completed;
             const isLocked = isAtBasePonto0 || (!node.completed && !isCurrent);
+            const resolvedPreview = node.arenaCard
+              ? resolveMissionCardEnemies(
+                  node.arenaCard,
+                  Math.max(1, healthyDeployedCount),
+                  run.seed,
+                  {
+                    bossHpPenaltyPct:
+                      node.kind === 'boss' ? (run.sabotageBossHpPenaltyPct ?? 0) : 0,
+                    bossEscortReduction:
+                      node.kind === 'boss' ? (run.sabotageEscortReduction ?? 0) : 0,
+                    bossEscortBudgetScale:
+                      node.kind === 'boss' && run.sabotageEscortBudgetHalved ? 0.5 : undefined,
+                  },
+                )
+              : null;
 
             return (
               <div
@@ -332,7 +408,8 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
                     <span className="uppercase tracking-wider text-amber-300 font-bold">
-                      Nó {node.index} · {NODE_KIND_LABEL[node.kind] ?? node.kind}
+                      Nó {node.index}
+                      {node.stageCode ? ` · ${node.stageCode}` : ''} · {NODE_KIND_LABEL[node.kind] ?? node.kind}
                     </span>
                     {node.completed ? (
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
@@ -344,10 +421,21 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                   </div>
                   <div className="text-xs font-bold text-[#f7f1e3]">{node.title}</div>
                   <p className="text-[11px] text-[#b7ab98] leading-relaxed">{node.subtitle}</p>
-                  {node.arenaCard && (
-                    <div className="text-[10px] font-mono text-[#9d907d] pt-1">
-                      Ouro base +{node.arenaCard.guaranteedGold} · Bônus +{node.arenaCard.secondaryGoldBonus} ·{' '}
-                      {node.arenaCard.enemies.length} inimigos base
+                  {node.arenaCard && resolvedPreview && (
+                    <div className="text-[10px] font-mono text-[#9d907d] pt-1 space-y-0.5">
+                      <div>
+                        Ouro +{node.arenaCard.guaranteedGold} · Bônus +{node.arenaCard.secondaryGoldBonus} ·{' '}
+                        {resolvedPreview.enemies.length} inimigo(s)
+                      </div>
+                      {resolvedPreview.budgetResult && (
+                        <div className="text-amber-300/90">
+                          Budget {resolvedPreview.budgetResult.spentBudget}/
+                          {resolvedPreview.budgetResult.targetBudget}
+                          {resolvedPreview.budgetResult.bossSubclass ? ' + MVP' : ''} · Base{' '}
+                          {node.arenaCard.budgetRoom?.baseBudget} (H_esp{' '}
+                          {node.arenaCard.budgetRoom?.expectedHeroes})
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -362,7 +450,7 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                         className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-[#15100a] hover:bg-amber-400 transition"
                       >
                         <GitBranch className="w-3.5 h-3.5" />
-                        Sortear Bifurcação de Rota
+                        Sortear Bifurcação 50/50
                       </button>
                     ) : node.kind === 'outpost' ? (
                       <div className="space-y-2">
@@ -393,16 +481,13 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                           onClick={onCompleteOutpost}
                           className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-[#0c1611] hover:bg-emerald-400 transition"
                         >
-                          Descansar (+40% PV / +60% PM) & Avançar
+                          {node.id === 'act1_payon_camp' && !run.act1Route
+                            ? 'Descansar (+40% PV / +60% PM) & Sortear Rota de Payon'
+                            : 'Descansar (+40% PV / +60% PM) & Avançar'}
                         </button>
                       </div>
                     ) : (
                       <div className="space-y-1">
-                        {node.id === 'node_2_bifurcation' && !run.act1Route && (
-                          <div className="text-[10px] font-mono text-amber-200/90 text-center">
-                            Rota aleatória revelada apenas ao iniciar o combate
-                          </div>
-                        )}
                         <button
                           type="button"
                           disabled={healthyDeployedCount === 0}
@@ -410,9 +495,7 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                           className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-[#15100a] hover:bg-amber-400 disabled:opacity-50 transition"
                         >
                           <Swords className="w-3.5 h-3.5" />
-                          {node.id === 'node_2_bifurcation' && !run.act1Route
-                            ? 'Iniciar Combate · Nó 2 (Rota Secreta)'
-                            : `Iniciar Combate · Nó ${node.index}`}
+                          Iniciar Combate · Nó {node.index}
                         </button>
                       </div>
                     )}
@@ -476,38 +559,60 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
         )}
       </div>
 
-      {/* 7 Side Contracts Board */}
+      {/* Side Contracts Board (2 in Act 0 Prontera · 3 in Act 1 Payon) */}
       <div className="rounded-xl border border-[#3f3122] bg-[#17120e] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-sm font-bold text-[#f7f1e3] flex items-center gap-2">
               <ScrollText className="w-4 h-4 text-amber-400" />
-              Quadro de Contratos Secundários (7 Modalidades)
+              {currentAct === 0
+                ? `Contratos Secundários do Ato 0 — Prontera (${contracts.length} Contratos)`
+                : `Contratos Secundários do Ato 1 — Payon (${contracts.length} Contratos Progressivos)`}
             </h3>
             <p className="text-[11px] text-[#a79b89] mt-0.5">
-              Contratos opcionais liberam conforme você avança pelos Nós do Ato 1 — rendendo Fragmentos de Forja, peças de conjunto, enfraquecimento do Chefe e trabalho para reservas.
+              {currentAct === 0
+                ? 'Contratos opcionais liberados na Bifurcação e na Etapa 2 para dominar mochila/tempo e enfraquecer o MVP de Prontera.'
+                : 'Válvulas de escape táticas de Payon: delegue 1 reserva ou resista na encosta, resgate o batedor ou enfrente um Elite de Payon.'}
             </p>
           </div>
           {run.workContract && (
             <div className="text-[11px] font-mono text-sky-200 border border-sky-400/35 bg-sky-950/30 rounded-md px-2.5 py-1 flex items-center gap-1.5">
               <Briefcase className="w-3.5 h-3.5 text-sky-300" />
-              Em Trabalho: {run.workContract.heroLabel.split(',')[0]} (+{run.workContract.expectedGold}g / +{run.workContract.expectedForgeFragments} Frag. no Ato 2)
+              Em Trabalho: {run.workContract.heroLabel.split(',')[0]} · Retorna em{' '}
+              {run.workContract.combatsRemaining ?? 2} combate(s) (+{run.workContract.expectedGold}g / +
+              {run.workContract.expectedForgeFragments} Frag. / 80% XP)
             </div>
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        <div
+          className={`grid grid-cols-1 ${
+            contracts.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-2 lg:grid-cols-3'
+          } gap-3`}
+        >
           {contracts.map((contract) => {
             const unlocked = !isAtBasePonto0 && currentNodeIndex >= contract.unlockedAtNode;
-            const isWork = contract.kind === 'work';
+            const isDualChoice = contract.dualChoiceMode === 'work_or_defense';
+            const isWorkOnly = contract.kind === 'work' && !isDualChoice;
             const minDep = contract.minDeployed ?? 1;
             const maxDep = contract.maxDeployed ?? 6;
             const deployValid = healthyDeployedCount >= minDep && healthyDeployedCount <= maxDep;
+            const contractPreview = contract.arenaCard
+              ? resolveMissionCardEnemies(
+                  contract.arenaCard,
+                  Math.max(1, Math.min(maxDep, healthyDeployedCount)),
+                  run.seed,
+                  {
+                    isArenaContract: contract.kind === 'arena',
+                    isRescueContract: contract.kind === 'rescue',
+                  },
+                )
+              : null;
 
             return (
               <div
                 key={contract.id}
-                className={`rounded-lg border p-3 flex flex-col justify-between gap-2.5 ${
+                className={`rounded-lg border p-3.5 flex flex-col justify-between gap-2.5 ${
                   contract.completed
                     ? 'border-emerald-500/40 bg-emerald-950/15'
                     : unlocked
@@ -515,29 +620,117 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                       : 'border-[#2c231a] bg-[#120e0b] opacity-60'
                 }`}
               >
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
                     <span className="text-amber-300 font-bold uppercase">
-                      {CONTRACT_KIND_LABEL[contract.kind]}
+                      {contract.code ? `${contract.code} · ` : ''}
+                      {isDualChoice
+                        ? 'Trabalho OU Resistência (Escolha Exclusiva)'
+                        : CONTRACT_KIND_LABEL[contract.kind]}
                     </span>
                     {contract.completed ? (
-                      <span className="text-emerald-300 font-bold">Concluído</span>
+                      <span className="text-emerald-300 font-bold">
+                        {contract.chosenDualOption === 'work'
+                          ? 'Concluído (Opção A)'
+                          : contract.chosenDualOption === 'defense'
+                            ? 'Concluído (Opção B)'
+                            : 'Concluído'}
+                      </span>
                     ) : !unlocked ? (
-                      <span className="text-[#857867]">Libera Nó {contract.unlockedAtNode}</span>
+                      <span className="text-[#857867]">
+                        {contract.unlockStageLabel ?? `Libera Nó ${contract.unlockedAtNode}`}
+                      </span>
                     ) : (
                       <span className="text-sky-300">Disponível</span>
                     )}
                   </div>
                   <div className="text-xs font-bold text-[#f7f1e3]">{contract.title}</div>
                   <p className="text-[11px] text-[#b7ab98] leading-snug">{contract.description}</p>
-                  <div className="text-[10px] text-amber-200/90 pt-1">
+                  {contractPreview?.budgetResult && contract.arenaCard?.budgetRoom && (
+                    <div className="text-[10px] font-mono text-amber-300/90 pt-0.5">
+                      Sala {contractPreview.enemies.length} inimigo(s) · Budget{' '}
+                      {contractPreview.budgetResult.spentBudget}/
+                      {contractPreview.budgetResult.targetBudget} (Base{' '}
+                      {contract.arenaCard.budgetRoom.baseBudget}, H_esp{' '}
+                      {contract.arenaCard.budgetRoom.expectedHeroes})
+                    </div>
+                  )}
+                  <div className="text-[10px] text-amber-200/90 pt-0.5">
                     Recompensa: {contract.rewardSummary}
                   </div>
                 </div>
 
+                {contract.completed && isDualChoice && (
+                  <div className="pt-1.5 border-t border-emerald-500/25 text-[10px] text-emerald-300/90">
+                    {contract.chosenDualOption === 'work'
+                      ? 'Opção A (Contrato de Trabalho) escolhida — Opção B (Resistência) encerrada neste Ato.'
+                      : 'Opção B (Última Barricada) vencida — Opção A (Trabalho) encerrada neste Ato.'}
+                  </div>
+                )}
+
                 {!contract.completed && unlocked && (
-                  <div className="pt-1.5 border-t border-[#34281c]">
-                    {isWork ? (
+                  <div className="pt-2 border-t border-[#34281c] space-y-2">
+                    {isDualChoice ? (
+                      <>
+                        {/* Option A — Work Contract (2 Combats, No Combat) */}
+                        <div className="rounded-md border border-sky-500/30 bg-sky-950/20 p-2 space-y-1.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1">
+                            <Briefcase className="w-3 h-3" />
+                            Opção A · Trabalho (Sem Combate · 2 Combates)
+                          </div>
+                          {run.workContract ? (
+                            <div className="text-[10px] text-sky-200">
+                              Um reserva já está em Contrato de Trabalho.
+                            </div>
+                          ) : eligibleWorkers.length === 0 ? (
+                            <div className="text-[10px] text-[#9b8d7a]">
+                              Requer ao menos 2 heróis saudáveis para delegar 1 reserva.
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                value={effectiveWorkerId}
+                                onChange={(e) => setSelectedWorkerId(e.target.value)}
+                                className="flex-1 min-w-0 rounded-md border border-[#4a3723] bg-[#120e0b] px-2 py-1 text-[11px] text-[#f7f1e3]"
+                              >
+                                {eligibleWorkers.map((h) => (
+                                  <option key={h.draftId} value={h.draftId}>
+                                    {h.label.split(',')[0]} (Nv {h.level ?? 1})
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!effectiveWorkerId}
+                                onClick={() =>
+                                  effectiveWorkerId && onDispatchWorkContract(effectiveWorkerId)
+                                }
+                                className="rounded-md bg-sky-500 px-2.5 py-1 text-[11px] font-bold text-[#0b151c] hover:bg-sky-400 whitespace-nowrap cursor-pointer"
+                              >
+                                Enviar Reserva
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Option B — Defense "Última Barricada" (5 Rounds) */}
+                        <div className="rounded-md border border-amber-500/30 bg-amber-950/20 p-2 space-y-1.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1">
+                            <Shield className="w-3 h-3" />
+                            Opção B · Resistência “Última Barricada” (5 Rodadas)
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!deployValid}
+                            onClick={() => onStartSideContract(contract.id)}
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-40 transition cursor-pointer"
+                          >
+                            <Swords className="w-3.5 h-3.5" />
+                            Iniciar Defesa (Bloqueia Opção A)
+                          </button>
+                        </div>
+                      </>
+                    ) : isWorkOnly ? (
                       run.workContract ? (
                         <div className="text-[11px] text-sky-300 font-semibold">
                           Reserva já despachado para este Ato.
@@ -562,7 +755,9 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                           <button
                             type="button"
                             disabled={!effectiveWorkerId}
-                            onClick={() => effectiveWorkerId && onDispatchWorkContract(effectiveWorkerId)}
+                            onClick={() =>
+                              effectiveWorkerId && onDispatchWorkContract(effectiveWorkerId)
+                            }
                             className="rounded-md bg-sky-500 px-2.5 py-1.5 text-[11px] font-bold text-[#0b151c] hover:bg-sky-400 whitespace-nowrap"
                           >
                             Despachar
@@ -573,14 +768,15 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                       <div className="space-y-1">
                         {!deployValid && (
                           <div className="text-[10px] text-rose-300">
-                            Exige {minDep === maxDep ? minDep : `${minDep}–${maxDep}`} herói(s) escalado(s) (atual: {healthyDeployedCount}).
+                            Exige {minDep === maxDep ? minDep : `${minDep}–${maxDep}`} herói(s)
+                            escalado(s) (atual: {healthyDeployedCount}).
                           </div>
                         )}
                         <button
                           type="button"
                           disabled={!deployValid}
                           onClick={() => onStartSideContract(contract.id)}
-                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 transition"
+                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 transition cursor-pointer"
                         >
                           <Swords className="w-3.5 h-3.5" />
                           Aceitar Contrato
@@ -592,94 +788,6 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
               </div>
             );
           })}
-
-          {/* 8th Modalidade: Mini-Ato Relâmpago (2 Etapas) */}
-          {(() => {
-            const mini = run.miniActProgress;
-            const miniUnlocked = Boolean(mini && mini.status !== 'locked');
-            const isBetween = mini?.status === 'between_stages';
-            const isDone = mini?.status === 'completed';
-            const isSewers = (mini?.routeBranch ?? run.act1Route) === 'prontera_sewers';
-            const bossName = isSewers ? 'Executor Esqueleto' : 'Líder Besouro-Chifre';
-
-            return (
-              <div
-                className={`rounded-lg border p-3 flex flex-col justify-between gap-2.5 ${
-                  isDone
-                    ? 'border-emerald-500/40 bg-emerald-950/15'
-                    : isBetween
-                      ? 'border-amber-400/75 bg-[#23190f] shadow-lg shadow-amber-950/30'
-                      : miniUnlocked
-                        ? 'border-amber-500/50 bg-[#1b1510]'
-                        : 'border-[#2c231a] bg-[#120e0b] opacity-60'
-                }`}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
-                    <span className="text-amber-300 font-bold uppercase">
-                      Mini-Ato · 2 Etapas Rápidas
-                    </span>
-                    {isDone ? (
-                      <span className="text-emerald-300 font-bold">Concluído</span>
-                    ) : isBetween ? (
-                      <span className="text-amber-300 font-bold">Etapa 1/2 Concluída</span>
-                    ) : miniUnlocked ? (
-                      <span className="text-sky-300">Disponível</span>
-                    ) : (
-                      <span className="text-[#857867]">Libera Nó 6</span>
-                    )}
-                  </div>
-                  <div className="text-xs font-bold text-[#f7f1e3]">
-                    Expedição Relâmpago: {bossName}
-                  </div>
-                  <p className="text-[11px] text-[#b7ab98] leading-snug">
-                    {isBetween
-                      ? `Vanguarda vencida (+${mini?.stage1GoldEarned ?? 0}g / +${mini?.stage1FragmentsEarned ?? 0} Frag.). Recupere fôlego e decida: enfrentar ${bossName} agora ou encerrar guardando o espólio.`
-                      : 'Etapa 1: combate curto de vanguarda (3–4 min) → recuperação 30% PV / 60% PM → escolha enfrentar o Mini-Chefe rápido (Etapa 2) ou encerrar.'}
-                  </p>
-                  <div className="text-[10px] text-amber-200/90 pt-1">
-                    Recompensa Etapa 2: Peça Rara de Conjunto garantida + 3 Fragmentos + XP bônus
-                  </div>
-                </div>
-
-                {miniUnlocked && !isDone && (
-                  <div className="pt-1.5 border-t border-[#34281c] space-y-1.5">
-                    {isBetween ? (
-                      <div className="flex flex-col gap-1.5">
-                        <button
-                          type="button"
-                          disabled={healthyDeployedCount === 0 || !onStartMiniActStage}
-                          onClick={() => onStartMiniActStage?.(2)}
-                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-amber-500 px-3 py-1.5 text-xs font-bold text-[#15100a] hover:bg-amber-400 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
-                        >
-                          <Crown className="w-3.5 h-3.5" />
-                          Enfrentar Mini-Chefe · Etapa 2
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!onAbortMiniAct}
-                          onClick={() => onAbortMiniAct?.()}
-                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-950/35 px-3 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/45 transition cursor-pointer whitespace-nowrap"
-                        >
-                          Encerrar e Guardar Espólio
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={healthyDeployedCount === 0 || !onStartMiniActStage}
-                        onClick={() => onStartMiniActStage?.(1)}
-                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
-                      >
-                        <Swords className="w-3.5 h-3.5" />
-                        Iniciar Mini-Ato · Etapa 1
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
         </div>
       </div>
 
@@ -795,7 +903,7 @@ export const SpiritualChestPanel: React.FC<SpiritualChestPanelProps> = ({
           </div>
           <p className="text-xs text-[#c7bca9]">
             {locked
-              ? 'Você já partiu em marcha pelo Ato 1. O Baú Espiritual reabrirá automaticamente ao derrotar o Chefe do Nó 7 (Checkpoint do Ato 2) ou ao rebobinar para o Ponto 0.'
+              ? `Você já partiu em marcha pelo Ato ${run.currentAct ?? 0}. O Baú Espiritual reabrirá automaticamente ao derrotar o MVP do Ato atual ou ao rebobinar para o Ponto 0.`
               : 'Transfira peças de conjunto entre gerações de aventureiros! Itens guardados no Baú Espiritual permanecem seguros entre todas as runs.'}
           </p>
         </div>

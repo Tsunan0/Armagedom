@@ -59,6 +59,8 @@ interface ActionDockProps {
     chosenElement?: 'Fogo' | 'Água' | 'Vento' | 'Terra',
   ) => void;
   onSelectAction: (mode: SelectedActionMode) => void;
+  canLiberateCaptive?: boolean;
+  onLiberateCaptive?: () => void;
   onEndTurn: () => void;
 }
 
@@ -90,6 +92,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   consumableCounts,
   onUseConsumableSelf,
   onSelectAction,
+  canLiberateCaptive = false,
+  onLiberateCaptive,
   onEndTurn,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -772,6 +776,22 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                     >
                       <FlaskConical className="w-3.5 h-3.5 text-emerald-300" />
                       Itens ({totalConsumablesCount})
+                    </button>
+                  )}
+
+                  {/* Libertar Batedor (1 PA — Resgate 1.2) */}
+                  {canLiberateCaptive && onLiberateCaptive && (
+                    <button
+                      type="button"
+                      disabled={isAnimating}
+                      onClick={() => {
+                        setOpenMenu(null);
+                        onLiberateCaptive();
+                      }}
+                      className="flex items-center gap-1.5 rounded-lg border border-emerald-400 bg-emerald-600/35 px-3 py-1.5 text-xs font-bold text-emerald-100 hover:bg-emerald-500/45 disabled:opacity-40 transition cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Shield className="w-3.5 h-3.5 text-emerald-300" />
+                      Libertar Batedor (1 PA)
                     </button>
                   )}
 

@@ -7,6 +7,7 @@ import {
   getEffectiveSkillRange,
   getEffectiveSpeed,
   getSkillPreview,
+  isUnitProtectedByMagicNullifyZone,
 } from './combatEngine';
 import { getElementMultiplier } from './elements';
 import { AMULETS } from './equipment';
@@ -54,6 +55,7 @@ export type AiStep =
     }
   | { type: 'move'; x: number; z: number }
   | { type: 'consumable'; item: ConsumableId; targetId?: string }
+  | { type: 'liberate_captive' }
   | { type: 'retreat_contract' }
   | { type: 'end_turn' };
 
@@ -559,6 +561,7 @@ function canEnemyActOrMoveNextTurn(
   }
   if (
     enemy.status.stunnedTurns > 0 ||
+    (enemy.status.asleepTurns ?? 0) > 0 ||
     enemy.status.paralyzedTurns > 0 ||
     enemy.status.petrifiedTurns > 0
   ) {
@@ -719,6 +722,20 @@ const NON_OFFENSIVE_SELF_IDS = new Set([
   'fabre_protective_cocoon',
   'thief_bug_increase_agi',
   'female_bug_brood_frenzy',
+  'hode_stealth',
+  'frilldora_stealth',
+  'stapo_block',
+  'selvagem_increase_agi',
+  'dokebi_increase_agi',
+  'encouracado_block',
+  'horong_teleport',
+  'senhora_orc_increase_agi',
+  'nove_caldas_teleport',
+  'gato_nove_caudas_teleport',
+  'flor_do_luar_sacred_shield',
+  'angeling_blessing',
+  'angeling_summon_porings',
+  'deviling_summon_poporing',
 ]);
 
 interface PersonaTacticalContext {
@@ -746,6 +763,8 @@ function unitHasIncapacitatingDebuff(u: CombatUnit): boolean {
     u.status.sandBlindTurns > 0 ||
     u.status.poisonTurns > 0 ||
     u.status.stunnedTurns > 0 ||
+    (u.status.asleepTurns ?? 0) > 0 ||
+    (u.status.silencedTurns ?? 0) > 0 ||
     u.status.paralyzedTurns > 0 ||
     u.status.rootedTurns > 0 ||
     u.status.slowedTurns > 0 ||
@@ -778,6 +797,7 @@ function buildPersonaContext(
     const enemyReach = Math.max(3, getEffectiveSpeed(e) + Math.max(1, e.weaponRange));
     const isIncapacitated =
       e.status.stunnedTurns > 0 ||
+      (e.status.asleepTurns ?? 0) > 0 ||
       e.status.paralyzedTurns > 0 ||
       e.status.petrifiedTurns > 0 ||
       e.aiProfile === 'static_incubator';
@@ -1128,7 +1148,11 @@ export function decideNextAiStep(
       const rescueTargets =
         captiveAdjTargets.length > 0 ? captiveAdjTargets : [{ x: captive.x, z: captive.z }];
 
-      // 3. Immediate liberation: if hero can step adjacent to captive right now (or via Sprint this turn), do it immediately!
+      // 3. Immediate liberation: if already adjacent with >= 1 PA, spend 1 PA to liberate the captive!
+      if (gridDistance(aiUnit, captive) <= 1 && aiUnit.pa >= 1) {
+        return { type: 'liberate_captive' };
+      }
+      // Otherwise if hero can step adjacent to captive right now (or via Sprint this turn), do it immediately!
       if (gridDistance(aiUnit, captive) > 1) {
         if (availMove > 0) {
           const reachable = computeReachableTiles(
@@ -1747,7 +1771,18 @@ export function decideNextAiStep(
     return { type: 'end_turn' };
   }
 
-  const focusEnemies = taunter ? [taunter] : (rescueOverrideEnemies ?? allEnemies);
+  const sabotageUnitOverride =
+    aiUnit.team === 'blue' &&
+    !aiUnit.isMonster &&
+    !aiUnit.isEscortNpc &&
+    !taunter &&
+    state.contractRuntime?.kind === 'sabotage' &&
+    state.contractRuntime.sabotageUnitMode
+      ? allEnemies.filter((e) => e.isSabotageTarget)
+      : [];
+  const focusEnemies = taunter
+    ? [taunter]
+    : rescueOverrideEnemies ?? (sabotageUnitOverride.length > 0 ? sabotageUnitOverride : allEnemies);
   const pCtx = buildPersonaContext(aiUnit, focusEnemies, allies, persona);
   const personaDef = persona ? AI_PERSONAS[persona] : undefined;
 
@@ -2053,10 +2088,12 @@ export function decideNextAiStep(
   if (aiUnit.team === 'red' && !taunter && state.contractRuntime) {
     const basicSkill = getUnitSkillById(aiUnit, 'basic_attack', inRunMode);
 
+    const isExtractionLooter =
+      aiUnit.monsterSubclass === 'metaling' || aiUnit.monsterSubclass === 'besouro_ladrao';
     if (
       state.contractRuntime.kind === 'extraction' &&
       state.contractRuntime.cargoNodes &&
-      minEnemyDist > 1
+      (isExtractionLooter || minEnemyDist > 1)
     ) {
       const intactCargo = state.contractRuntime.cargoNodes.filter(
         (n) => !n.collected && !n.destroyed,
@@ -2237,9 +2274,84 @@ export function decideNextAiStep(
 
       const isEmergencySelfBuff =
         Boolean(s.gunslingerPanicFlee && minEnemyDist <= 2) ||
-        Boolean((s.vigorRdBonus || s.magicShieldRdBonus) && lowHpSelf);
+        Boolean(
+          (s.vigorRdBonus || s.magicShieldRdBonus || s.blockRdBonus || s.reflectMeleePct) &&
+            lowHpSelf,
+        ) ||
+        Boolean(s.summonSubclasses && s.summonSubclasses.length > 0) ||
+        Boolean(s.summonRandomPool && s.summonRandomPool.length > 0) ||
+        s.placesMagicNullifyZoneRadius !== undefined;
       if (s.paCost >= 1 && immediateCanKill && !isEmergencySelfBuff) continue;
 
+      if (s.summonRandomPool && s.summonRandomPool.length > 0) {
+        if (minEnemyDist <= 8) {
+          return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
+        }
+      }
+      if (s.summonSubclasses && s.summonSubclasses.length > 0) {
+        const activeSummons = state.units.filter(
+          (u) => u.alive && u.summonedByUnitId === aiUnit.id,
+        ).length;
+        const canSummonMore =
+          s.maxActiveSummons !== undefined
+            ? activeSummons < s.maxActiveSummons
+            : activeSummons === 0;
+        if (canSummonMore && minEnemyDist <= 8) {
+          return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
+        }
+      }
+      if (s.blessingRadius !== undefined) {
+        const hasLiveMinion = state.units.some(
+          (u) => u.alive && u.summonedByUnitId === aiUnit.id,
+        );
+        const canSummonFirst =
+          !hasLiveMinion &&
+          skills.some(
+            (sk) =>
+              ((sk.summonSubclasses && sk.summonSubclasses.length > 0) ||
+                (sk.summonRandomPool && sk.summonRandomPool.length > 0)) &&
+              sk.paCost <= aiUnit.pa &&
+              (aiUnit.cooldowns[sk.id] ?? 0) === 0 &&
+              getSkillPreview(state, aiUnit, sk, aiUnit.x, aiUnit.z, options).valid,
+          );
+        if (!canSummonFirst && minEnemyDist <= 7) {
+          const unbuffedInRadius = allies.filter(
+            (a) => gridDistance(aiUnit, a) <= s.blessingRadius! && a.status.blessingTurns === 0,
+          );
+          if (
+            unbuffedInRadius.length >= 2 ||
+            (aiUnit.status.blessingTurns === 0 && unbuffedInRadius.length >= 1)
+          ) {
+            return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
+          }
+        }
+      }
+      if (
+        s.placesMagicNullifyZoneRadius !== undefined &&
+        !isUnitProtectedByMagicNullifyZone(state.grid, aiUnit) &&
+        minEnemyDist <= 6
+      ) {
+        const hasMagicThreat = focusEnemies.some(
+          (e) =>
+            e.profession === 'mage' ||
+            e.profession === 'acolyte' ||
+            getUnitSkillsForCombatUnit(e, inRunMode).some((ek) => ek.damageKind === 'magic'),
+        );
+        if (hasMagicThreat || aiUnit.hp / Math.max(1, aiUnit.maxHp) < 0.72) {
+          return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
+        }
+      }
+      if (s.reflectMeleePct && (aiUnit.status.meleeReflectTurns ?? 0) === 0 && minEnemyDist <= 4) {
+        return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
+      }
+      if (
+        s.blockRdBonus &&
+        (aiUnit.status.blockRdTurns ?? 0) === 0 &&
+        minEnemyDist <= 4 &&
+        (lowHpSelf || minEnemyDist <= 2)
+      ) {
+        return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
+      }
       if (s.concentrateBonus && aiUnit.status.concentrateTurns === 0) {
         return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
       }
@@ -2256,6 +2368,15 @@ export function decideNextAiStep(
         return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
       }
       if (s.gunslingerPanicFlee && aiUnit.status.gunslingerPanicTurns === 0 && minEnemyDist <= 2) {
+        return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
+      }
+      if (
+        s.appliesHiddenTurns &&
+        (s.stealthAmbushDcBonus || s.stealthAmbushDmgPct) &&
+        aiUnit.status.hiddenTurns === 0 &&
+        (aiUnit.status.stealthAmbushTurns ?? 0) === 0 &&
+        minEnemyDist <= 5
+      ) {
         return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
       }
       if (s.agiUpBonus && aiUnit.status.agiUpTurns === 0 && minEnemyDist > 1) {
@@ -2559,6 +2680,55 @@ export function decideNextAiStep(
     return immediateAct.step;
   }
 
+  // 3b. Flanking & Evasive Teleport (Horong, Nove Caldas, Gato de Nove Caudas):
+  // Teleport if surrounded (when teleportWhenSurrounded is set) or when no enemy is adjacent
+  // and a fragile backline target sits behind a closer frontline unit within teleport reach.
+  const adjacentEnemyCountNow = focusEnemies.filter((e) => gridDistance(aiUnit, e) <= 1).length;
+  const teleportSkill = skills.find(
+    (s) =>
+      s.targetType === 'dash_tile' &&
+      s.isTeleportTile &&
+      (minEnemyDist > 1 || (Boolean(s.teleportWhenSurrounded) && adjacentEnemyCountNow >= 2)) &&
+      canAiAffordSkillGold(s, options) &&
+      (aiUnit.cooldowns[s.id] ?? 0) === 0 &&
+      s.paCost <= aiUnit.pa &&
+      getEffectiveSkillPmCost(aiUnit, s, inRunMode) <= aiUnit.pm,
+  );
+  if (teleportSkill && focusEnemies.length > 0) {
+    const isEscapingSurround =
+      Boolean(teleportSkill.teleportWhenSurrounded) && adjacentEnemyCountNow >= 2;
+    const rankedFragile = [...focusEnemies].sort(
+      (a, b) =>
+        a.hp + a.physicalRd * 4 + a.magicRd * 3 - (b.hp + b.physicalRd * 4 + b.magicRd * 3),
+    );
+    const mostFragile = rankedFragile[0];
+    const distToFragile = gridDistance(aiUnit, mostFragile);
+    if (isEscapingSurround || distToFragile > minEnemyDist || availMove <= 0) {
+      const flankSpot = findBestFlankTeleportTile(
+        state,
+        aiUnit,
+        teleportSkill,
+        focusEnemies,
+        options,
+      );
+      if (
+        flankSpot &&
+        (isEscapingSurround
+          ? focusEnemies.filter(
+              (e) => Math.abs(flankSpot.coord.x - e.x) + Math.abs(flankSpot.coord.z - e.z) <= 1,
+            ).length <= 1
+          : flankSpot.adjacentToFragile || (availMove <= 0 && flankSpot.score >= 52))
+      ) {
+        return {
+          type: 'skill',
+          skillId: teleportSkill.id,
+          tx: flankSpot.coord.x,
+          tz: flankSpot.coord.z,
+        };
+      }
+    }
+  }
+
   // 4. Move toward tactical goal (0 PA)
   if (availMove > 0) {
     const bestMove = findBestMoveDestination(
@@ -2576,7 +2746,25 @@ export function decideNextAiStep(
     }
   }
 
-  // 4b. Use offensive dash (Corrida & Salto) to close distance if still out of melee range
+  // 4b. Use teleport or offensive dash (Corrida & Salto) to close distance / flank if still out of melee range
+  if (teleportSkill && focusEnemies.length > 0) {
+    const flankSpot = findBestFlankTeleportTile(
+      state,
+      aiUnit,
+      teleportSkill,
+      focusEnemies,
+      options,
+    );
+    if (flankSpot && flankSpot.score >= 52) {
+      return {
+        type: 'skill',
+        skillId: teleportSkill.id,
+        tx: flankSpot.coord.x,
+        tz: flankSpot.coord.z,
+      };
+    }
+  }
+
   // Baluarte Protetor ALSO uses dash when no fragile ally is currently threatened!
   const bulwarkFreeToPursue =
     persona === 'protective_bulwark' && (!pCtx.hasActiveThreatToFragile || !pCtx.fragileAlly);
@@ -2885,7 +3073,14 @@ function findBestAction(
       const teammates = allies.filter((a) => a.id !== aiUnit.id);
 
       if (skill.healBase && !skill.cleanseNegativeCount) {
-        if (hpRatio > healThreshold && !hasDebuff) continue;
+        if (skill.aiHealSelfBelowPct !== undefined || skill.aiHealAllyBelowPct !== undefined) {
+          const customThresh = isSelf
+            ? (skill.aiHealSelfBelowPct ?? 0.3)
+            : (skill.aiHealAllyBelowPct ?? 0.6);
+          if (hpRatio >= customThresh) continue;
+        } else if (hpRatio > healThreshold && !hasDebuff) {
+          continue;
+        }
       } else if (skill.cleanseNegativeCount && !skill.healBase) {
         if (!hasDebuff) continue;
       } else if (skill.blessingStatBonus) {
@@ -2914,6 +3109,9 @@ function findBestAction(
       let score = 26;
       if (skill.healBase) {
         score = missing * 3.1 + (hpRatio < 0.45 ? 42 : 16) + (hasDebuff ? 12 : 0) + bossPriority;
+        if (skill.aiHealSelfBelowPct !== undefined || skill.aiHealAllyBelowPct !== undefined) {
+          score += isSelf ? 140 : 105;
+        }
         if (persona === 'pure_medic') {
           score += hpRatio < 0.5 ? 165 : 55;
         } else if (persona === 'combat_supporter') {
@@ -2985,7 +3183,13 @@ function findBestAction(
       const baseEstDmg = prev.expectedDamageAvg ?? 22;
       const sampleMult = Math.max(0.25, prev.elementMultiplier || 1);
       const ccBonus =
-        skill.appliesStatus === 'stunned' || skill.appliesStatus === 'paralyzed' ? 16 : 6;
+        skill.appliesStatus === 'stunned' ||
+        skill.appliesStatus === 'asleep' ||
+        skill.appliesStatus === 'paralyzed'
+          ? 16
+          : skill.appliesStatus === 'silenced'
+            ? 12
+            : 6;
       const hasCc = Boolean(skill.appliesStatus || skill.stunChancePct || skill.pushDistance);
       let score = 0;
       for (const he of hitEnemies) {
@@ -2993,7 +3197,9 @@ function findBestAction(
         const scaledDmg = (baseEstDmg / sampleMult) * m;
         score += scaledDmg * 2.5 + ccBonus + getElementalScoreAdjustment(m, hasCc) * 0.65;
       }
-      if (persona === 'area_bombardier') {
+      if (skill.selfDestructHpPct !== undefined) {
+        score += 220 + hitEnemies.length * 80;
+      } else if (persona === 'area_bombardier') {
         score += hitEnemies.length >= 2 ? hitEnemies.length * 52 : -45;
       } else if (persona === 'bold_assaulter' && hitEnemies.length >= 2) {
         score += hitEnemies.length * 24;
@@ -3030,8 +3236,10 @@ function findBestAction(
           const evalOpts = candElem ? { ...options, chosenElement: candElem } : options;
           const prev = getSkillPreview(state, aiUnit, skill, x, z, evalOpts);
           if (!prev.valid || !prev.aoeTiles) continue;
-          const hitEnemies = enemies.filter((e) =>
-            prev.aoeTiles!.some((c) => unitOccupiesTile(e, c.x, c.z)),
+          const hitEnemies = enemies.filter(
+            (e) =>
+              prev.aoeTiles!.some((c) => unitOccupiesTile(e, c.x, c.z)) &&
+              !(skill.damageKind === 'magic' && isUnitProtectedByMagicNullifyZone(state.grid, e)),
           );
           const hitAllies = allies.filter((a) =>
             prev.aoeTiles!.some((c) => unitOccupiesTile(a, c.x, c.z)),
@@ -3414,11 +3622,53 @@ function findBestAction(
         const elemMatchup = evaluateElementMatchup(atkElem, enemy, state.weather, aiUnit);
         const elemAdjust = getElementalScoreAdjustment(elemMatchup, hasCc);
         const swoopBonus = skill.passThroughBehindTiles || skill.chargeLineMaxRange ? 14 : 0;
+        const isCasterOrHealer =
+          enemy.profession === 'mage' ||
+          enemy.profession === 'acolyte' ||
+          enemy.monsterSubclass === 'skeleton_necromante';
+        const enemyAlreadyIncap =
+          enemy.status.stunnedTurns > 0 ||
+          (enemy.status.asleepTurns ?? 0) > 0 ||
+          enemy.status.paralyzedTurns > 0;
         const specialDebuffBonus =
           (skill.appliesRotTurns && (enemy.status.rotTurns ?? 0) === 0 ? 12 : 0) +
           (skill.tempPhysicalRdDebuff && (enemy.status.corrodedRdTurns ?? 0) === 0 ? 10 : 0) +
           (skill.drainPmOnHit && enemy.pm > 0 ? 10 : 0) +
-          (skill.cleaveFront3 ? 12 : 0);
+          (skill.cleaveFront3 ? 12 : 0) +
+          (skill.appliesStatus === 'asleep'
+            ? enemyAlreadyIncap
+              ? -12
+              : 24
+            : 0) +
+          (skill.appliesStatus === 'silenced'
+            ? (enemy.status.silencedTurns ?? 0) > 0
+              ? -10
+              : isCasterOrHealer
+                ? 28
+                : 16
+            : 0) +
+          (skill.appliesStatus === 'blind'
+            ? enemy.status.blindTurns > 0
+              ? -14
+              : 16 +
+                (skill.aiPreferLowRdOrRanged
+                  ? (enemy.isRangedWeapon ||
+                    enemy.weaponRange >= 3 ||
+                    enemy.profession === 'archer' ||
+                    enemy.profession === 'gunslinger'
+                      ? 26
+                      : 0) +
+                    (enemy.physicalRd <=
+                    Math.min(...enemies.map((en) => en.physicalRd)) + 1
+                      ? 20
+                      : 0)
+                  : 0)
+            : 0) +
+          (aiUnit.monsterSubclass === 'deviling' &&
+          skill.isBasicAttack &&
+          enemy.physicalRd <= Math.min(...enemies.map((en) => en.physicalRd)) + 1
+            ? 12
+            : 0);
 
         // Persona-specific target priority, skill preference & PM economy modifiers
         let personaBonus = 0;
@@ -3484,7 +3734,10 @@ function findBestAction(
             (a) => a.id !== aiUnit.id && gridDistance(a, enemy) <= 1,
           );
           const enemyDisabled =
-            enemy.status.prone || enemy.status.stunnedTurns > 0 || enemy.status.paralyzedTurns > 0;
+            enemy.status.prone ||
+            enemy.status.stunnedTurns > 0 ||
+            (enemy.status.asleepTurns ?? 0) > 0 ||
+            enemy.status.paralyzedTurns > 0;
           if (enemyIsolated || enemyBusyWithAlly || enemyDisabled) personaBonus += 30;
           const wantsPoison =
             skill.appliesStatus === 'poisoned' && enemy.status.poisonTurns === 0 && enemy.hp > avgDmg;
@@ -3513,6 +3766,8 @@ function findBestAction(
           if (
             skill.appliesStatus === 'slowed' ||
             skill.appliesStatus === 'rooted' ||
+            skill.appliesStatus === 'asleep' ||
+            skill.appliesStatus === 'silenced' ||
             skill.freezeOrSlowSplit ||
             skill.proneBaseChancePct ||
             skill.stunChancePct
@@ -3648,6 +3903,83 @@ function findBestApproachDashTile(
     }
   }
   return bestCoord;
+}
+
+function findBestFlankTeleportTile(
+  state: GameState,
+  aiUnit: CombatUnit,
+  skill: SkillDefinition,
+  enemies: CombatUnit[],
+  options?: SkillExecutionOptions,
+): { coord: GridCoord; adjacentToFragile: boolean; score: number } | null {
+  if (enemies.length === 0) return null;
+  const mapW = state.mapWidth ?? state.grid[0]?.length ?? state.mapSize;
+  const mapH = state.mapHeight ?? state.grid.length ?? state.mapSize;
+  const maxRange = skill.dashRange ?? getEffectiveSkillRange(aiUnit, skill);
+
+  const rankedByFragility = [...enemies].sort(
+    (a, b) =>
+      a.hp + a.physicalRd * 4 + a.magicRd * 3 - (b.hp + b.physicalRd * 4 + b.magicRd * 3),
+  );
+  const fragileTarget = rankedByFragility[0];
+  const curDistToFragile = gridDistance(aiUnit, fragileTarget);
+
+  let best: { coord: GridCoord; adjacentToFragile: boolean; score: number } | null = null;
+
+  for (let z = 0; z < mapH; z++) {
+    for (let x = 0; x < mapW; x++) {
+      const distFromSelf = Math.abs(x - aiUnit.x) + Math.abs(z - aiUnit.z);
+      if (distFromSelf < 1 || distFromSelf > maxRange) continue;
+      if ((state.grid[z][x].fireTurns ?? 0) > 0 && !aiUnit.canFly) continue;
+      const prev = getSkillPreview(state, aiUnit, skill, x, z, options);
+      if (!prev.valid) continue;
+
+      const dFragile = Math.abs(x - fragileTarget.x) + Math.abs(z - fragileTarget.z);
+      const adjacentToFragile = dFragile === 1;
+
+      let score = 0;
+      if (adjacentToFragile) {
+        score += 220;
+        const hypotheticalSelf = { ...aiUnit, x, z };
+        if (isFlankingTarget(hypotheticalSelf, fragileTarget, state.units)) {
+          score += 95;
+        }
+        const origDx = aiUnit.x - fragileTarget.x;
+        const origDz = aiUnit.z - fragileTarget.z;
+        const newDx = x - fragileTarget.x;
+        const newDz = z - fragileTarget.z;
+        if (origDx * newDx + origDz * newDz < 0) {
+          score += 55;
+        }
+        const adjacentEnemies = enemies.filter(
+          (e) => Math.abs(x - e.x) + Math.abs(z - e.z) === 1,
+        ).length;
+        score -= Math.max(0, adjacentEnemies - 1) * 18;
+      } else {
+        const closestAdjEnemy = rankedByFragility.find(
+          (e) => Math.abs(x - e.x) + Math.abs(z - e.z) === 1,
+        );
+        if (closestAdjEnemy) {
+          const rankIdx = rankedByFragility.indexOf(closestAdjEnemy);
+          score += Math.max(95, 165 - rankIdx * 25);
+          const hypotheticalSelf = { ...aiUnit, x, z };
+          if (isFlankingTarget(hypotheticalSelf, closestAdjEnemy, state.units)) {
+            score += 60;
+          }
+        } else if (dFragile < curDistToFragile) {
+          score += (curDistToFragile - dFragile) * 26;
+        } else {
+          continue;
+        }
+      }
+
+      if (!best || score > best.score) {
+        best = { coord: { x, z }, adjacentToFragile, score };
+      }
+    }
+  }
+
+  return best;
 }
 
 function findBestEscapeDashTile(
@@ -4106,6 +4438,13 @@ function findBestMoveDestination(
 
     if (tileHere.terrainEffect === 'ice' && !aiUnit.canFly && !aiUnit.canWalkOnWater) {
       score -= 8;
+    }
+
+    if (aiUnit.monsterSubclass === 'angeling') {
+      const nearbyAllies = allies.filter(
+        (a) => a.id !== aiUnit.id && gridDistance(candidateAt, a) <= 4,
+      ).length;
+      score += Math.min(28, nearbyAllies * 14);
     }
 
     let canHitSomeone = false;
