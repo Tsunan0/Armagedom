@@ -5,6 +5,8 @@ import {
   ChevronUp,
   FlaskConical,
   Footprints,
+  Pause,
+  Play,
   Shield,
   SkipForward,
   Sparkles,
@@ -39,6 +41,9 @@ interface ActionDockProps {
   selectedAction: SelectedActionMode;
   isAnimating: boolean;
   isAutoCombat?: boolean;
+  autoPersonaName?: string;
+  isCombatPaused?: boolean;
+  onResumeCombat?: () => void;
   inRunMode?: boolean;
   runGold?: number;
   taunterName?: string;
@@ -70,6 +75,9 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   selectedAction,
   isAnimating,
   isAutoCombat = false,
+  autoPersonaName,
+  isCombatPaused = false,
+  onResumeCombat,
   inRunMode = false,
   runGold = 0,
   taunterName,
@@ -99,10 +107,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   // Split maneuvers vs profession/monster skills
   const maneuverSkills = allSkills.filter((sk) => {
     if (sk.category !== 'maneuver') return false;
-    if (sk.isCrouchAction && (activeUnit.status.crouching || activeUnit.status.prone)) {
-      return false;
-    }
-    if (sk.isStandUpAction && !activeUnit.status.crouching && !activeUnit.status.prone) {
+    if (sk.isStandUpAction && !activeUnit.status.prone) {
       return false;
     }
     return true;
@@ -117,7 +122,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     isPlayerTurn &&
     !isAnimating &&
     availMove > 0 &&
-    !activeUnit.status.crouching &&
     !activeUnit.status.prone &&
     activeUnit.status.hiddenTurns <= 0;
 
@@ -154,15 +158,12 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     if (cd > 0) return { ok: false, reason: `Recarga (${cd}t)` };
 
     // Posture checks
-    if (activeUnit.status.crouching && !sk.isStandUpAction) {
-      return { ok: false, reason: 'Agachado: use Levantar primeiro' };
-    }
     if (activeUnit.status.prone && !sk.isStandUpAction) {
       return { ok: false, reason: 'Caído: use Levantar primeiro' };
     }
 
     // Stand up check: uses raw turn movement availability (freeMoveAvailable/moveTilesLeft)
-    // so crouching or rooted units are NEVER locked out of standing up!
+    // so prone or rooted units are NEVER locked out of standing up!
     const hasMoveActionLeft = activeUnit.freeMoveAvailable || activeUnit.moveTilesLeft > 0;
     if (sk.isStandUpAction && !hasMoveActionLeft) {
       return { ok: false, reason: 'Sem movimento restante neste turno' };
@@ -178,6 +179,23 @@ export const ActionDock: React.FC<ActionDockProps> = ({
         return { ok: false, reason: 'PA insuficiente' };
       }
       return { ok: true };
+    }
+
+    // Correr (grantsFullMove) checks
+    if (sk.grantsFullMove) {
+      if (activeUnit.usedSprintThisTurn) {
+        return { ok: false, reason: 'Limite: Correr só pode ser usado 1 vez por turno' };
+      }
+      if (
+        activeUnit.status.rootedTurns > 0 ||
+        activeUnit.status.paralyzedTurns > 0 ||
+        activeUnit.status.petrifiedTurns > 0
+      ) {
+        return { ok: false, reason: 'Imobilizado: não pode correr' };
+      }
+      if (getAvailableMoveTiles(activeUnit) > 0) {
+        return { ok: false, reason: 'Use seu movimento livre antes de Correr' };
+      }
     }
 
     // Prepare (Reaction) checks
@@ -199,7 +217,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     if (taunterName && !sk.isStandUpAction && !sk.isReloadAction) {
       const isAdvanceSprint = Boolean(sk.grantsFullMove || sk.grantsMoveTiles);
       const isNonOffensive =
-        sk.isCrouchAction ||
         Boolean(sk.appliesHiddenTurns) ||
         sk.isAssistManeuver ||
         sk.targetType === 'self_or_ally' ||
@@ -233,9 +250,9 @@ export const ActionDock: React.FC<ActionDockProps> = ({
       }
     }
 
-    // Fear blocks 2 PA
+    // Fear blocks 2+ PA skills
     if (activeUnit.status.fearedTurns > 0 && sk.paCost >= 2) {
-      return { ok: false, reason: 'Amedrontado bloqueia 2 PA' };
+      return { ok: false, reason: 'Amedrontado bloqueia habilidades de 2+ PA' };
     }
 
     if (activeUnit.pa < sk.paCost) return { ok: false, reason: 'PA insuficiente' };
@@ -268,17 +285,15 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     ? taunterName.replace(' (Azul)', '').replace(' (Vermelho)', '')
     : null;
 
-  const postureAlert = activeUnit.status.crouching
-    ? 'Agachado'
-    : activeUnit.status.prone
-      ? 'Caído'
-      : cleanTaunterName
-        ? `Provocado: ${cleanTaunterName}`
-        : activeUnit.status.hiddenTurns > 0
-          ? 'Oculto'
-          : activeUnit.needsReload
-            ? 'Recarregar!'
-            : null;
+  const postureAlert = activeUnit.status.prone
+    ? 'Caído'
+    : cleanTaunterName
+      ? `Provocado: ${cleanTaunterName}`
+      : activeUnit.status.hiddenTurns > 0
+        ? 'Oculto'
+        : activeUnit.needsReload
+          ? 'Recarregar!'
+          : null;
 
   const toggleMenu = (menu: 'maneuvers' | 'skills' | 'items') => {
     setOpenMenu((prev) => (prev === menu ? null : menu));
@@ -331,8 +346,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                   const isSel =
                     selectedAction?.type === 'skill' && selectedAction.skillId === sk.id;
                   const isUrgent =
-                    (sk.isStandUpAction &&
-                      (activeUnit.status.crouching || activeUnit.status.prone)) ||
+                    (sk.isStandUpAction && activeUnit.status.prone) ||
                     (sk.isReloadAction && activeUnit.needsReload);
 
                   return (
@@ -507,7 +521,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                   const blocked =
                     Boolean(cleanTaunterName) ||
                     activeUnit.pa < 1 ||
-                    activeUnit.status.crouching ||
                     activeUnit.status.prone;
 
                   const accentBorder =
@@ -776,11 +789,31 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                     Encerrar Turno
                   </button>
                 </>
+              ) : isCombatPaused ? (
+                <div className="flex items-center gap-2.5 text-xs font-semibold text-amber-200 whitespace-nowrap shrink-0 px-2">
+                  <Pause className="w-4 h-4 shrink-0 text-amber-300" />
+                  <span>
+                    Combate pausado ·{' '}
+                    {activeUnit.name.replace(' (Azul)', '').replace(' (Vermelho)', '')}
+                  </span>
+                  {onResumeCombat && (
+                    <button
+                      type="button"
+                      onClick={onResumeCombat}
+                      className="flex items-center gap-1 rounded-md border border-amber-400/70 bg-amber-500/25 px-2.5 py-1 text-xs font-bold text-amber-100 hover:bg-amber-500/35 transition cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Play className="w-3 h-3 text-amber-300" />
+                      Retomar
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="flex items-center gap-2 text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0 px-2">
                   <Bot className="w-4 h-4 shrink-0" />
                   {isAutoCombat
-                    ? `IA comandando ${activeUnit.team === 'blue' ? 'Companhia Azul' : 'Hoste Vermelha'}...`
+                    ? autoPersonaName
+                      ? `IA (${autoPersonaName}) comandando ${activeUnit.name}...`
+                      : `IA comandando ${activeUnit.name}...`
                     : 'Turno do Adversário...'}
                 </div>
               )}

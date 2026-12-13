@@ -1,6 +1,13 @@
 import * as THREE from 'three';
-import { ARMORS, MAIN_HAND_WEAPONS, OFF_HAND_ITEMS } from '../game/equipment';
-import { MonsterSubclassId, ProfessionId, Team, UnitClassId, UnitLoadout } from '../game/types';
+import {
+  ElementType,
+  MonsterSubclassId,
+  ProfessionId,
+  Team,
+  UnitClassId,
+  UnitLoadout,
+} from '../game/types';
+import { buildHeroTokenFigure } from './heroModels';
 import { ProceduralTextures } from './textures';
 
 /**
@@ -3191,6 +3198,7 @@ export function buildUnitTokenMesh(
   monsterSubclass?: MonsterSubclassId,
   profession?: ProfessionId,
   loadout?: UnitLoadout,
+  tempImbueElement?: ElementType,
 ): THREE.Group {
   const root = new THREE.Group();
 
@@ -3199,50 +3207,99 @@ export function buildUnitTokenMesh(
 
   // Ground contact shadow plane
   const shadowPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.95, 0.95),
+    new THREE.PlaneGeometry(1.02, 1.02),
     new THREE.MeshBasicMaterial({
       map: textures.contactShadow,
       transparent: true,
       depthWrite: false,
-      opacity: 0.55,
+      opacity: 0.58,
     }),
   );
   shadowPlane.rotation.x = -Math.PI / 2;
   shadowPlane.position.y = 0.015;
   root.add(shadowPlane);
 
-  // Weighted chamfered token pedestal via LatheGeometry
+  // Sculpted tabletop miniature pedestal via LatheGeometry (dark bronze/obsidian stepped plinth)
   const basePts = [
     new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.39, 0.0),
-    new THREE.Vector2(0.39, 0.05),
-    new THREE.Vector2(0.34, 0.12),
-    new THREE.Vector2(0.31, 0.14),
-    new THREE.Vector2(0.0, 0.14),
+    new THREE.Vector2(0.41, 0.0),
+    new THREE.Vector2(0.41, 0.032),
+    new THREE.Vector2(0.385, 0.048),
+    new THREE.Vector2(0.352, 0.072),
+    new THREE.Vector2(0.362, 0.102),
+    new THREE.Vector2(0.335, 0.132),
+    new THREE.Vector2(0.312, 0.142),
+    new THREE.Vector2(0.0, 0.142),
   ];
-  const baseGeo = new THREE.LatheGeometry(basePts, 24);
+  const baseGeo = new THREE.LatheGeometry(basePts, 28);
   const baseMat = new THREE.MeshStandardMaterial({
     color: 0x1c1917,
-    roughness: 0.45,
-    metalness: 0.6,
+    roughness: 0.42,
+    metalness: 0.68,
   });
   const baseMesh = new THREE.Mesh(baseGeo, baseMat);
   baseMesh.castShadow = true;
   baseMesh.receiveShadow = true;
   root.add(baseMesh);
 
-  // Team identity glowing ring embedded on pedestal
+  // Matte carved stone inlay disc on top of pedestal (roughness contrast vs metallic plinth)
+  const topInlayMat = new THREE.MeshStandardMaterial({
+    map: textures.floorDark,
+    color: team === 'blue' ? 0x94a3b8 : 0xa8a29e,
+    roughness: 0.86,
+    metalness: 0.06,
+  });
+  const topInlay = new THREE.Mesh(new THREE.CylinderGeometry(0.298, 0.298, 0.008, 24), topInlayMat);
+  topInlay.position.y = 0.142;
+  topInlay.receiveShadow = true;
+  root.add(topInlay);
+
+  // Sculpted upper aged-bronze bevel ring framing the miniature's feet
+  const bronzeTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xb48a54,
+    roughness: 0.3,
+    metalness: 0.82,
+  });
+  const topBevelRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.316, 0.014, 8, 28),
+    bronzeTrimMat,
+  );
+  topBevelRing.rotation.x = Math.PI / 2;
+  topBevelRing.position.y = 0.138;
+  root.add(topBevelRing);
+
+  // Team identity glowing ring embedded in pedestal groove
   const rimMat = new THREE.MeshStandardMaterial({
     color: teamColor,
     emissive: teamEmissive,
-    emissiveIntensity: 0.75,
-    roughness: 0.25,
-    metalness: 0.4,
+    emissiveIntensity: 0.82,
+    roughness: 0.22,
+    metalness: 0.45,
   });
-  const rimMesh = new THREE.Mesh(new THREE.TorusGeometry(0.355, 0.028, 10, 28), rimMat);
+  const rimMesh = new THREE.Mesh(new THREE.TorusGeometry(0.366, 0.024, 10, 32), rimMat);
   rimMesh.rotation.x = Math.PI / 2;
-  rimMesh.position.y = 0.07;
+  rimMesh.position.y = 0.072;
   root.add(rimMesh);
+
+  // Forward-facing directional chevron (+Z) on pedestal rim for unmistakable facing readout
+  const chevronGroup = new THREE.Group();
+  chevronGroup.position.set(0, 0.065, 0.39);
+  const chevronHousing = new THREE.Mesh(
+    new THREE.ConeGeometry(0.068, 0.105, 4),
+    bronzeTrimMat,
+  );
+  chevronHousing.rotation.x = Math.PI / 2;
+  chevronHousing.rotation.z = Math.PI / 4;
+  chevronHousing.scale.set(1.15, 1.0, 0.42);
+  chevronGroup.add(chevronHousing);
+
+  const chevronGlow = new THREE.Mesh(new THREE.ConeGeometry(0.044, 0.088, 4), rimMat);
+  chevronGlow.rotation.x = Math.PI / 2;
+  chevronGlow.rotation.z = Math.PI / 4;
+  chevronGlow.scale.set(1.0, 1.0, 0.46);
+  chevronGlow.position.set(0, 0.012, 0.018);
+  chevronGroup.add(chevronGlow);
+  root.add(chevronGroup);
 
   // Figurine / Silhouette assembly (pivoted on top of pedestal y = 0.14)
   const figureGroup = new THREE.Group();
@@ -3269,493 +3326,16 @@ export function buildUnitTokenMesh(
     roughness: 0.78,
     metalness: 0.08,
   });
-  const armorMat = new THREE.MeshStandardMaterial({
-    color: team === 'blue' ? 0x2563eb : 0xdc2626,
-    roughness: 0.48,
-    metalness: 0.35,
-  });
 
   if (unitClass === 'combatant') {
-    const effProf: ProfessionId = profession ?? 'swordsman';
-    const armorId = loadout?.armor ?? 'riveted_chainmail';
-    const mainHand = loadout?.mainHand ?? 'gladius_militar';
-    const offHand = loadout?.offHand ?? 'none';
-    const armorDef = ARMORS[armorId];
-    const mainDef = MAIN_HAND_WEAPONS[mainHand];
-    const offDef = OFF_HAND_ITEMS[offHand];
-    const armorTier = armorDef?.armorTier ?? 'medium';
-
-    const robeMat = new THREE.MeshStandardMaterial({
-      color:
-        team === 'blue'
-          ? effProf === 'acolyte' || effProf === 'mage'
-            ? 0x4338ca
-            : 0x1d4ed8
-          : effProf === 'acolyte' || effProf === 'mage'
-            ? 0x881337
-            : 0x991b1b,
-      roughness: 0.68,
-      metalness: 0.14,
-    });
-
-    // 1. Torso & Pauldrons based on V2 armorTier
-    if (armorTier === 'mystic') {
-      const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 0.52, 12), robeMat);
-      robe.position.y = 0.26;
-      robe.castShadow = true;
-      figureGroup.add(robe);
-
-      const stole = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.038, 8, 16), goldMat);
-      stole.rotation.x = Math.PI / 2;
-      stole.position.y = 0.48;
-      figureGroup.add(stole);
-    } else if (armorTier === 'light') {
-      const cloak = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.52, 12), robeMat);
-      cloak.position.y = 0.26;
-      cloak.castShadow = true;
-      figureGroup.add(cloak);
-
-      const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.26, 10), leatherMat);
-      chest.position.y = 0.34;
-      figureGroup.add(chest);
-    } else {
-      const isHeavy = armorTier === 'heavy';
-      const torsoMat =
-        armorId === 'iron_plate_armor' || armorId === 'bastion_anti_projectile'
-          ? steelMat
-          : armorId === 'iron_thorns_armor'
-            ? new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.82 })
-            : armorMat;
-      const torso = new THREE.Mesh(
-        new THREE.CylinderGeometry(isHeavy ? 0.19 : 0.16, isHeavy ? 0.23 : 0.2, 0.45, 8),
-        torsoMat,
-      );
-      torso.position.y = 0.225;
-      torso.castShadow = true;
-      figureGroup.add(torso);
-
-      const pauldronMat =
-        armorId === 'bastion_anti_projectile' ? goldMat : isHeavy ? steelMat : leatherMat;
-      for (const sx of [-0.21, 0.21]) {
-        const pauldron = new THREE.Mesh(new THREE.SphereGeometry(isHeavy ? 0.11 : 0.085, 10, 8), pauldronMat);
-        pauldron.position.set(sx, 0.41, 0);
-        pauldron.scale.set(1.1, 0.75, 1.0);
-        pauldron.castShadow = true;
-        figureGroup.add(pauldron);
-      }
-    }
-
-    // 2. Head & Silhouette Headgear by Profession
-    if (effProf === 'mage') {
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 8), steelMat);
-      head.position.y = 0.56;
-      head.castShadow = true;
-      figureGroup.add(head);
-
-      const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.025, 14), robeMat);
-      hatBrim.position.y = 0.63;
-      hatBrim.castShadow = true;
-      figureGroup.add(hatBrim);
-
-      const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.3, 12), robeMat);
-      hatCone.position.set(0, 0.77, -0.02);
-      hatCone.rotation.x = -0.14;
-      hatCone.castShadow = true;
-      figureGroup.add(hatCone);
-    } else if (effProf === 'acolyte') {
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), steelMat);
-      head.position.y = 0.57;
-      head.castShadow = true;
-      figureGroup.add(head);
-
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.018, 8, 20), goldMat);
-      halo.position.set(0, 0.62, -0.1);
-      figureGroup.add(halo);
-    } else if (effProf === 'archer' || effProf === 'gunslinger' || effProf === 'thief') {
-      const hood = new THREE.Mesh(new THREE.ConeGeometry(0.145, 0.25, 10), robeMat);
-      hood.position.y = 0.58;
-      hood.castShadow = true;
-      figureGroup.add(hood);
-    } else if (effProf === 'taekwon') {
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), steelMat);
-      head.position.y = 0.56;
-      head.castShadow = true;
-      figureGroup.add(head);
-
-      const headband = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.02, 6, 16), goldMat);
-      headband.rotation.x = Math.PI / 2;
-      headband.position.y = 0.6;
-      figureGroup.add(headband);
-
-      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, 0.015), goldMat);
-      tail.position.set(0, 0.54, -0.14);
-      tail.rotation.x = 0.45;
-      figureGroup.add(tail);
-    } else if (effProf === 'merchant') {
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), steelMat);
-      head.position.y = 0.56;
-      head.castShadow = true;
-      figureGroup.add(head);
-
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.09, 10), leatherMat);
-      cap.position.y = 0.65;
-      cap.castShadow = true;
-      figureGroup.add(cap);
-
-      const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.04), goldMat);
-      clasp.position.set(0, 0.64, 0.13);
-      figureGroup.add(clasp);
-    } else {
-      const helm = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.13, 0.22, 8), steelMat);
-      helm.position.y = 0.56;
-      helm.castShadow = true;
-      figureGroup.add(helm);
-
-      const crest = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.13, 0.22), goldMat);
-      crest.position.set(0, 0.67, -0.02);
-      figureGroup.add(crest);
-    }
-
-    // Quiver on back if ranged bow/crossbow
-    const mainCat = mainDef?.weaponCategory ?? 'sword_1h';
-    if (mainCat === 'longbow_2h' || mainCat === 'crossbow_1h') {
-      const quiver = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.28, 8), leatherMat);
-      quiver.position.set(-0.08, 0.42, -0.16);
-      quiver.rotation.z = -0.35;
-      figureGroup.add(quiver);
-    }
-
-    // Elemental weapon blade tint when innate element exists
-    const getWeaponMetalMat = (): THREE.Material => {
-      const innate = mainDef?.innateElement;
-      if (innate === 'Fogo') {
-        return new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.55, roughness: 0.28, metalness: 0.72 });
-      }
-      if (innate === 'Água') {
-        return new THREE.MeshStandardMaterial({ color: 0x7dd3fc, emissive: 0x0284c7, emissiveIntensity: 0.48, roughness: 0.22, metalness: 0.65 });
-      }
-      if (innate === 'Terra') {
-        return new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0x92400e, emissiveIntensity: 0.35, roughness: 0.45, metalness: 0.75 });
-      }
-      if (innate === 'Vento') {
-        return new THREE.MeshStandardMaterial({ color: 0x6ee7b7, emissive: 0x059669, emissiveIntensity: 0.45, roughness: 0.25, metalness: 0.7 });
-      }
-      if (innate === 'Sagrado') {
-        return new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xd97706, emissiveIntensity: 0.5, roughness: 0.25, metalness: 0.85 });
-      }
-      if (mainHand === 'crypt_poison_dagger') {
-        return new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x16a34a, emissiveIntensity: 0.45, roughness: 0.25, metalness: 0.75 });
-      }
-      return steelMat;
-    };
-
-    // 3. Main-Hand Weapon Mesh (Right side x = +0.23)
-    const buildMainWeapon = () => {
-      const weaponMat = getWeaponMetalMat();
-      if (mainCat === 'unarmed') {
-        const g = new THREE.Group();
-        const wrapMat = new THREE.MeshStandardMaterial({
-          color: 0xfef3c7,
-          emissive: 0xd97706,
-          emissiveIntensity: 0.28,
-          roughness: 0.65,
-          metalness: 0.1,
-        });
-        for (const sx of [-0.21, 0.21]) {
-          const fist = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), wrapMat);
-          fist.position.set(sx, 0.31, 0.17);
-          fist.castShadow = true;
-          g.add(fist);
-
-          const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.045, 0.08, 8), goldMat);
-          wrist.rotation.x = Math.PI / 2;
-          wrist.position.set(sx, 0.31, 0.11);
-          g.add(wrist);
-        }
-        return g;
-      }
-      if (mainCat === 'dagger_1h') {
-        const g = new THREE.Group();
-        g.position.set(0.22, 0.34, 0.1);
-        g.rotation.x = 0.55;
-        const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.1, 8), goldMat);
-        g.add(hilt);
-        const blade = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.26, 4), weaponMat);
-        blade.position.y = 0.18;
-        blade.castShadow = true;
-        g.add(blade);
-        return g;
-      }
-      if (mainCat === 'sword_2h') {
-        const g = new THREE.Group();
-        g.position.set(0.24, 0.38, 0.06);
-        g.rotation.x = 0.42;
-        g.rotation.z = -0.18;
-        const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.2, 8), leatherMat);
-        g.add(hilt);
-        const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.045), goldMat);
-        guard.position.y = 0.1;
-        g.add(guard);
-        const bladeLen = mainHand === 'barbed_zweihander' ? 0.74 : 0.66;
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.085, bladeLen, 0.025), weaponMat);
-        blade.position.y = 0.11 + bladeLen / 2;
-        blade.castShadow = true;
-        g.add(blade);
-        return g;
-      }
-      if (
-        mainCat === 'axe_1h' ||
-        mainCat === 'axe_2h' ||
-        mainCat === 'mace_1h' ||
-        mainCat === 'hammer_2h'
-      ) {
-        const g = new THREE.Group();
-        g.position.set(0.24, 0.36, 0.08);
-        g.rotation.x = 0.35;
-        const isHeavy2H = mainCat === 'hammer_2h' || mainCat === 'axe_2h';
-        const haft = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.022, 0.022, isHeavy2H ? 0.68 : 0.46, 8),
-          woodMat,
-        );
-        haft.position.y = isHeavy2H ? 0.24 : 0.16;
-        g.add(haft);
-        if (mainCat === 'mace_1h') {
-          const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.085, 0), weaponMat);
-          head.position.y = 0.4;
-          head.castShadow = true;
-          g.add(head);
-        } else if (mainCat === 'hammer_2h') {
-          const hammerHead = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.26), weaponMat);
-          hammerHead.position.y = 0.56;
-          hammerHead.castShadow = true;
-          g.add(hammerHead);
-        } else if (mainCat === 'axe_2h') {
-          const doubleAxe = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.22, 0.3), weaponMat);
-          doubleAxe.position.set(0, 0.52, 0);
-          doubleAxe.castShadow = true;
-          g.add(doubleAxe);
-          const boss = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.08, 8), goldMat);
-          boss.position.y = 0.52;
-          g.add(boss);
-        } else {
-          const axeHead = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.18, 0.18), weaponMat);
-          axeHead.position.set(0, 0.36, 0.07);
-          axeHead.castShadow = true;
-          g.add(axeHead);
-        }
-        return g;
-      }
-      if (mainCat === 'longbow_2h') {
-        const g = new THREE.Group();
-        const bowCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(0.18, 0.12, 0.14),
-          new THREE.Vector3(0.22, 0.38, 0.27),
-          new THREE.Vector3(0.18, 0.64, 0.14),
-        ]);
-        const bowMesh = new THREE.Mesh(
-          new THREE.TubeGeometry(bowCurve, 14, 0.022, 6, false),
-          mainDef?.innateElement === 'Fogo' ? weaponMat : woodMat,
-        );
-        bowMesh.castShadow = true;
-        g.add(bowMesh);
-        const arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.36, 6), weaponMat);
-        arrow.rotation.x = Math.PI / 2;
-        arrow.position.set(0.2, 0.37, 0.24);
-        g.add(arrow);
-        return g;
-      }
-      if (mainCat === 'crossbow_1h') {
-        const g = new THREE.Group();
-        g.position.set(0.2, 0.36, 0.16);
-        const stock = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.055, 0.36), woodMat);
-        g.add(stock);
-        const prod = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.032, 0.04), steelMat);
-        prod.position.z = 0.14;
-        g.add(prod);
-        return g;
-      }
-      if (mainCat === 'pistol_1h') {
-        const g = new THREE.Group();
-        g.position.set(0.22, 0.36, 0.16);
-        const grip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.11, 0.06), woodMat);
-        grip.rotation.x = 0.3;
-        g.add(grip);
-        const barrel1 = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.26, 8), steelMat);
-        barrel1.rotation.x = Math.PI / 2;
-        barrel1.position.set(-0.014, 0.04, 0.12);
-        g.add(barrel1);
-        const barrel2 = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.26, 8), steelMat);
-        barrel2.rotation.x = Math.PI / 2;
-        barrel2.position.set(0.014, 0.04, 0.12);
-        g.add(barrel2);
-        return g;
-      }
-      if (mainCat === 'rifle_2h') {
-        const g = new THREE.Group();
-        g.position.set(0.21, 0.38, 0.12);
-        const stock = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.085, 0.28), woodMat);
-        stock.position.set(0, -0.01, -0.04);
-        g.add(stock);
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.024, 0.58, 8), steelMat);
-        barrel.rotation.x = Math.PI / 2;
-        barrel.position.set(0, 0.03, 0.23);
-        barrel.castShadow = true;
-        g.add(barrel);
-        const sight = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.14, 8), goldMat);
-        sight.rotation.x = Math.PI / 2;
-        sight.position.set(0, 0.065, 0.12);
-        g.add(sight);
-        return g;
-      }
-      if (mainCat === 'wand_1h' || mainCat === 'staff_2h' || mainCat === 'holy_symbol_1h') {
-        const g = new THREE.Group();
-        const isShort = mainCat === 'wand_1h';
-        const isProfane = mainHand === 'profane_symbol';
-        const isSacred = mainHand === 'sacred_relic' || mainHand === 'sacred_staff';
-        const shaftMat = isSacred ? goldMat : isProfane ? steelMat : woodMat;
-        const shaftLen = isShort ? 0.36 : 0.72;
-        const shaft = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.018, 0.024, shaftLen, 8),
-          shaftMat,
-        );
-        shaft.position.set(0.22, isShort ? 0.32 : 0.36, 0.12);
-        shaft.rotation.x = isShort ? 0.45 : 0;
-        shaft.castShadow = true;
-        g.add(shaft);
-
-        const crystalColor = isSacred
-          ? 0xfde047
-          : isProfane
-            ? 0xc084fc
-            : mainHand === 'storm_staff'
-              ? 0x38bdf8
-              : 0xfb923c;
-        const crystalEmissive = isSacred
-          ? 0xd97706
-          : isProfane
-            ? 0x7e22ce
-            : mainHand === 'storm_staff'
-              ? 0x0284c7
-              : 0xea580c;
-        const crystalMat = new THREE.MeshStandardMaterial({
-          color: crystalColor,
-          emissive: crystalEmissive,
-          emissiveIntensity: 1.15,
-          roughness: 0.15,
-          metalness: 0.2,
-        });
-        const orb = new THREE.Mesh(new THREE.OctahedronGeometry(isShort ? 0.055 : 0.082, 0), crystalMat);
-        orb.position.set(0.22, isShort ? 0.49 : 0.76, isShort ? 0.22 : 0.12);
-        orb.name = 'cleric_orb';
-        g.add(orb);
-        return g;
-      }
-
-      // Default 1H Sword (Gladius, Broadsword, Rapier, Sabre, Volcanic, Frost)
-      const swordGroup = new THREE.Group();
-      swordGroup.position.set(0.24, 0.38, 0.08);
-      swordGroup.rotation.x = 0.35;
-      const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.14, 8), goldMat);
-      swordGroup.add(hilt);
-      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.04), goldMat);
-      guard.position.y = 0.07;
-      swordGroup.add(guard);
-      const isRapier = mainHand === 'piercing_rapier';
-      const bladeLen = isRapier ? 0.62 : mainHand === 'trench_broadsword' ? 0.54 : 0.48;
-      const bladeWidth = isRapier ? 0.03 : mainHand === 'trench_broadsword' ? 0.085 : 0.06;
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(bladeWidth, bladeLen, 0.02), weaponMat);
-      blade.position.y = 0.09 + bladeLen / 2;
-      blade.castShadow = true;
-      swordGroup.add(blade);
-      return swordGroup;
-    };
-
-    figureGroup.add(buildMainWeapon());
-
-    // 4. Off-hand Mesh (Left side x = -0.22)
-    if (offDef?.isShield) {
-      const shieldGroup = new THREE.Group();
-      shieldGroup.position.set(-0.22, 0.32, 0.16);
-      shieldGroup.rotation.y = -0.35;
-      if (offHand === 'buckler') {
-        const buckler = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.04, 14), goldMat);
-        buckler.rotation.x = Math.PI / 2;
-        buckler.castShadow = true;
-        shieldGroup.add(buckler);
-      } else if (offHand === 'tower_shield') {
-        const towerBody = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.48, 0.065), steelMat);
-        towerBody.castShadow = true;
-        shieldGroup.add(towerBody);
-        const towerCross = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.46, 0.075), goldMat);
-        shieldGroup.add(towerCross);
-      } else {
-        // silver_mirror_shield: gleaming reflective silver shield
-        const mirrorMat = new THREE.MeshStandardMaterial({
-          color: 0xe2e8f0,
-          emissive: 0x38bdf8,
-          emissiveIntensity: 0.25,
-          roughness: 0.18,
-          metalness: 0.94,
-        });
-        const shieldBody = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.38, 0.055), mirrorMat);
-        shieldBody.castShadow = true;
-        shieldGroup.add(shieldBody);
-        const shieldBoss = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), goldMat);
-        shieldBoss.position.z = 0.04;
-        shieldGroup.add(shieldBoss);
-      }
-      figureGroup.add(shieldGroup);
-    } else if (offHand === 'mystic_tome' || offHand === 'profane_censer') {
-      if (offHand === 'mystic_tome') {
-        const tome = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.05), goldMat);
-        tome.position.set(-0.22, 0.35, 0.14);
-        tome.rotation.set(0.35, 0.4, 0);
-        figureGroup.add(tome);
-      } else {
-        const censerMat = new THREE.MeshStandardMaterial({
-          color: 0xc084fc,
-          emissive: 0x7e22ce,
-          emissiveIntensity: 0.9,
-          roughness: 0.25,
-        });
-        const censer = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), censerMat);
-        censer.position.set(-0.22, 0.3, 0.14);
-        figureGroup.add(censer);
-      }
-    } else if (offHand !== 'none') {
-      // Secondary 1H dual-wield weapon (parrying_dagger / offhand_sword / offhand_axe / offhand_pistol / offhand_wand)
-      const offGroup = new THREE.Group();
-      offGroup.position.set(-0.23, 0.36, 0.1);
-      offGroup.rotation.x = 0.42;
-      if (offHand === 'offhand_pistol') {
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.24, 8), steelMat);
-        barrel.rotation.x = Math.PI / 2;
-        offGroup.add(barrel);
-      } else if (offHand === 'offhand_wand') {
-        const wand = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.32, 6), woodMat);
-        wand.position.y = 0.14;
-        offGroup.add(wand);
-        const tip = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.045, 0),
-          new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 1.0 }),
-        );
-        tip.position.y = 0.31;
-        offGroup.add(tip);
-      } else if (offHand === 'offhand_axe') {
-        const haft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.36, 6), woodMat);
-        haft.position.y = 0.14;
-        offGroup.add(haft);
-        const axe = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.14, 0.14), steelMat);
-        axe.position.set(0, 0.28, 0.05);
-        offGroup.add(axe);
-      } else {
-        const len = offHand === 'offhand_sword' ? 0.4 : 0.24;
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.045, len, 0.018), steelMat);
-        blade.position.y = len / 2 + 0.04;
-        offGroup.add(blade);
-      }
-      figureGroup.add(offGroup);
-    }
+    buildHeroTokenFigure(
+      figureGroup,
+      team,
+      profession,
+      loadout,
+      textures,
+      tempImbueElement,
+    );
   } else if (
     monsterSubclass &&
     buildStage1BestiaryModel(monsterSubclass, figureGroup, steelMat, woodMat)

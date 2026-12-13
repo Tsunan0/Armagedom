@@ -33,6 +33,7 @@ import {
   MAX_DISTRICT_THREAT,
   TOTAL_ACT1_COMBATS,
 } from '../game/act1Data';
+import { AiPersonaId, getDefaultPersonaForUnit } from '../game/aiPersonas';
 import { computeDerivedUnitStats } from '../game/classes';
 import { ELEMENT_META, ELEMENT_ORDER, WEATHER_META } from '../game/elements';
 import {
@@ -75,6 +76,7 @@ import { getUnitSkills } from '../game/monsters';
 import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions';
 import { RACE_DEFINITIONS } from '../game/races';
 import {
+  calculateMercenaryContractPrice,
   getEffectiveMarketPrice,
   getEffectiveSellValueForItem,
 } from '../game/runManager';
@@ -109,7 +111,9 @@ import {
   RunState,
   UnitCustomizationDraft,
 } from '../game/types';
+import { AutoPersonaDropdown } from './AutoPersonaDropdown';
 import { CampaignRoutePanel, SpiritualChestPanel } from './CampaignRoutePanel';
+import { RetireAdventurersModal } from './RetireAdventurersModal';
 import { AptitudeIcon } from './SetupOverlay';
 import { SkillTreePanel } from './SkillTreePanel';
 
@@ -124,6 +128,7 @@ interface Act1HubScreenProps {
   onFinishStageRest: () => void;
   onFinishStageMarket: () => void;
   onToggleDeployHero: (draftId: string) => void;
+  onSetHeroAutoPersona?: (draftId: string, personaId: AiPersonaId | null) => void;
   onEquipItem: (
     draftId: string,
     slot: EquipmentSlotKey,
@@ -136,13 +141,14 @@ interface Act1HubScreenProps {
   onInvestAttribute: (draftId: string, attr: AttributeKey) => void;
   onRespecHero: (draftId: string) => void;
   onUseSkillManual: (draftId: string) => void;
-  onBuyMarketOffer: (offerId: string) => void;
+  onBuyMarketOffer: (offerId: string, mercenaryCombats?: number) => void;
   onSellItem: (uid: number) => void;
   onImbueItem: (uid: number, element: ElementType) => void;
   onRefineItem: (uid: number) => void;
   onToggleMute: () => void;
   onReturnToMenu: () => void;
   onAbandonRun: () => void;
+  onRetireAdventurers?: (selectedItemUids: number[]) => void;
   // 4-Act Campaign & Spiritual Chest Callbacks
   onStartAct1March?: () => void;
   onStartCampaignNode?: (nodeId: string) => void;
@@ -369,6 +375,7 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
   onFinishStageRest,
   onFinishStageMarket,
   onToggleDeployHero,
+  onSetHeroAutoPersona,
   onEquipItem,
   onCampRest,
   onCampTrain,
@@ -384,6 +391,7 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
   onToggleMute,
   onReturnToMenu,
   onAbandonRun,
+  onRetireAdventurers,
   onStartAct1March,
   onStartCampaignNode,
   onResolveBifurcation,
@@ -411,6 +419,8 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
   const [chestFilter, setChestFilter] = useState<'all' | GearSlot>('all');
   const [selectedImbueElem, setSelectedImbueElem] = useState<ElementType>('Fogo');
   const [selectedArmorElem, setSelectedArmorElem] = useState<ElementType>('Terra');
+  const [mercenaryDurations, setMercenaryDurations] = useState<Record<string, number>>({});
+  const [showRetireModal, setShowRetireModal] = useState(false);
 
   const isCampaignMode = Boolean(run.campaignMode);
   const actRefineCap = getActRefineCap(run.currentAct ?? 1);
@@ -582,12 +592,12 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
           </button>
 
           <button
-            onClick={onAbandonRun}
-            title="Abandonar Run atual"
-            className="flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/30 px-2.5 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-900/40 transition cursor-pointer whitespace-nowrap shrink-0"
+            onClick={() => (onRetireAdventurers ? setShowRetireModal(true) : onAbandonRun())}
+            title="Aposentar Aventureiros: guardar itens no Baú Espiritual e iniciar nova Run"
+            className="flex items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-950/35 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-900/45 transition cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Trash2 className="w-3.5 h-3.5" />
-            Abandonar
+            <Archive className="w-3.5 h-3.5" />
+            Aposentar Aventureiros
           </button>
         </div>
       </header>
@@ -1259,6 +1269,11 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
                                   · {hero.skillPoints} pt{(hero.skillPoints ?? 0) > 1 ? 's' : ''}
                                 </span>
                               )}
+                              {hero.isTemporaryMercenary && (
+                                <span className="rounded border border-sky-400/50 bg-sky-950/50 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
+                                  MERCENÁRIO · {hero.mercenaryCombatsLeft ?? 1} comb.
+                                </span>
+                              )}
                               {hero.exhausted && (
                                 <span className="rounded border border-rose-500/50 bg-rose-950/50 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
                                   EXAUSTO
@@ -1274,39 +1289,60 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5">
-                          {(hero.exhausted || curHp < derived.maxHp) &&
-                            (run.potions > 0 ||
-                              run.reserveSquad.some(
-                                (h) =>
-                                  getHeroBackpackUsage(h.backpack, run.itemInstances, 0).potionCount > 0,
-                              )) && (
-                            <button
-                              onClick={() => onUsePotionOutside(hero.draftId)}
-                              className="rounded border border-emerald-500/45 bg-emerald-950/35 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/45 transition cursor-pointer whitespace-nowrap shrink-0"
-                            >
-                              Poção (+36 PV)
-                            </button>
-                          )}
-                          {run.workContract?.draftId === hero.draftId ? (
-                            <span className="rounded-md border border-sky-400/50 bg-sky-950/40 px-2.5 py-1 text-[11px] font-bold text-sky-200 whitespace-nowrap shrink-0">
-                              Em Trabalho (Ato {run.workContract.actId})
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => onToggleDeployHero(hero.draftId)}
-                              disabled={
-                                hero.exhausted || (!isDeployed && healthyDeployedCount >= deployCap)
-                              }
-                              className={`rounded-md border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
-                                isDeployed
-                                  ? 'border-sky-400 bg-sky-600/25 text-sky-200 hover:bg-sky-600/35'
-                                  : 'border-[#4a3723] bg-[#211a14] text-[#d6cbb8] hover:border-amber-500/60'
-                              }`}
-                            >
-                              {isDeployed ? 'Escalado (Ativo)' : 'Na Reserva'}
-                            </button>
-                          )}
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1.5">
+                            {(hero.exhausted || curHp < derived.maxHp) &&
+                              (run.potions > 0 ||
+                                run.reserveSquad.some(
+                                  (h) =>
+                                    getHeroBackpackUsage(h.backpack, run.itemInstances, 0).potionCount > 0,
+                                )) && (
+                              <button
+                                onClick={() => onUsePotionOutside(hero.draftId)}
+                                className="rounded border border-emerald-500/45 bg-emerald-950/35 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/45 transition cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                Poção (+36 PV)
+                              </button>
+                            )}
+                            {run.workContract?.draftId === hero.draftId ? (
+                              <span className="rounded-md border border-sky-400/50 bg-sky-950/40 px-2.5 py-1 text-[11px] font-bold text-sky-200 whitespace-nowrap shrink-0">
+                                Em Trabalho (Ato {run.workContract.actId})
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => onToggleDeployHero(hero.draftId)}
+                                disabled={
+                                  hero.exhausted || (!isDeployed && healthyDeployedCount >= deployCap)
+                                }
+                                className={`rounded-md border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
+                                  isDeployed
+                                    ? 'border-sky-400 bg-sky-600/25 text-sky-200 hover:bg-sky-600/35'
+                                    : 'border-[#4a3723] bg-[#211a14] text-[#d6cbb8] hover:border-amber-500/60'
+                                }`}
+                              >
+                                {isDeployed ? 'Escalado (Ativo)' : 'Na Reserva'}
+                              </button>
+                            )}
+                          </div>
+
+                          {isDeployed &&
+                            run.workContract?.draftId !== hero.draftId &&
+                            onSetHeroAutoPersona && (
+                              <AutoPersonaDropdown
+                                heroName={hero.label}
+                                professionName={PROFESSION_DEFINITIONS[profId].name}
+                                selectedPersonaId={hero.defaultAutoPersona ?? null}
+                                recommendedPersonaId={getDefaultPersonaForUnit({
+                                  profession: profId,
+                                  hasShield: derived.hasShield,
+                                })}
+                                subtitle="Predefinição inicial de controle ao entrar em combate."
+                                onSelectPersona={(personaId) =>
+                                  onSetHeroAutoPersona(hero.draftId, personaId)
+                                }
+                                onDisableAuto={() => onSetHeroAutoPersona(hero.draftId, null)}
+                              />
+                            )}
                         </div>
                       </div>
 
@@ -2544,8 +2580,20 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                       {run.marketOffers.map((offer) => {
                         const bought = Boolean(offer.purchased);
-                        const effectivePrice = getEffectiveMarketPrice(run, offer.price);
-                        const canAfford = !bought && run.gold >= effectivePrice;
+                        const isMercenary = offer.kind === 'mercenary';
+                        const mercLvl = offer.mercenaryLevel ?? offer.mercenaryDraft?.level ?? 1;
+                        const defaultDur = offer.mercenaryDefaultCombats ?? 3;
+                        const selectedDur = mercenaryDurations[offer.id] ?? defaultDur;
+                        const rawPrice = isMercenary
+                          ? (() => {
+                              const defaultCalc = calculateMercenaryContractPrice(mercLvl, defaultDur, 1.0);
+                              const discountRatio = defaultCalc > 0 ? offer.price / defaultCalc : 1.0;
+                              return calculateMercenaryContractPrice(mercLvl, selectedDur, discountRatio);
+                            })()
+                          : offer.price;
+                        const effectivePrice = getEffectiveMarketPrice(run, rawPrice);
+                        const rosterFull = isMercenary && run.reserveSquad.length >= 6;
+                        const canAfford = !bought && !rosterFull && run.gold >= effectivePrice;
                         const offerRarity = offer.rarity ?? 'normal';
                         const offerSet = getOfferOrRewardSetDef(offer);
                         return (
@@ -2558,7 +2606,9 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
                                   ? `${RARITY_BORDER_CLASSES[offerRarity]} bg-[#110d0a]`
                                   : offerSet
                                     ? 'border-emerald-600/50 bg-[#110d0a]'
-                                    : 'border-[#3a2b1d] bg-[#110d0a]'
+                                    : isMercenary
+                                      ? 'border-sky-500/45 bg-[#10151b]'
+                                      : 'border-[#3a2b1d] bg-[#110d0a]'
                             }`}
                           >
                             <div className="space-y-1.5">
@@ -2570,7 +2620,7 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
                                       : 'text-[#f7f1e3]'
                                   }`}
                                 >
-                                  {offer.kind === 'mercenary' ? (
+                                  {isMercenary ? (
                                     <UserPlus className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                                   ) : offer.kind === 'potion' ||
                                     offer.kind === 'greater_potion' ||
@@ -2597,6 +2647,39 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
                               <p className="text-[11px] text-[#b7ab98] leading-snug">
                                 {offer.subtitle}
                               </p>
+                              {isMercenary && !bought && (
+                                <div className="space-y-1 pt-1">
+                                  <div className="text-[10px] font-semibold text-sky-200">
+                                    Duração do Contrato (Nv {mercLvl}):
+                                  </div>
+                                  <div className="grid grid-cols-3 gap-1">
+                                    {[2, 3, 5].map((dur) => (
+                                      <button
+                                        key={dur}
+                                        type="button"
+                                        onClick={() =>
+                                          setMercenaryDurations((prev) => ({
+                                            ...prev,
+                                            [offer.id]: dur,
+                                          }))
+                                        }
+                                        className={`rounded border px-2 py-1 text-[10px] font-mono font-bold transition cursor-pointer ${
+                                          selectedDur === dur
+                                            ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                                            : 'border-[#3a2f24] bg-[#16120e] text-[#b7ab98] hover:border-sky-500/45'
+                                        }`}
+                                      >
+                                        {dur} comb.
+                                      </button>
+                                    ))}
+                                  </div>
+                                  {rosterFull && (
+                                    <div className="text-[10px] text-rose-300">
+                                      Companhia cheia (6/6 heróis).
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                               {offerSet && (
                                 <div className="border-l-2 border-emerald-500/60 pl-2 space-y-0.5 text-[10px]">
                                   <div className="font-bold text-emerald-300">
@@ -2619,20 +2702,26 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
                             {bought ? (
                               <div className="flex items-center gap-1 text-[11px] font-bold text-emerald-400">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                Adquirido
+                                {isMercenary ? 'Contratado' : 'Adquirido'}
                               </div>
                             ) : (
                               <button
-                                onClick={() => onBuyMarketOffer(offer.id)}
+                                onClick={() =>
+                                  onBuyMarketOffer(offer.id, isMercenary ? selectedDur : undefined)
+                                }
                                 disabled={!canAfford}
                                 className={`w-full rounded-md px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:cursor-not-allowed ${
                                   canAfford
-                                    ? 'bg-amber-600 text-[#140e09] hover:bg-amber-500'
+                                    ? isMercenary
+                                      ? 'bg-sky-500 text-[#0b151c] hover:bg-sky-400'
+                                      : 'bg-amber-600 text-[#140e09] hover:bg-amber-500'
                                     : 'border border-[#36281b] bg-[#19130e] text-[#8b7d69] opacity-70'
                                 }`}
                               >
                                 <Flame className="w-3 h-3 inline mr-1" />
-                                Comprar ({effectivePrice} Ouro)
+                                {isMercenary
+                                  ? `Contratar ${selectedDur} comb. (${effectivePrice} Ouro)`
+                                  : `Comprar (${effectivePrice} Ouro)`}
                               </button>
                             )}
                           </div>
@@ -2707,6 +2796,18 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
             )}
           </div>
         </div>
+      )}
+      {/* Retire Adventurers & Spiritual Chest Modal (available anytime) */}
+      {showRetireModal && onRetireAdventurers && (
+        <RetireAdventurersModal
+          run={run}
+          currentChestCount={metaProgress.spiritualChest?.length ?? 0}
+          onCancel={() => setShowRetireModal(false)}
+          onConfirmRetire={(selectedUids) => {
+            setShowRetireModal(false);
+            onRetireAdventurers(selectedUids);
+          }}
+        />
       )}
     </div>
   );

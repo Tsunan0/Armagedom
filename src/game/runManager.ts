@@ -92,6 +92,7 @@ import {
   Act1MarketOffer,
   Act1RouteBranch,
   ActCheckpointSnapshot,
+  AiPersonaId,
   AmuletId,
   ArenaMissionCard,
   ArmorId,
@@ -281,14 +282,28 @@ function syncSquadWithReserve(run: RunState): RunState {
       : Math.max(0, (run.oridecon ?? 0) + (run.elunium ?? 0));
 
   const campaignMode = run.campaignMode ?? true;
+  const freshNodesForMigration = buildAct1CampaignNodes(run.seed, run.act1Route ?? null);
   const campaignNodes =
     run.campaignNodes && run.campaignNodes.length > 0
-      ? run.campaignNodes
-      : buildAct1CampaignNodes(run.seed, run.act1Route ?? null);
+      ? run.campaignNodes.map((n) => {
+          if (n.id === 'node_2_bifurcation' && !n.completed && n.kind === 'bifurcation') {
+            const migrated = freshNodesForMigration.find((fn) => fn.id === 'node_2_bifurcation');
+            return migrated ? { ...migrated, completed: false } : n;
+          }
+          return n;
+        })
+      : freshNodesForMigration;
+  const freshContracts = buildAct1SideContracts(run.act1Route ?? null);
   const sideContracts =
     run.sideContracts && run.sideContracts.length > 0
-      ? run.sideContracts
-      : buildAct1SideContracts(run.act1Route ?? null);
+      ? run.sideContracts.map((c) => {
+          if (c.kind === 'rescue' || c.kind === 'arena') {
+            const updated = freshContracts.find((fc) => fc.id === c.id);
+            return updated ? { ...updated, completed: c.completed, failed: c.failed } : c;
+          }
+          return c;
+        })
+      : freshContracts;
 
   return {
     ...run,
@@ -369,10 +384,23 @@ export function getEffectiveSellValueForItem(
   return Math.round(base * (1 + overchargePct / 100));
 }
 
+export function calculateMercenaryContractPrice(
+  level: number,
+  combats: number,
+  tavernDiscountMult = 1.0,
+): number {
+  const safeLevel = Math.max(1, Math.round(level));
+  const safeCombats = Math.max(1, Math.min(6, Math.round(combats)));
+  const perCombat = 18 + (safeLevel - 1) * 7;
+  const durationMult = safeCombats >= 5 ? 0.88 : safeCombats >= 3 ? 0.95 : 1.0;
+  return Math.max(20, Math.round(perCombat * safeCombats * durationMult * tavernDiscountMult));
+}
+
 export function generateAct1MarketOffers(
   meta: MetaProgressState,
   seedHint = 1,
   districtId?: DistrictId,
+  avgHeroLevel = 1,
 ): Act1MarketOffer[] {
   const offers: Act1MarketOffer[] = [];
   const scholarLvl = meta.buildings.scholarGarden ?? 0;
@@ -638,16 +666,28 @@ export function generateAct1MarketOffers(
     quantity: 1,
   });
 
-  // 6. Mercenary Recruit
-  const mercDraft = rollRandomAct1Hero(meta, [], false);
+  // 6. Temporary Mercenary Contract (Merchant ONLY hires temporary mercenaries)
+  const mercLvl = Math.max(1, Math.min(8, Math.round(avgHeroLevel) + (seedHint % 2)));
+  const baseMerc = rollRandomAct1Hero(meta, [], false);
+  const mercDraft: UnitCustomizationDraft = {
+    ...baseMerc,
+    level: mercLvl,
+    xp: HERO_XP_THRESHOLDS[mercLvl] ?? 0,
+    skillPoints: getTotalSkillPointsForLevel(mercLvl),
+    isTemporaryMercenary: true,
+    mercenaryCombatsLeft: 3,
+  };
   const raceName = RACE_DEFINITIONS[mercDraft.race].name;
+  const defaultCombats = 3;
   offers.push({
     id: `mkt_merc_${seedHint}_${mercDraft.draftId}`,
     kind: 'mercenary',
-    title: `Contratar: ${mercDraft.label}`,
-    subtitle: `${raceName} · Nv 1 (1 Pt Hab) · Equipado`,
-    price: Math.round(65 * mercDiscount),
+    title: `Mercenário Temporário: ${mercDraft.label}`,
+    subtitle: `${raceName} · Nv ${mercLvl} (${mercDraft.skillPoints} PH) · Contrato temporário — itens não-originais retornam ao baú ao expirar`,
+    price: calculateMercenaryContractPrice(mercLvl, defaultCombats, mercDiscount),
     mercenaryDraft: mercDraft,
+    mercenaryLevel: mercLvl,
+    mercenaryDefaultCombats: defaultCombats,
   });
 
   return offers;
@@ -988,6 +1028,31 @@ export function toggleDeployHeroInRun(run: RunState, draftId: string): RunState 
   const next = syncSquadWithReserve({
     ...run,
     deployedIds: nextIds,
+  });
+  saveRunState(next);
+  return next;
+}
+
+export function setHeroAutoPersonaInRun(
+  run: RunState,
+  draftId: string,
+  personaId: AiPersonaId | null,
+): RunState {
+  const exists = run.reserveSquad.some((h) => h.draftId === draftId);
+  if (!exists) return run;
+
+  const nextReserve = run.reserveSquad.map((h) =>
+    h.draftId === draftId
+      ? {
+          ...h,
+          defaultAutoPersona: personaId,
+        }
+      : h,
+  );
+
+  const next = syncSquadWithReserve({
+    ...run,
+    reserveSquad: nextReserve,
   });
   saveRunState(next);
   return next;
@@ -1605,11 +1670,28 @@ export function buyMarketOfferInRun(
   run: RunState,
   offerId: string,
   targetDraftId?: string,
+  mercenaryCombats?: number,
 ): RunState {
   const offer = run.marketOffers.find((o) => o.id === offerId);
   if (!offer || offer.purchased) return run;
-  const finalPrice = getEffectiveMarketPrice(run, offer.price);
+
+  const mercDuration =
+    offer.kind === 'mercenary'
+      ? Math.max(1, Math.min(6, Math.round(mercenaryCombats ?? offer.mercenaryDefaultCombats ?? 3)))
+      : 0;
+  const rawBasePrice =
+    offer.kind === 'mercenary'
+      ? (() => {
+          const defaultDur = offer.mercenaryDefaultCombats ?? 3;
+          const mercLvl = offer.mercenaryLevel ?? offer.mercenaryDraft?.level ?? 1;
+          const defaultCalc = calculateMercenaryContractPrice(mercLvl, defaultDur, 1.0);
+          const discountRatio = defaultCalc > 0 ? offer.price / defaultCalc : 1.0;
+          return calculateMercenaryContractPrice(mercLvl, mercDuration, discountRatio);
+        })()
+      : offer.price;
+  const finalPrice = getEffectiveMarketPrice(run, rawBasePrice);
   if (run.gold < finalPrice) return run;
+  if (offer.kind === 'mercenary' && run.reserveSquad.length >= 6) return run;
 
   let itemInstances = [...run.itemInstances];
   let nextItemUid = run.nextItemUid;
@@ -1728,8 +1810,19 @@ export function buyMarketOfferInRun(
       m.loadout.helmet && m.loadout.helmet !== 'none' ? pushInst('helmet', m.loadout.helmet) : null;
     const rgInst = m.loadout.ring !== 'none' ? pushInst('ring', m.loadout.ring) : null;
     const amInst = m.loadout.amulet !== 'none' ? pushInst('amulet', m.loadout.amulet) : null;
+    const originalUids = [
+      mhInst?.uid,
+      ohInst?.uid,
+      arInst?.uid,
+      hmInst?.uid,
+      rgInst?.uid,
+      amInst?.uid,
+    ].filter((uid): uid is number => typeof uid === 'number');
     reserveSquad.push({
       ...m,
+      isTemporaryMercenary: true,
+      mercenaryCombatsLeft: mercDuration,
+      mercenaryOriginalUids: originalUids,
       backpack: [],
       loadout: {
         ...m.loadout,
@@ -1761,6 +1854,11 @@ export function buyMarketOfferInRun(
       : o,
   );
 
+  const hireNotice =
+    offer.kind === 'mercenary' && offer.mercenaryDraft
+      ? `${offer.mercenaryDraft.label} contratado(a) como Mercenário Temporário por ${mercDuration} combate(s)! Ao final, equipamentos não-originais retornam ao baú.`
+      : run.lastContractSummary;
+
   const next = syncSquadWithReserve({
     ...run,
     gold: run.gold - finalPrice,
@@ -1779,6 +1877,7 @@ export function buyMarketOfferInRun(
     reserveSquad,
     deployedIds,
     marketOffers: nextOffers,
+    lastContractSummary: hireNotice,
   });
   saveRunState(next);
   return next;
@@ -1924,15 +2023,14 @@ export function buildAct1MissionContext(
   if (blueDrafts.length === 0) return null;
 
   let upgradesRemaining = (threat >= 4 ? 1 : 0) + (tier >= 3 ? 1 : 0);
-  // Counter-horde variety: deterministically convert ~25% of non-boss arenas into a lean
-  // "Vanguarda Blindada" (2-3 durable Blindado/Colossal enemies, normal damage, larger scale)
+  // Counter-horde variety: rare (~12%) armored vanguard; most rooms strongly favor hordes to populate 4x arenas
   const isArmoredCounterHorde =
     !card.isBossArena &&
     card.enemies.length >= 4 &&
-    ((run.seed + stageIndex * 31 + card.indexInDistrict * 17) % 4 === 0);
+    ((run.seed + stageIndex * 31 + card.indexInDistrict * 17) % 8 === 0);
 
   const sourceEnemies = isArmoredCounterHorde
-    ? card.enemies.slice(0, Math.min(3, Math.max(2, blueDrafts.length)))
+    ? card.enemies.slice(0, 3)
     : card.enemies;
 
   const redDrafts: UnitCustomizationDraft[] = sourceEnemies.map((spec, idx) => {
@@ -1955,9 +2053,9 @@ export function buildAct1MissionContext(
       const d = createDefaultUnitDraft('red', spec.family, `${cleanBaseLabel}${variantTag}`, false);
       d.monsterSubclass = sub;
       d.monsterVariant = variant;
-      d.visualScale = isColossal ? 1.25 : 1.18;
-      // Durable counter-horde: high HP (+68%/+82%) & +2 RD, standard 1.0x damage
-      d.hpScale = Number(Math.max(1.45, hpScale * (isColossal ? 1.82 : 1.68)).toFixed(2));
+      d.footprintSize = 2;
+      // Durable counter-horde: high HP (+65%/+80%) & +2 RD, standard 1.0x damage
+      d.hpScale = Number(Math.max(1.42, hpScale * (isColossal ? 1.8 : 1.65)).toFixed(2));
       d.damageScale = 1.0;
       d.rdBonus = Math.max(2, tierRdBonus + (spec.rdBonus ?? 0) + 2);
       d.dcBonus = Math.max(0, spec.dcBonus ?? 0);
@@ -1966,16 +2064,46 @@ export function buildAct1MissionContext(
       return d;
     }
 
-    const d = createDefaultUnitDraft('red', spec.family, `${spec.label}${eliteSuffix}`, false);
+    const fullLabel = `${spec.label}${eliteSuffix}`;
+    const isEliteLike =
+      Boolean(eliteSuffix) ||
+      /elite|alfa|minichefe|guardi|capit|colossal|blindado/i.test(fullLabel);
+    const d = createDefaultUnitDraft('red', spec.family, fullLabel, false);
     d.monsterSubclass = sub;
-    d.hpScale = Number(Math.max(0.38, hpScale * (spec.hpScale ?? 1)).toFixed(2));
-    d.damageScale = spec.damageScale ?? 1;
+    d.footprintSize = spec.footprintSize ?? (spec.isBoss ? 3 : isEliteLike ? 2 : 1);
+    d.visualScale = spec.visualScale;
+    const hordeBaseHpFactor = spec.isBoss || isEliteLike ? 1.0 : 0.78;
+    const hordeBaseDmgFactor = spec.isBoss || isEliteLike ? 1.0 : 0.84;
+    d.hpScale = Number(Math.max(0.32, hpScale * (spec.hpScale ?? 1) * hordeBaseHpFactor).toFixed(2));
+    d.damageScale = Number(Math.max(0.64, (spec.damageScale ?? 1) * hordeBaseDmgFactor).toFixed(2));
     d.rdBonus = Math.max(0, tierRdBonus + (spec.rdBonus ?? 0));
     d.dcBonus = Math.max(0, spec.dcBonus ?? 0);
     d.isBoss = Boolean(spec.isBoss);
     d.forcedPos = spec.forcedPos;
     return d;
   });
+
+  // Add fixed weaker horde swarm units to fill the 4x arena consistently (independent of party size)
+  const swarmTemplates = card.enemies.filter((e) => !e.isBoss);
+  const swarmAdds = isArmoredCounterHorde ? 2 : card.isBossArena ? 3 : 4;
+  for (let i = 0; i < swarmAdds; i++) {
+    const src = swarmTemplates[i % Math.max(1, swarmTemplates.length)];
+    if (!src) break;
+    const d = createDefaultUnitDraft(
+      'red',
+      src.family,
+      `${src.label.replace(/\s*\d+$/, '')} [Horda ${i + 1}]`,
+      false,
+    );
+    d.monsterSubclass = src.subclass;
+    d.footprintSize = 1;
+    d.hpScale = Number(Math.max(0.3, hpScale * (src.hpScale ?? 1) * 0.4).toFixed(2));
+    d.damageScale = Number(Math.max(0.6, (src.damageScale ?? 1) * 0.7).toFixed(2));
+    d.rdBonus = Math.max(0, tierRdBonus - 1);
+    d.dcBonus = 0;
+    d.isBoss = false;
+    redDrafts.push(d);
+  }
 
   return {
     card,
@@ -2519,6 +2647,25 @@ export function finalizeAct1CombatVictory(
     rewardChoices.push(opt1, opt2, opt3);
   }
 
+  const participatedDraftIds = new Set(
+    run.reserveSquad
+      .filter((d) => blueUnits.some((u) => !u.isEscortNpc && (u.draftId === d.draftId || u.name === d.label)))
+      .map((d) => d.draftId),
+  );
+  const mercResult = processTemporaryMercenariesPostCombat(
+    updatedReserve,
+    nextDeployedIds,
+    nextInstances,
+    participatedDraftIds,
+  );
+  const avgLvlForMarket = Math.max(
+    1,
+    Math.round(
+      mercResult.reserveSquad.reduce((sum, h) => sum + (h.level ?? 1), 0) /
+        Math.max(1, mercResult.reserveSquad.length),
+    ),
+  );
+
   const nextRun = syncSquadWithReserve({
     ...run,
     active: !completedRun,
@@ -2530,7 +2677,7 @@ export function finalizeAct1CombatVictory(
     lastEluniumEarned: eluniumEarned,
     lastRefineResult: null,
     nextItemUid,
-    itemInstances: nextInstances,
+    itemInstances: mercResult.itemInstances,
     campActionAvailable: districtBossCleared ? true : run.campActionAvailable,
     lockedDistrictId: nextLockedDistrictId,
     clearedDistrictsCount: nextClearedCount,
@@ -2539,11 +2686,11 @@ export function finalizeAct1CombatVictory(
     stageMarketUnlocked: false,
     activeEventId: null,
     activeEventResultText: null,
-    reserveSquad: updatedReserve,
-    deployedIds: nextDeployedIds,
+    reserveSquad: mercResult.reserveSquad,
+    deployedIds: mercResult.deployedIds,
     districts: nextDistricts,
     marketOffers: districtBossCleared
-      ? generateAct1MarketOffers(meta, Date.now() % 10000, activeMission.districtId)
+      ? generateAct1MarketOffers(meta, Date.now() % 10000, activeMission.districtId, avgLvlForMarket)
       : run.marketOffers,
     lastXpGains: xpSummaries,
     rewardChoices,
@@ -2551,6 +2698,8 @@ export function finalizeAct1CombatVictory(
     lastSecondaryCompleted: secondaryDone,
     lastSecondaryBonusGold: secondaryGold,
     lastMissionName: card.name,
+    lastContractSummary:
+      mercResult.expiredNotices.length > 0 ? mercResult.expiredNotices.join(' ') : run.lastContractSummary,
     awaitingReward: !completedRun,
     completedRun,
     failedRun: false,
@@ -2560,6 +2709,105 @@ export function finalizeAct1CombatVictory(
 
   saveRunState(nextRun);
   return nextRun;
+}
+
+function isApprenticeOrOriginalItem(
+  inst: OwnedItemInstance,
+  originalUids?: number[],
+): boolean {
+  if (inst.itemId.startsWith('apprentice_')) return true;
+  if (originalUids && originalUids.includes(inst.uid)) return true;
+  return false;
+}
+
+function stripHeroGearOnDeparture(
+  hero: UnitCustomizationDraft,
+  itemInstances: OwnedItemInstance[],
+): { itemInstances: OwnedItemInstance[]; returnedCount: number } {
+  const equippedUids = new Set<number>();
+  const slots: EquipmentSlotKey[] = ['mainHand', 'offHand', 'armor', 'helmet', 'ring', 'amulet'];
+  for (const s of slots) {
+    const uid = getHeroUidForSlot(hero, s);
+    if (typeof uid === 'number') equippedUids.add(uid);
+  }
+  for (const entry of hero.backpack ?? []) {
+    if (entry.kind === 'item' && typeof entry.itemUid === 'number') {
+      equippedUids.add(entry.itemUid);
+    }
+  }
+
+  let returnedCount = 0;
+  const removeUids = new Set<number>();
+  for (const uid of equippedUids) {
+    const inst = itemInstances.find((i) => i.uid === uid);
+    if (!inst) continue;
+    if (isApprenticeOrOriginalItem(inst, hero.mercenaryOriginalUids)) {
+      removeUids.add(uid);
+    } else {
+      // Non-apprentice / non-original items stay in itemInstances unequipped -> returned to run stash!
+      returnedCount += 1;
+    }
+  }
+
+  return {
+    itemInstances: itemInstances.filter((i) => !removeUids.has(i.uid)),
+    returnedCount,
+  };
+}
+
+function processTemporaryMercenariesPostCombat(
+  reserveSquad: UnitCustomizationDraft[],
+  deployedIds: string[],
+  itemInstances: OwnedItemInstance[],
+  participatedDraftIds: Set<string>,
+): {
+  reserveSquad: UnitCustomizationDraft[];
+  deployedIds: string[];
+  itemInstances: OwnedItemInstance[];
+  expiredNotices: string[];
+} {
+  let nextInstances = [...itemInstances];
+  let nextDeployed = [...deployedIds];
+  const nextReserve: UnitCustomizationDraft[] = [];
+  const expiredNotices: string[] = [];
+
+  for (const hero of reserveSquad) {
+    if (!hero.isTemporaryMercenary || !participatedDraftIds.has(hero.draftId)) {
+      nextReserve.push(hero);
+      continue;
+    }
+    const remaining = Math.max(0, (hero.mercenaryCombatsLeft ?? 1) - 1);
+    if (remaining <= 0) {
+      const stripped = stripHeroGearOnDeparture(hero, nextInstances);
+      nextInstances = stripped.itemInstances;
+      nextDeployed = nextDeployed.filter((id) => id !== hero.draftId);
+      const returnNote =
+        stripped.returnedCount > 0
+          ? ` ${stripped.returnedCount} item(ns) não-original(is) retornaram ao baú.`
+          : '';
+      expiredNotices.push(
+        `Contrato temporário de ${hero.label} encerrado.${returnNote}`,
+      );
+    } else {
+      nextReserve.push({
+        ...hero,
+        mercenaryCombatsLeft: remaining,
+      });
+    }
+  }
+
+  // Ensure deployedIds never ends up empty if living heroes exist in camp
+  if (nextDeployed.length === 0 && nextReserve.length > 0) {
+    const candidate = nextReserve.find((h) => !h.exhausted) ?? nextReserve[0];
+    if (candidate) nextDeployed.push(candidate.draftId);
+  }
+
+  return {
+    reserveSquad: nextReserve,
+    deployedIds: nextDeployed,
+    itemInstances: nextInstances,
+    expiredNotices,
+  };
 }
 
 export function finalizeAct1CombatDefeat(run: RunState): RunState {
@@ -2845,6 +3093,27 @@ export function depositRunItemToSpiritualChest(
   });
   saveRunState(nextRun);
   return { run: nextRun, meta: nextMeta };
+}
+
+/**
+ * Retire Adventurers at any time (including after TPK): stores all player-selected items
+ * from the current run directly into the persistent Spiritual Chest and clears the active run
+ * so a brand new Run can begin immediately.
+ */
+export function retireAdventurersWithSpiritualChest(
+  run: RunState,
+  meta: MetaProgressState,
+  selectedItemUids: number[],
+): MetaProgressState {
+  const selectedSet = new Set(selectedItemUids);
+  let nextMeta = meta;
+  for (const inst of run.itemInstances) {
+    if (selectedSet.has(inst.uid)) {
+      nextMeta = storeItemInSpiritualChest(nextMeta, inst);
+    }
+  }
+  saveRunState(null);
+  return nextMeta;
 }
 
 export function claimLegacyItemIntoRun(
@@ -3163,6 +3432,8 @@ export function recruitOutpostHeroInRun(
   candidate: UnitCustomizationDraft,
   cost = 55,
 ): RunState {
+  const node4 = (run.campaignNodes ?? []).find((n) => n.index === 4);
+  if (node4?.recruited) return run;
   if (run.gold < cost) return run;
   if (run.reserveSquad.length >= 6) return run;
 
@@ -3243,6 +3514,12 @@ export function completeAct1Node4Outpost(run: RunState, meta: MetaProgressState)
     };
   });
 
+  const avgLvlOutpost = Math.max(
+    1,
+    Math.round(
+      restedReserve.reduce((s, h) => s + (h.level ?? 1), 0) / Math.max(1, restedReserve.length),
+    ),
+  );
   const next = syncSquadWithReserve({
     ...run,
     currentNodeIndex: Math.max(5, run.currentNodeIndex ?? 5),
@@ -3252,6 +3529,7 @@ export function completeAct1Node4Outpost(run: RunState, meta: MetaProgressState)
       meta,
       (run.seed + 404) % 10000,
       run.act1Route === 'prontera_sewers' ? 'cavern_depths' : 'wind_forest',
+      avgLvlOutpost,
     ),
     lastContractSummary:
       'Posto Avançado concluído: grupo descansou (+40% PV / +60% PM) e liberou Contratos de Escolta, Resgate e Trabalho!',
@@ -3266,7 +3544,7 @@ export function completeAct1Node4Outpost(run: RunState, meta: MetaProgressState)
 export function dispatchHeroOnWorkContract(run: RunState, draftId: string): RunState {
   if (run.workContract) return run;
   const hero = run.reserveSquad.find((h) => h.draftId === draftId);
-  if (!hero) return run;
+  if (!hero || hero.isTemporaryMercenary) return run;
   // Must keep at least 1 other active hero available for combat
   const remainingActive = run.reserveSquad.filter((h) => h.draftId !== draftId && !h.exhausted);
   if (remainingActive.length === 0) return run;
@@ -3425,7 +3703,8 @@ function buildInitialContractRuntime(
       contractId: contract.id,
       kind: 'rescue',
       title: contract.title,
-      objectiveText: 'Alcance o Batedor Cativo (<= 1 casela) para libertá-lo e leve-o à Zona Segura!',
+      objectiveText:
+        'A guarnição só agressiva ao cruzar para a metade inimiga! Liberte o Batedor (≤ 1 casela) e proteja a fuga até a Zona Segura.',
       safeZoneTiles,
       escortTotal: 1,
       escortTotalNpcs: 1,
@@ -3436,12 +3715,18 @@ function buildInitialContractRuntime(
       rescueAlarmTriggered: false,
       canRetreat: true,
       reinforcementWave: 0,
-      reinforcementInterval: 2,
-      nextReinforcementRound: 2,
+      reinforcementInterval: 3,
+      nextReinforcementRound: 3,
       reinforcementsSpawned: 0,
       reinforcementPool: isSewers
-        ? [{ family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Guarda de Alerta' }]
-        : [{ family: 'campos_prontera', subclass: 'yoyo', label: 'Batedor de Alerta' }],
+        ? [
+            { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Patrulha de Alerta' },
+            { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Vigia de Alerta' },
+          ]
+        : [
+            { family: 'campos_prontera', subclass: 'chonchon', label: 'Batedor de Alerta' },
+            { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda de Alerta' },
+          ],
     };
   }
 
@@ -3505,14 +3790,73 @@ function buildRedDraftsFromSpecs(
   return specs.map((spec) => {
     const d = createDefaultUnitDraft('red', spec.family, spec.label, false);
     d.monsterSubclass = spec.subclass;
-    d.hpScale = Number(Math.max(0.4, hpScaleMult * (spec.hpScale ?? 1)).toFixed(2));
+    d.hpScale = Number(Math.max(0.28, hpScaleMult * (spec.hpScale ?? 1)).toFixed(2));
     d.damageScale = spec.damageScale ?? 1;
     d.rdBonus = Math.max(0, spec.rdBonus ?? 0);
     d.dcBonus = Math.max(0, spec.dcBonus ?? 0);
     d.isBoss = Boolean(spec.isBoss);
+    d.footprintSize = spec.footprintSize;
+    d.visualScale = spec.visualScale;
     d.forcedPos = spec.forcedPos;
     return d;
   });
+}
+
+/**
+ * Prepares a campaign node combat, secretly rolling Act 1's route when starting Node 2
+ * so the player only discovers the rolled route (Esgotos vs Campos/Bosque) once combat begins.
+ */
+export function prepareCampaignNodeCombatRun(
+  run: RunState,
+  meta: MetaProgressState,
+  nodeId: string,
+): {
+  run: RunState;
+  ctx: NonNullable<ReturnType<typeof buildCampaignNodeCombatContext>>;
+} | null {
+  let workingRun = syncSquadWithReserve(run);
+
+  if (nodeId === 'node_2_bifurcation' && !workingRun.act1Route) {
+    const chosenRoute: Act1RouteBranch =
+      Math.random() < 0.5 ? 'prontera_woods' : 'prontera_sewers';
+    const prevNodes =
+      workingRun.campaignNodes ?? buildAct1CampaignNodes(workingRun.seed, null);
+    const freshNodes = buildAct1CampaignNodes(workingRun.seed, chosenRoute).map((n) => {
+      const prev = prevNodes.find((p) => p.index === n.index);
+      if (n.index === 2) {
+        return { ...n, completed: false };
+      }
+      return prev ? { ...n, completed: prev.completed, recruited: prev.recruited } : n;
+    });
+    const freshContracts = buildAct1SideContracts(chosenRoute).map((c) => {
+      const prev = (workingRun.sideContracts ?? []).find((p) => p.id === c.id);
+      return prev ? { ...c, completed: prev.completed, failed: prev.failed } : c;
+    });
+    const avgLvl = Math.max(
+      1,
+      Math.round(
+        workingRun.reserveSquad.reduce((s, h) => s + (h.level ?? 1), 0) /
+          Math.max(1, workingRun.reserveSquad.length),
+      ),
+    );
+    workingRun = syncSquadWithReserve({
+      ...workingRun,
+      inActActive: true,
+      act1Route: chosenRoute,
+      campaignNodes: freshNodes,
+      sideContracts: freshContracts,
+      marketOffers: generateAct1MarketOffers(
+        meta,
+        (workingRun.seed + 202) % 10000,
+        chosenRoute === 'prontera_sewers' ? 'cavern_depths' : 'wind_forest',
+        avgLvl,
+      ),
+    });
+  }
+
+  const ctx = buildCampaignNodeCombatContext(workingRun, nodeId);
+  if (!ctx) return null;
+  return { run: workingRun, ctx };
 }
 
 export function buildCampaignNodeCombatContext(
@@ -3562,8 +3906,151 @@ export function buildSideContractCombatContext(
   if (blueDrafts.length < (contract.minDeployed ?? 1)) return null;
   if (contract.maxDeployed && blueDrafts.length > contract.maxDeployed) return null;
 
-  const scaledEnemies = scaleEnemiesProportionally(contract.arenaCard.enemies, blueDrafts.length, {
+  const sanitizedEnemies = contract.arenaCard.enemies.map((e) => {
+    if (e.subclass === 'esqueleto_mago_necrotico' || e.subclass === 'skeleton_necromante') {
+      return {
+        ...e,
+        family: 'esgotos_catacumbas' as const,
+        subclass: contract.kind === 'rescue' ? ('besouro_ladrao' as const) : ('esporo_venenoso' as const),
+        label: contract.kind === 'rescue' ? 'Besouro-Ladrão da Guarita Sul' : 'Esporo Venenoso da Guarita Sul',
+        hpScale: contract.kind === 'rescue' ? 0.85 : e.hpScale,
+        damageScale: contract.kind === 'rescue' ? 0.82 : e.damageScale,
+      };
+    }
+    if (e.subclass === 'skeleton_guardiao' || e.subclass === 'skeleton_combatente') {
+      return {
+        ...e,
+        family: 'esgotos_catacumbas' as const,
+        subclass: 'esqueleto_bestiario' as const,
+        label: 'Esqueleto da Barricada',
+        footprintSize: contract.kind === 'rescue' ? (1 as const) : e.footprintSize,
+        hpScale: contract.kind === 'rescue' ? 0.84 : e.hpScale,
+        damageScale: contract.kind === 'rescue' ? 0.78 : e.damageScale,
+      };
+    }
+    if (e.subclass === 'skeleton_arqueiro') {
+      return {
+        ...e,
+        family: 'esgotos_catacumbas' as const,
+        subclass: 'familiar' as const,
+        label: 'Familiar da Guarita Norte',
+      };
+    }
+    if (e.subclass === 'orc_guardiao') {
+      return {
+        ...e,
+        family: 'floresta_pantano' as const,
+        subclass: contract.kind === 'rescue' ? ('salgueiro' as const) : ('besouro_chifre' as const),
+        label: contract.kind === 'rescue' ? 'Salgueiro da Barricada' : 'Besouro-Chifre da Barricada',
+      };
+    }
+    if (e.subclass === 'goblin_furtivo') {
+      return {
+        ...e,
+        family: 'campos_prontera' as const,
+        subclass: 'mandragora' as const,
+        label: 'Mandrágora da Guarita Norte',
+      };
+    }
+    if (e.subclass === 'goblin_piromaniaco') {
+      return {
+        ...e,
+        family: contract.kind === 'rescue' ? ('floresta_pantano' as const) : ('campos_prontera' as const),
+        subclass: contract.kind === 'rescue' ? ('zangao' as const) : ('creamy' as const),
+        label: contract.kind === 'rescue' ? 'Zangão da Guarita Sul' : 'Creamy da Guarita Sul',
+      };
+    }
+    if (e.subclass === 'lobo_nevasca') {
+      return {
+        ...e,
+        family: contract.kind === 'rescue' ? ('campos_prontera' as const) : ('floresta_pantano' as const),
+        subclass: contract.kind === 'rescue' ? ('rocker' as const) : ('jiboia' as const),
+        label: contract.kind === 'rescue' ? 'Rocker Carcereiro da Cela' : 'Jiboia Carcereira da Cela',
+      };
+    }
+    // Rebalance already-saved overtuned Rescue garrisons from active campaigns
+    if (contract.kind === 'rescue') {
+      if (e.subclass === 'esporo_venenoso') {
+        return {
+          ...e,
+          family: 'esgotos_catacumbas' as const,
+          subclass: 'besouro_ladrao' as const,
+          label: 'Besouro-Ladrão da Guarita Sul',
+          footprintSize: 1 as const,
+          hpScale: 0.85,
+          damageScale: 0.82,
+        };
+      }
+      if (e.subclass === 'zumbi') {
+        return {
+          ...e,
+          family: 'esgotos_catacumbas' as const,
+          subclass: 'besouro_ladrao_femea' as const,
+          label: 'Carcereira da Ninhada',
+          footprintSize: 1 as const,
+          hpScale: 0.9,
+          damageScale: 0.84,
+        };
+      }
+      if (e.subclass === 'esqueleto_bestiario') {
+        return {
+          ...e,
+          footprintSize: 1 as const,
+          hpScale: Math.min(e.hpScale ?? 1, 0.84),
+          damageScale: Math.min(e.damageScale ?? 1, 0.78),
+        };
+      }
+      if (e.subclass === 'besouro_chifre') {
+        return {
+          ...e,
+          family: 'floresta_pantano' as const,
+          subclass: 'salgueiro' as const,
+          label: 'Salgueiro da Barricada',
+          footprintSize: 1 as const,
+          hpScale: 0.86,
+          damageScale: 0.82,
+        };
+      }
+      if (e.subclass === 'yoyo') {
+        return {
+          ...e,
+          family: 'floresta_pantano' as const,
+          subclass: 'sapo_rodda' as const,
+          label: 'Sapo de Rodda do Flanco',
+          footprintSize: 1 as const,
+          hpScale: 0.84,
+          damageScale: 0.82,
+        };
+      }
+      if (e.subclass === 'creamy') {
+        return {
+          ...e,
+          family: 'floresta_pantano' as const,
+          subclass: 'zangao' as const,
+          label: 'Zangão da Guarita Sul',
+          footprintSize: 1 as const,
+          hpScale: 0.82,
+          damageScale: 0.8,
+        };
+      }
+      if (e.subclass === 'jiboia') {
+        return {
+          ...e,
+          family: 'campos_prontera' as const,
+          subclass: 'rocker' as const,
+          label: 'Rocker Carcereiro da Cela',
+          footprintSize: 1 as const,
+          hpScale: 0.9,
+          damageScale: 0.84,
+        };
+      }
+    }
+    return e;
+  });
+
+  const scaledEnemies = scaleEnemiesProportionally(sanitizedEnemies, blueDrafts.length, {
     isArenaContract: contract.kind === 'arena',
+    isRescueContract: contract.kind === 'rescue',
   });
 
   const isSewers = synced.act1Route === 'prontera_sewers';
@@ -3983,7 +4470,7 @@ export function finalizeCampaignCombatOutcome(
 
   let nextInstances = [...run.itemInstances];
   let nextItemUid = run.nextItemUid;
-  const nextDeployedIds = [...run.deployedIds];
+  let nextDeployedIds = [...run.deployedIds];
   let forgeFragmentsEarned =
     node?.kind === 'boss'
       ? 4
@@ -4085,7 +4572,7 @@ export function finalizeCampaignCombatOutcome(
         lastContractSummary = `Escolta parcial (1/2 Emissário salvo): +45 Ouro e +1 Fragmento de Forja.`;
       }
     } else if (contract.kind === 'rescue') {
-      totalGoldEarned = 60 + secondaryGold;
+      totalGoldEarned = 75 + secondaryGold;
       forgeFragmentsEarned = 2;
       const hm = pushInst('helmet', pickRandom(ALL_HELMETS));
       lastContractSummary = `Batedor resgatado com sucesso! +${totalGoldEarned} Ouro, +2 Fragmentos e ${hm ? formatItemInstanceLabel(hm) : 'Equipamento'}!`;
@@ -4222,6 +4709,31 @@ export function finalizeCampaignCombatOutcome(
     ? Math.min(8, Math.max(run.currentNodeIndex ?? 1, node.index + 1))
     : run.currentNodeIndex ?? 1;
 
+  const participatedDraftIds = new Set(participatingEntries.map((p) => p.draftId));
+  const mercResult = processTemporaryMercenariesPostCombat(
+    updatedReserve,
+    nextDeployedIds,
+    nextInstances,
+    participatedDraftIds,
+  );
+  updatedReserve = mercResult.reserveSquad;
+  nextDeployedIds = mercResult.deployedIds;
+  nextInstances = mercResult.itemInstances;
+
+  const summaryParts: string[] = [];
+  if (node?.id === 'node_2_bifurcation') {
+    const routeName =
+      run.act1Route === 'prontera_sewers'
+        ? 'Esgotos de Prontera'
+        : 'Campos & Bosque de Prontera';
+    summaryParts.push(
+      `Nó 2 vencido! Rota revelada: ${routeName}. Contratos de Extração e Sabotagem liberados no Quadro.`,
+    );
+  }
+  if (lastContractSummary) summaryParts.push(lastContractSummary);
+  if (mercResult.expiredNotices.length > 0) summaryParts.push(...mercResult.expiredNotices);
+  const finalSummary = summaryParts.length > 0 ? summaryParts.join(' ') : null;
+
   let nextRun = syncSquadWithReserve({
     ...run,
     active: true,
@@ -4258,7 +4770,7 @@ export function finalizeCampaignCombatOutcome(
     lastSecondaryCompleted: secondaryDone,
     lastSecondaryBonusGold: secondaryGold,
     lastMissionName: card.name,
-    lastContractSummary,
+    lastContractSummary: finalSummary,
     awaitingReward: rewardChoices.length > 0,
     completedRun: false,
     failedRun: false,
@@ -4280,4 +4792,210 @@ export function finalizeCampaignCombatOutcome(
 
   saveRunState(nextRun);
   return nextRun;
+}
+
+/**
+ * Unified combat defeat resolver:
+ * - Heroes who died (0 PV) in a failed battle are lost (their non-apprentice/non-original items return to the stash).
+ * - If ANY living hero remains (survived the combat, waited in camp reserve, or was on Work Contract),
+ *   the Run DOES NOT END and continues from the Hub.
+ * - The Run ONLY ends (TPK) if ALL heroes in the company are dead (0 living heroes remaining).
+ */
+export function finalizeCampaignCombatDefeat(
+  run: RunState,
+  meta: MetaProgressState,
+  blueUnits: CombatUnit[],
+  stats: MatchStats,
+  contractRuntime?: CombatContractRuntime | null,
+  failureReason?: string,
+): { run: RunState; isTpk: boolean } {
+  const target = run.activeCampaignTarget;
+  const contract =
+    target?.kind === 'contract'
+      ? (run.sideContracts ?? []).find((c) => c.id === target.targetId) ?? null
+      : null;
+
+  const sanctuary = getRelicSanctuaryBonuses(meta);
+  const findUnitForDraft = (draft: UnitCustomizationDraft) =>
+    blueUnits.find((u) => !u.isEscortNpc && (u.draftId === draft.draftId || u.name === draft.label));
+
+  const POST_COMBAT_HP_RECOVERY_PCT = 0.3;
+  const POST_COMBAT_PM_RECOVERY_PCT = 0.6;
+
+  let nextInstances = [...run.itemInstances];
+  let nextDeployedIds = [...run.deployedIds];
+  const fallenNames: string[] = [];
+  const participatedSurvivingIds = new Set<string>();
+  const survivingReserve: UnitCustomizationDraft[] = [];
+
+  for (const draft of run.reserveSquad) {
+    const unit = findUnitForDraft(draft);
+    const derived = computeDerivedUnitStats(
+      resolveProfessionId(draft.profession),
+      draft.race,
+      draft.loadout,
+      draft.humanBonusAttrs,
+      draft.baseAttributesOverride,
+      sanctuary,
+      draft.skills,
+      draft.allocatedAttributes,
+    );
+
+    if (!unit) {
+      // Hero stayed in camp reserve or on Work Contract -> survives!
+      if (run.workContract?.draftId === draft.draftId) {
+        survivingReserve.push(draft);
+        continue;
+      }
+      const curHp = draft.startingHp ?? derived.maxHp;
+      const curPm = draft.startingPm ?? derived.maxPm;
+      const recoveredHp = draft.exhausted
+        ? curHp
+        : Math.min(derived.maxHp, curHp + Math.ceil(derived.maxHp * POST_COMBAT_HP_RECOVERY_PCT));
+      const recoveredPm = Math.min(
+        derived.maxPm,
+        curPm + Math.ceil(derived.maxPm * POST_COMBAT_PM_RECOVERY_PCT),
+      );
+      survivingReserve.push({
+        ...draft,
+        startingHp: recoveredHp >= derived.maxHp ? undefined : recoveredHp,
+        startingPm: recoveredPm >= derived.maxPm ? undefined : recoveredPm,
+      });
+      continue;
+    }
+
+    if (!unit.alive) {
+      // Fallen in a defeated battle -> dies permanently; non-apprentice/non-original items return to stash
+      fallenNames.push(draft.label);
+      nextDeployedIds = nextDeployedIds.filter((id) => id !== draft.draftId);
+      const stripped = stripHeroGearOnDeparture(draft, nextInstances);
+      nextInstances = stripped.itemInstances;
+      continue;
+    }
+
+    // Survived the failed combat -> returns alive to camp
+    participatedSurvivingIds.add(draft.draftId);
+    const syncedBackpack = stripCargoFromBackpack(unit.backpack ?? draft.backpack);
+    const recoveredHp = Math.min(
+      derived.maxHp,
+      Math.max(1, unit.hp) + Math.ceil(derived.maxHp * POST_COMBAT_HP_RECOVERY_PCT),
+    );
+    const recoveredPm = Math.min(
+      derived.maxPm,
+      Math.max(0, unit.pm) + Math.ceil(derived.maxPm * POST_COMBAT_PM_RECOVERY_PCT),
+    );
+    survivingReserve.push({
+      ...draft,
+      backpack: syncedBackpack,
+      exhausted: false,
+      startingHp: recoveredHp >= derived.maxHp ? undefined : recoveredHp,
+      startingPm: recoveredPm >= derived.maxPm ? undefined : recoveredPm,
+    });
+  }
+
+  // Tick down temporary mercenaries among surviving participants
+  const mercResult = processTemporaryMercenariesPostCombat(
+    survivingReserve,
+    nextDeployedIds,
+    nextInstances,
+    participatedSurvivingIds,
+  );
+  const finalReserve = mercResult.reserveSquad;
+  nextDeployedIds = mercResult.deployedIds;
+  nextInstances = mercResult.itemInstances;
+
+  const goldSpentInBattle = stats.goldSpentInCombat ?? 0;
+
+  // True TPK only when 0 living heroes remain across the entire company
+  if (finalReserve.length === 0) {
+    const nextAct1Stats = {
+      ...run.act1Stats,
+      gloryAwarded: calculateGloryShardsFromStats(run.act1Stats),
+    };
+    const tpkRun: RunState = {
+      ...run,
+      active: false,
+      failedRun: true,
+      completedRun: false,
+      awaitingReward: false,
+      activeMission: undefined,
+      activeCampaignTarget: undefined,
+      gold: Math.max(0, run.gold - goldSpentInBattle),
+      itemInstances: nextInstances,
+      reserveSquad: [],
+      squad: [],
+      deployedIds: [],
+      workContract: null,
+      act1Stats: nextAct1Stats,
+      lastContractSummary:
+        'TPK — Todos os heróis da companhia tombaram. Use "Aposentar Aventureiros" para guardar itens no Baú Espiritual e iniciar uma nova Run.',
+    };
+    saveRunState(tpkRun);
+    return { run: tpkRun, isTpk: true };
+  }
+
+  // At least one hero is still alive -> run continues!
+  let nextWorkContract = run.workContract ?? null;
+  const availableInCamp = finalReserve.filter((h) => h.draftId !== nextWorkContract?.draftId);
+  let recalledWorkNotice = '';
+  if (availableInCamp.length === 0 && nextWorkContract) {
+    recalledWorkNotice = `${nextWorkContract.heroLabel} foi reconvocado(a) do Contrato de Trabalho para manter a companhia ativa.`;
+    nextWorkContract = null;
+  }
+
+  nextDeployedIds = nextDeployedIds.filter(
+    (id) => id !== nextWorkContract?.draftId && finalReserve.some((h) => h.draftId === id),
+  );
+  if (nextDeployedIds.length === 0) {
+    const fallback =
+      finalReserve.find((h) => h.draftId !== nextWorkContract?.draftId && !h.exhausted) ??
+      finalReserve.find((h) => h.draftId !== nextWorkContract?.draftId);
+    if (fallback) nextDeployedIds.push(fallback.draftId);
+  }
+
+  const label = contract?.title ?? contractRuntime?.title ?? 'Combate';
+  const reasonText =
+    failureReason ??
+    (fallenNames.length > 0
+      ? `Heróis caídos em combate: ${fallenNames.join(', ')}.`
+      : 'O esquadrão recuou do combate.');
+  const summaryParts = [
+    `Falha em ${label}: ${reasonText}`,
+    `${finalReserve.length} herói(s) seguem vivos — a Run continua ativa!`,
+  ];
+  if (recalledWorkNotice) summaryParts.push(recalledWorkNotice);
+  if (mercResult.expiredNotices.length > 0) summaryParts.push(...mercResult.expiredNotices);
+
+  const nextRun = syncSquadWithReserve({
+    ...run,
+    active: true,
+    failedRun: false,
+    completedRun: false,
+    awaitingReward: false,
+    activeMission: undefined,
+    activeCampaignTarget: undefined,
+    workContract: nextWorkContract,
+    gold: Math.max(0, run.gold - goldSpentInBattle),
+    itemInstances: nextInstances,
+    reserveSquad: finalReserve,
+    deployedIds: nextDeployedIds,
+    lastContractSummary: summaryParts.join(' '),
+  });
+
+  saveRunState(nextRun);
+  return { run: nextRun, isTpk: false };
+}
+
+/**
+ * Backwards-compatible wrapper for side-contract failure callers.
+ */
+export function finalizeCampaignContractFailure(
+  run: RunState,
+  meta: MetaProgressState,
+  blueUnits: CombatUnit[],
+  stats: MatchStats,
+  contractRuntime?: CombatContractRuntime | null,
+  failureReason?: string,
+): RunState {
+  return finalizeCampaignCombatDefeat(run, meta, blueUnits, stats, contractRuntime, failureReason).run;
 }

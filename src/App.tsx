@@ -3,6 +3,7 @@ import { ActionDock, SelectedActionMode } from './components/ActionDock';
 import { Act1HubScreen } from './components/Act1HubScreen';
 import { CameraControlsBox } from './components/CameraControlsBox';
 import { CombatLogDrawer } from './components/CombatLogDrawer';
+import { CombatSpeed, CombatSpeedControlsBox } from './components/CombatSpeedControlsBox';
 import { CustomizeOverlay } from './components/CustomizeOverlay';
 import { DeploymentScreen } from './components/DeploymentScreen';
 import { DiceRollPopup } from './components/DiceRollPopup';
@@ -17,6 +18,11 @@ import { TowerFloorSummaryModal } from './components/TowerFloorSummaryModal';
 import { TowerHubScreen } from './components/TowerHubScreen';
 import { VillageModal } from './components/VillageModal';
 import { decideNextAiStep } from './game/aiController';
+import {
+  AI_PERSONAS,
+  AiPersonaId,
+  getDefaultPersonaForUnit,
+} from './game/aiPersonas';
 import { audioEngine } from './game/audioEngine';
 import { CONSUMABLE_ORDER, countConsumablesInBackpack } from './game/backpack';
 import { getRoadEventById } from './game/campaignData';
@@ -70,7 +76,6 @@ import { PROFESSION_DEFINITIONS, resolveProfessionId } from './game/professions'
 import {
   abortMiniActBetweenStages,
   buildAct1MissionContext,
-  buildCampaignNodeCombatContext,
   buildMiniActCombatContext,
   buildSideContractCombatContext,
   buyMarketOfferInRun,
@@ -83,8 +88,8 @@ import {
   dispatchHeroOnWorkContract,
   enterDistrictStage,
   equipItemInRun,
-  finalizeAct1CombatDefeat,
   finalizeAct1CombatVictory,
+  finalizeCampaignCombatDefeat,
   finalizeCampaignCombatOutcome,
   finishStageMarketNode,
   finishStageRestNode,
@@ -94,16 +99,19 @@ import {
   loadSavedRun,
   performCampShortRest,
   performCampTraining,
+  prepareCampaignNodeCombatRun,
   recruitOutpostHeroInRun,
   refineItemInBlacksmith,
   resolveAct1Node2Bifurcation,
   resolveDistrictEventChoice,
   resolveRoadEventChoice,
   respecHeroInRun,
+  retireAdventurersWithSpiritualChest,
   rewindRunToActCheckpoint,
   saveRunState,
   selectRunReward,
   sellItemInBlacksmith,
+  setHeroAutoPersonaInRun,
   startAct1MarchFromBase,
   toggleDeployHeroInRun,
   transferBackpackEntryBetweenHeroes,
@@ -229,6 +237,7 @@ export default function App() {
   const [redSlots, setRedSlots] = useState<UnitClassId[]>(DEFAULT_RED_SLOTS);
   const [customDrafts, setCustomDrafts] = useState<UnitCustomizationDraft[]>([]);
   const [muted, setMuted] = useState<boolean>(false);
+  const [cameraLocked, setCameraLocked] = useState<boolean>(true);
 
   const [metaProgress, setMetaProgress] = useState<MetaProgressState>(() =>
     loadMetaProgress(),
@@ -287,7 +296,21 @@ export default function App() {
   const [hoveredCoord, setHoveredCoord] = useState<GridCoord | null>(null);
   const [pinnedUnitId, setPinnedUnitId] = useState<string | null>(null);
   const [isAnimating, setIsAnimating] = useState<boolean>(false);
-  const [autoAiMode, setAutoAiMode] = useState<boolean>(false);
+  const [exhibitionAiVsAi, setExhibitionAiVsAi] = useState<boolean>(false);
+  const [unitAutoPersonas, setUnitAutoPersonas] = useState<Record<string, AiPersonaId>>({});
+  const [combatPaused, setCombatPaused] = useState<boolean>(false);
+  const [combatSpeed, setCombatSpeed] = useState<CombatSpeed>(() => {
+    try {
+      const saved = window.localStorage.getItem('tactical_combat_speed');
+      if (saved === '2') return 2;
+      if (saved === '4') return 4;
+    } catch {
+      // Ignore storage access failures
+    }
+    return 1;
+  });
+  const [autoMenuOpen, setAutoMenuOpen] = useState<boolean>(false);
+  const [tooltipAutoMenuOpen, setTooltipAutoMenuOpen] = useState<boolean>(false);
   const [showLog, setShowLog] = useState<boolean>(true);
   const [projectedPositions, setProjectedPositions] = useState<
     Record<string, ProjectedUnitPos>
@@ -298,12 +321,14 @@ export default function App() {
     durationMs: number;
     rollLockMs?: number;
   } | null>(null);
-  const timeoutsRef = useRef<number[]>([]);
+  const scheduledTasksRef = useRef<Array<{ id: number; remainingMs: number; fn: () => void }>>([]);
+  const nextTaskIdRef = useRef<number>(1);
   const lastSpawnModeRef = useRef<SpawnMode>('standard');
   const lastDraftsRef = useRef<UnitCustomizationDraft[]>([]);
   const lastWeatherRef = useRef<WeatherType>('clear');
   const lastBiomeRef = useRef<ArenaBiome>('default');
   const processedRunEndRef = useRef<boolean>(false);
+  const [contractFailureReason, setContractFailureReason] = useState<string | null>(null);
 
   const inCampaignOrTower = inRunMatch || inTowerMatch;
   const availableRunGold = Math.max(
@@ -334,8 +359,19 @@ export default function App() {
   selectedActionRef.current = selectedAction;
   const isAnimatingRef = useRef(isAnimating);
   isAnimatingRef.current = isAnimating;
-  const autoAiModeRef = useRef(autoAiMode);
-  autoAiModeRef.current = autoAiMode;
+  const exhibitionAiVsAiRef = useRef(exhibitionAiVsAi);
+  exhibitionAiVsAiRef.current = exhibitionAiVsAi;
+  const unitAutoPersonasRef = useRef(unitAutoPersonas);
+  unitAutoPersonasRef.current = unitAutoPersonas;
+  const combatPausedRef = useRef(combatPaused);
+  combatPausedRef.current = combatPaused;
+  const combatSpeedRef = useRef<CombatSpeed>(combatSpeed);
+  combatSpeedRef.current = combatSpeed;
+  const autoMenuOpenRef = useRef(autoMenuOpen);
+  autoMenuOpenRef.current = autoMenuOpen;
+  const tooltipAutoMenuOpenRef = useRef(tooltipAutoMenuOpen);
+  tooltipAutoMenuOpenRef.current = tooltipAutoMenuOpen;
+  const effectiveAiPaused = combatPaused || autoMenuOpen || tooltipAutoMenuOpen;
   const skillExecOptionsRef = useRef(skillExecOptions);
   skillExecOptionsRef.current = skillExecOptions;
   const inRunMatchRef = useRef(inRunMatch);
@@ -350,21 +386,66 @@ export default function App() {
   towerStateRef.current = towerState;
 
   const activeUnit = useMemo(() => getActiveUnit(gameState), [gameState]);
+  const isActiveUnitAutonomousNpc = Boolean(activeUnit?.isEscortNpc);
+  const activeUnitAutoPersona: AiPersonaId | undefined =
+    activeUnit && activeUnit.team === 'blue' && !activeUnit.isEscortNpc
+      ? unitAutoPersonas[activeUnit.id]
+      : undefined;
+  const isActiveUnitAuto = Boolean(activeUnitAutoPersona) || isActiveUnitAutonomousNpc;
+
+  const getUnitAutoPersona = (u?: CombatUnit): AiPersonaId | undefined =>
+    u && u.team === 'blue' && !u.isEscortNpc
+      ? unitAutoPersonasRef.current[u.id]
+      : undefined;
 
   const clearScheduledTimeouts = useCallback(() => {
-    for (const id of timeoutsRef.current) {
-      window.clearTimeout(id);
-    }
-    timeoutsRef.current = [];
+    scheduledTasksRef.current = [];
   }, []);
 
   const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
-    const id = window.setTimeout(() => {
-      timeoutsRef.current = timeoutsRef.current.filter((t) => t !== id);
-      fn();
-    }, ms);
-    timeoutsRef.current.push(id);
+    const id = nextTaskIdRef.current++;
+    scheduledTasksRef.current.push({
+      id,
+      remainingMs: Math.max(0, ms),
+      fn,
+    });
     return id;
+  }, []);
+
+  // Simulation-clock scheduler for dice popups, combat choreography, and floating texts (scales live with 1x/2x/4x and freezes cleanly on Pause)
+  useEffect(() => {
+    let rafId = 0;
+    let lastNow = performance.now();
+
+    const tick = (now: number) => {
+      const rawDtMs = Math.min(Math.max(0, now - lastNow), 50);
+      lastNow = now;
+
+      if (scheduledTasksRef.current.length > 0 && !combatPausedRef.current) {
+        const simDtMs = rawDtMs * combatSpeedRef.current;
+        const ready: Array<() => void> = [];
+        const remaining: Array<{ id: number; remainingMs: number; fn: () => void }> = [];
+
+        for (const task of scheduledTasksRef.current) {
+          task.remainingMs -= simDtMs;
+          if (task.remainingMs <= 0) {
+            ready.push(task.fn);
+          } else {
+            remaining.push(task);
+          }
+        }
+
+        scheduledTasksRef.current = remaining;
+        for (const fn of ready) {
+          fn();
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
   }, []);
 
   const spawnFloatingTexts = useCallback(
@@ -437,13 +518,15 @@ export default function App() {
         const hasHitReaction = impactVisuals.some(
           (v) => v.type === 'hit_reaction' && v.isHit !== false,
         );
-        // Projectile contacts at 450ms (bullet), 720ms (dart), or 960ms (arrow/magic); melee is 0ms
+        // Projectile contacts at 450ms (bullet), 720ms (dart), 800ms (arrow), or 960ms (magic); melee is 0ms
         const flightMs = projVisual
           ? projVisual.style === 'bullet'
             ? 450
             : projVisual.style === 'dart'
               ? 720
-              : 960
+              : projVisual.style === 'arrow'
+                ? 800
+                : 960
           : 0;
         const prevDeadCount = gameStateRef.current.units.filter((u) => !u.alive).length;
         const nextDeadCount = res.state.units.filter((u) => !u.alive).length;
@@ -702,22 +785,55 @@ export default function App() {
           }
         }
       } else if (gameState.winner === 'red' && runState.active) {
-        const nextRun = finalizeAct1CombatDefeat(runState);
-        if (!nextRun.act1Stats.gloryClaimed) {
-          const nextMeta = awardGloryShardsToMeta(
-            metaProgress,
-            nextRun.act1Stats,
-            false,
+        const blueUnits = gameState.units.filter((u) => u.team === 'blue');
+        const cr = gameState.contractRuntime;
+        let reason: string | undefined;
+        if (cr?.retreated) {
+          reason = 'O esquadrão recuou antes de concluir o objetivo do contrato.';
+        } else if (cr?.kind === 'rescue') {
+          reason = 'O batedor não sobreviveu ao resgate.';
+        } else if (cr?.kind === 'escort') {
+          reason = 'Todos os emissários caíram durante a escolta.';
+        } else if (cr?.kind === 'defense') {
+          reason = 'Todas as caixas de suprimentos foram destruídas.';
+        } else if (cr?.kind === 'sabotage') {
+          reason = 'Tempo esgotado antes de concluir a sabotagem.';
+        } else if (cr?.kind === 'extraction') {
+          reason = 'Todas as cargas de suprimentos foram perdidas.';
+        }
+
+        const defeatRes = finalizeCampaignCombatDefeat(
+          runState,
+          metaProgress,
+          blueUnits,
+          gameState.stats,
+          cr,
+          reason,
+        );
+
+        if (!defeatRes.isTpk) {
+          setContractFailureReason(
+            reason ?? 'O esquadrão foi derrotado em combate, mas restam heróis vivos na companhia.',
           );
-          setMetaProgress(nextMeta);
-          const claimedRun: RunState = {
-            ...nextRun,
-            act1Stats: { ...nextRun.act1Stats, gloryClaimed: true },
-          };
-          saveRunState(claimedRun);
-          setRunState(claimedRun);
+          setRunState(defeatRes.run);
         } else {
-          setRunState(nextRun);
+          setContractFailureReason(null);
+          if (!defeatRes.run.act1Stats.gloryClaimed) {
+            const nextMeta = awardGloryShardsToMeta(
+              metaProgress,
+              defeatRes.run.act1Stats,
+              false,
+            );
+            setMetaProgress(nextMeta);
+            const claimedRun: RunState = {
+              ...defeatRes.run,
+              act1Stats: { ...defeatRes.run.act1Stats, gloryClaimed: true },
+            };
+            saveRunState(claimedRun);
+            setRunState(claimedRun);
+          } else {
+            setRunState(defeatRes.run);
+          }
         }
       }
     }
@@ -772,7 +888,7 @@ export default function App() {
   const reachableMap = useMemo(() => {
     if (
       gameState.phase !== 'combat' ||
-      autoAiMode ||
+      isActiveUnitAuto ||
       !activeUnit ||
       activeUnit.team !== 'blue'
     ) {
@@ -791,168 +907,182 @@ export default function App() {
       gameState.weather,
     );
     return filterReachableTilesForTaunt(gameState, activeUnit, rawReach);
-  }, [gameState, activeUnit, autoAiMode]);
+  }, [gameState, activeUnit, isActiveUnitAuto]);
 
   const handleTileClick = useCallback(
-    (coord: GridCoord) => {
+    (coord: GridCoord, clickedUnitId?: string | null) => {
       const st = gameStateRef.current;
-      if (st.phase !== 'combat' || isAnimatingRef.current) return;
-      const curUnit = getActiveUnit(st);
-      const act = selectedActionRef.current;
+      if (st.phase !== 'combat') return;
 
-      if (curUnit && curUnit.team === 'blue' && !autoAiModeRef.current) {
-        // 1. If a skill is selected and target is valid, execute it
-        if (act?.type === 'skill') {
-          const skill = getUnitSkillById(curUnit, act.skillId, inCampaignOrTowerRef.current);
-          if (skill) {
-            const prev = getSkillPreview(
-              st,
-              curUnit,
-              skill,
-              coord.x,
-              coord.z,
-              skillExecOptionsRef.current,
-            );
-            if (prev.valid) {
-              const res = executeSkill(
+      const clickedUnit =
+        (clickedUnitId
+          ? st.units.find((u) => u.id === clickedUnitId && u.alive)
+          : undefined) ?? isTileOccupiedByUnit(coord.x, coord.z, st.units);
+      const targetCoord: GridCoord = clickedUnit
+        ? { x: clickedUnit.x, z: clickedUnit.z }
+        : coord;
+
+      if (!isAnimatingRef.current) {
+        const curUnit = getActiveUnit(st);
+        const act = selectedActionRef.current;
+
+        if (curUnit && curUnit.team === 'blue' && !getUnitAutoPersona(curUnit)) {
+          // 1. If a skill is selected and target is valid, execute it
+          if (act?.type === 'skill') {
+            const skill = getUnitSkillById(curUnit, act.skillId, inCampaignOrTowerRef.current);
+            if (skill) {
+              const prev = getSkillPreview(
                 st,
-                curUnit.id,
-                skill.id,
-                coord.x,
-                coord.z,
+                curUnit,
+                skill,
+                targetCoord.x,
+                targetCoord.z,
                 skillExecOptionsRef.current,
               );
-              setSelectedAction(null);
+              if (prev.valid) {
+                const res = executeSkill(
+                  st,
+                  curUnit.id,
+                  skill.id,
+                  targetCoord.x,
+                  targetCoord.z,
+                  skillExecOptionsRef.current,
+                );
+                setSelectedAction(null);
+                if (combatPausedRef.current) setCombatPaused(false);
+                applyResolution(res);
+                return;
+              }
+            }
+          }
+
+          // 1b. If a consumable targeting mode is selected (self or adjacent ally)
+          if (act?.type === 'consumable' && inCampaignOrTowerRef.current) {
+            const targetUnit = clickedUnit;
+            if (
+              targetUnit &&
+              targetUnit.alive &&
+              targetUnit.team === 'blue' &&
+              gridDistance(curUnit, targetUnit) <= 1
+            ) {
+              if (inTowerMatchRef.current && towerStateRef.current) {
+                const curTower = towerStateRef.current;
+                const hasStock =
+                  act.item === 'potion' ? curTower.potions > 0 : curTower.antidotes > 0;
+                if (hasStock) {
+                  const res = executeConsumableInCombat(st, curUnit.id, act.item, targetUnit.id);
+                  if (res.state !== st) {
+                    const nextTower: TowerState = {
+                      ...curTower,
+                      potions:
+                        act.item === 'potion'
+                          ? Math.max(0, curTower.potions - 1)
+                          : curTower.potions,
+                      antidotes:
+                        act.item === 'antidote'
+                          ? Math.max(0, curTower.antidotes - 1)
+                          : curTower.antidotes,
+                    };
+                    saveTowerState(nextTower);
+                    setTowerState(nextTower);
+                    setSelectedAction(null);
+                    if (combatPausedRef.current) setCombatPaused(false);
+                    applyResolution(res);
+                    return;
+                  }
+                }
+              } else if (inRunMatchRef.current && runStateRef.current) {
+                const curRun = runStateRef.current;
+                const runCountForItem = (it: ConsumableId): number => {
+                  if (it === 'potion') return curRun.potions;
+                  if (it === 'greater_potion') return curRun.greaterPotions ?? 0;
+                  if (it === 'mana_herb') return curRun.manaHerbs ?? 0;
+                  if (it === 'antidote') return curRun.antidotes;
+                  if (it === 'elemental_oil') return curRun.elementalOils ?? 0;
+                  return curRun.wardScrolls ?? 0;
+                };
+                const hasStock =
+                  curRun.campaignMode && curUnit.backpack
+                    ? countConsumablesInBackpack(curUnit.backpack, act.item) > 0
+                    : runCountForItem(act.item) > 0;
+                if (hasStock) {
+                  const res = executeConsumableInCombat(
+                    st,
+                    curUnit.id,
+                    act.item,
+                    targetUnit.id,
+                    act.chosenElement,
+                  );
+                  if (res.state !== st) {
+                    const nextRun: RunState = {
+                      ...curRun,
+                      potions:
+                        act.item === 'potion'
+                          ? Math.max(0, curRun.potions - 1)
+                          : curRun.potions,
+                      greaterPotions:
+                        act.item === 'greater_potion'
+                          ? Math.max(0, (curRun.greaterPotions ?? 0) - 1)
+                          : curRun.greaterPotions,
+                      manaHerbs:
+                        act.item === 'mana_herb'
+                          ? Math.max(0, (curRun.manaHerbs ?? 0) - 1)
+                          : curRun.manaHerbs,
+                      antidotes:
+                        act.item === 'antidote'
+                          ? Math.max(0, curRun.antidotes - 1)
+                          : curRun.antidotes,
+                      elementalOils:
+                        act.item === 'elemental_oil'
+                          ? Math.max(0, (curRun.elementalOils ?? 0) - 1)
+                          : curRun.elementalOils,
+                      wardScrolls:
+                        act.item === 'ward_scroll'
+                          ? Math.max(0, (curRun.wardScrolls ?? 0) - 1)
+                          : curRun.wardScrolls,
+                    };
+                    saveRunState(nextRun);
+                    setRunState(nextRun);
+                    setSelectedAction(null);
+                    if (combatPausedRef.current) setCombatPaused(false);
+                    applyResolution(res);
+                    return;
+                  }
+                }
+              }
+            }
+          }
+
+          // 2. If in move mode (or no skill selected and clicked a reachable floor tile)
+          const availMove = getAvailableMoveTiles(curUnit);
+          if (!clickedUnit && availMove > 0 && (!act || act.type === 'move')) {
+            const rawReach = computeReachableTiles(
+              st.grid,
+              st.mapSize,
+              st.units,
+              curUnit,
+              availMove,
+              st.weather,
+            );
+            const reach = filterReachableTilesForTaunt(st, curUnit, rawReach);
+            if (reach.has(`${coord.x},${coord.z}`)) {
+              const res = executeMove(st, curUnit.id, coord.x, coord.z);
+              const movedUnit = getActiveUnit(res.state);
+              const nextAvail = movedUnit ? getAvailableMoveTiles(movedUnit) : 0;
+              setSelectedAction(nextAvail > 0 ? { type: 'move' } : null);
+              if (combatPausedRef.current) setCombatPaused(false);
               applyResolution(res);
               return;
             }
           }
         }
-
-        // 1b. If a consumable targeting mode is selected (self or adjacent ally)
-        if (act?.type === 'consumable' && inCampaignOrTowerRef.current) {
-          const targetUnit = isTileOccupiedByUnit(coord.x, coord.z, st.units);
-          if (
-            targetUnit &&
-            targetUnit.alive &&
-            targetUnit.team === 'blue' &&
-            gridDistance(curUnit, targetUnit) <= 1
-          ) {
-            if (inTowerMatchRef.current && towerStateRef.current) {
-              const curTower = towerStateRef.current;
-              const hasStock =
-                act.item === 'potion' ? curTower.potions > 0 : curTower.antidotes > 0;
-              if (hasStock) {
-                const res = executeConsumableInCombat(st, curUnit.id, act.item, targetUnit.id);
-                if (res.state !== st) {
-                  const nextTower: TowerState = {
-                    ...curTower,
-                    potions:
-                      act.item === 'potion'
-                        ? Math.max(0, curTower.potions - 1)
-                        : curTower.potions,
-                    antidotes:
-                      act.item === 'antidote'
-                        ? Math.max(0, curTower.antidotes - 1)
-                        : curTower.antidotes,
-                  };
-                  saveTowerState(nextTower);
-                  setTowerState(nextTower);
-                  setSelectedAction(null);
-                  applyResolution(res);
-                  return;
-                }
-              }
-            } else if (inRunMatchRef.current && runStateRef.current) {
-              const curRun = runStateRef.current;
-              const runCountForItem = (it: ConsumableId): number => {
-                if (it === 'potion') return curRun.potions;
-                if (it === 'greater_potion') return curRun.greaterPotions ?? 0;
-                if (it === 'mana_herb') return curRun.manaHerbs ?? 0;
-                if (it === 'antidote') return curRun.antidotes;
-                if (it === 'elemental_oil') return curRun.elementalOils ?? 0;
-                return curRun.wardScrolls ?? 0;
-              };
-              const hasStock =
-                curRun.campaignMode && curUnit.backpack
-                  ? countConsumablesInBackpack(curUnit.backpack, act.item) > 0
-                  : runCountForItem(act.item) > 0;
-              if (hasStock) {
-                const res = executeConsumableInCombat(
-                  st,
-                  curUnit.id,
-                  act.item,
-                  targetUnit.id,
-                  act.chosenElement,
-                );
-                if (res.state !== st) {
-                  const nextRun: RunState = {
-                    ...curRun,
-                    potions:
-                      act.item === 'potion'
-                        ? Math.max(0, curRun.potions - 1)
-                        : curRun.potions,
-                    greaterPotions:
-                      act.item === 'greater_potion'
-                        ? Math.max(0, (curRun.greaterPotions ?? 0) - 1)
-                        : curRun.greaterPotions,
-                    manaHerbs:
-                      act.item === 'mana_herb'
-                        ? Math.max(0, (curRun.manaHerbs ?? 0) - 1)
-                        : curRun.manaHerbs,
-                    antidotes:
-                      act.item === 'antidote'
-                        ? Math.max(0, curRun.antidotes - 1)
-                        : curRun.antidotes,
-                    elementalOils:
-                      act.item === 'elemental_oil'
-                        ? Math.max(0, (curRun.elementalOils ?? 0) - 1)
-                        : curRun.elementalOils,
-                    wardScrolls:
-                      act.item === 'ward_scroll'
-                        ? Math.max(0, (curRun.wardScrolls ?? 0) - 1)
-                        : curRun.wardScrolls,
-                  };
-                  saveRunState(nextRun);
-                  setRunState(nextRun);
-                  setSelectedAction(null);
-                  applyResolution(res);
-                  return;
-                }
-              }
-            }
-          }
-        }
-
-        // 2. If in move mode (or no skill selected and clicked a reachable floor tile)
-        const availMove = getAvailableMoveTiles(curUnit);
-        if (availMove > 0 && (!act || act.type === 'move')) {
-          const rawReach = computeReachableTiles(
-            st.grid,
-            st.mapSize,
-            st.units,
-            curUnit,
-            availMove,
-            st.weather,
-          );
-          const reach = filterReachableTilesForTaunt(st, curUnit, rawReach);
-          if (reach.has(`${coord.x},${coord.z}`)) {
-            const res = executeMove(st, curUnit.id, coord.x, coord.z);
-            const movedUnit = getActiveUnit(res.state);
-            const nextAvail = movedUnit ? getAvailableMoveTiles(movedUnit) : 0;
-            setSelectedAction(nextAvail > 0 ? { type: 'move' } : null);
-            applyResolution(res);
-            return;
-          }
-        }
       }
 
-      // 3. No valid skill/move executed: clicking a unit token pins its status bar without interfering with attacks
-      const clickedUnit = isTileOccupiedByUnit(coord.x, coord.z, st.units);
+      // 3. Anytime token selection: clicking a unit token pins its status & AI controls (even during enemy turns or animations)
       if (clickedUnit && clickedUnit.alive) {
         setPinnedUnitId(clickedUnit.id);
         audioEngine.play('select');
-      } else {
+      } else if (!isAnimatingRef.current) {
         setPinnedUnitId(null);
       }
     },
@@ -1009,7 +1139,7 @@ export default function App() {
 
     if (
       gameState.phase !== 'combat' ||
-      autoAiMode ||
+      isActiveUnitAuto ||
       !activeUnit ||
       activeUnit.team !== 'blue' ||
       isAnimating
@@ -1200,18 +1330,37 @@ export default function App() {
     hoveredCoord,
     reachableMap,
     isAnimating,
-    autoAiMode,
+    isActiveUnitAuto,
     skillExecOptions,
     inCampaignOrTower,
   ]);
 
-  // Center camera on the active unit and default to move mode on turn change
+  // Sync camera follow lock state into Three.js scene manager
+  useEffect(() => {
+    sceneRef.current?.setCameraFollowLocked(cameraLocked);
+  }, [cameraLocked]);
+
+  // Sync combat playback speed (1x/2x/4x) and pause state into Three.js scene manager
+  useEffect(() => {
+    sceneRef.current?.setPlaybackState(
+      combatSpeed,
+      gameState.phase === 'combat' && combatPaused,
+    );
+  }, [combatSpeed, combatPaused, gameState.phase]);
+
+  // Keep camera centered on the active unit on turn change, dash/teleport, or when re-locking camera
+  useEffect(() => {
+    if (cameraLocked && gameState.phase === 'combat' && activeUnit) {
+      sceneRef.current?.focusTile(activeUnit.x, activeUnit.z, activeUnit.footprintSize);
+    }
+  }, [cameraLocked, gameState.phase, gameState.activeTurnIndex, gameState.round, activeUnit?.id, activeUnit?.x, activeUnit?.z, activeUnit?.footprintSize]);
+
+  // Default to move mode on turn change
   useEffect(() => {
     if (gameState.phase === 'combat' && activeUnit) {
-      sceneRef.current?.focusTile(activeUnit.x, activeUnit.z);
       if (
         activeUnit.team === 'blue' &&
-        !autoAiMode &&
+        !isActiveUnitAuto &&
         getAvailableMoveTiles(activeUnit) > 0
       ) {
         setSelectedAction({ type: 'move' });
@@ -1221,35 +1370,54 @@ export default function App() {
     } else {
       setSelectedAction(null);
     }
-  }, [gameState.phase, gameState.activeTurnIndex, gameState.round, activeUnit?.id, autoAiMode]);
+  }, [gameState.phase, gameState.activeTurnIndex, gameState.round, activeUnit?.id, isActiveUnitAuto]);
 
-  // Tactical AI Turn Loop (Red team, plus Blue team during Combate Automático)
+  // Auto-reset combat pause state when leaving active combat
+  useEffect(() => {
+    if (gameState.phase !== 'combat') {
+      setCombatPaused(false);
+      setAutoMenuOpen(false);
+      setTooltipAutoMenuOpen(false);
+    }
+  }, [gameState.phase]);
+
+  // Tactical AI Turn Loop (Red team, plus any Blue character with an active AI persona)
   useEffect(() => {
     if (
       gameState.phase !== 'combat' ||
       !activeUnit ||
-      (activeUnit.team !== 'red' && !autoAiMode) ||
-      isAnimating
+      (activeUnit.team !== 'red' && !isActiveUnitAuto) ||
+      isAnimating ||
+      effectiveAiPaused
     ) {
       return;
     }
 
+    const baseStepDelayMs = activeUnit.team === 'blue' ? 500 : 370;
+    const stepDelayMs = Math.max(40, Math.round(baseStepDelayMs / combatSpeed));
     const timer = window.setTimeout(() => {
       const latestState = gameStateRef.current;
       const latestUnit = getActiveUnit(latestState);
+      const latestPersona = getUnitAutoPersona(latestUnit);
       if (
         latestState.phase !== 'combat' ||
         !latestUnit ||
-        (latestUnit.team !== 'red' && !autoAiModeRef.current) ||
-        isAnimatingRef.current
+        (latestUnit.team !== 'red' && !latestPersona && !latestUnit.isEscortNpc) ||
+        isAnimatingRef.current ||
+        combatPausedRef.current ||
+        autoMenuOpenRef.current ||
+        tooltipAutoMenuOpenRef.current
       ) {
         return;
       }
 
       const aiExecOptions =
         latestUnit.team === 'blue' ? skillExecOptionsRef.current : undefined;
-      const step = decideNextAiStep(latestState, latestUnit, aiExecOptions);
-      if (step.type === 'consumable') {
+      const step = decideNextAiStep(latestState, latestUnit, aiExecOptions, latestPersona);
+      if (step.type === 'retreat_contract') {
+        const res = retreatFromContractCombat(latestState);
+        applyResolution(res.state === latestState ? endUnitTurn(latestState) : res);
+      } else if (step.type === 'consumable') {
         const res = executeConsumableInCombat(
           latestState,
           latestUnit.id,
@@ -1294,9 +1462,14 @@ export default function App() {
         const res = executeMove(latestState, latestUnit.id, step.x, step.z);
         applyResolution(res.state === latestState ? endUnitTurn(latestState) : res);
       } else if (step.type === 'skill') {
-        const skillOpts = step.chosenElement
-          ? { ...(aiExecOptions ?? {}), chosenElement: step.chosenElement }
-          : aiExecOptions;
+        const skillOpts =
+          step.chosenElement || step.assistMode
+            ? {
+                ...(aiExecOptions ?? {}),
+                ...(step.chosenElement ? { chosenElement: step.chosenElement } : {}),
+                ...(step.assistMode ? { assistMode: step.assistMode } : {}),
+              }
+            : aiExecOptions;
         const res = executeSkill(
           latestState,
           latestUnit.id,
@@ -1351,43 +1524,74 @@ export default function App() {
         const res = endUnitTurn(latestState);
         applyResolution(res);
       }
-    }, 370);
+    }, stepDelayMs);
 
     return () => window.clearTimeout(timer);
-  }, [gameState, activeUnit, isAnimating, autoAiMode, applyResolution]);
+  }, [
+    gameState,
+    activeUnit,
+    isAnimating,
+    isActiveUnitAuto,
+    activeUnitAutoPersona,
+    effectiveAiPaused,
+    combatSpeed,
+    applyResolution,
+  ]);
 
   // Failsafe: if the active turn unit died during its own turn (e.g., killed by a Prepared Reaction or retaliation),
   // automatically advance to the next living unit once animations complete so combat never stalls.
   useEffect(() => {
-    if (gameState.phase !== 'combat' || isAnimating || activeUnit) return;
+    if (gameState.phase !== 'combat' || isAnimating || activeUnit || effectiveAiPaused) return;
     const hasBlue = gameState.units.some((u) => u.alive && u.team === 'blue');
     const hasRed = gameState.units.some((u) => u.alive && u.team === 'red');
     if (!hasBlue || !hasRed) return;
 
     const timer = window.setTimeout(() => {
       const latest = gameStateRef.current;
-      if (latest.phase !== 'combat' || isAnimatingRef.current || getActiveUnit(latest)) {
+      if (
+        latest.phase !== 'combat' ||
+        isAnimatingRef.current ||
+        combatPausedRef.current ||
+        autoMenuOpenRef.current ||
+        tooltipAutoMenuOpenRef.current ||
+        getActiveUnit(latest)
+      ) {
         return;
       }
       const res = endUnitTurn(latest);
       applyResolution(res);
-    }, 180);
+    }, Math.max(30, Math.round(180 / combatSpeed)));
 
     return () => window.clearTimeout(timer);
-  }, [gameState, activeUnit, isAnimating, applyResolution]);
+  }, [gameState, activeUnit, isAnimating, effectiveAiPaused, combatSpeed, applyResolution]);
 
   // Keyboard shortcuts during combat
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (gameStateRef.current.phase !== 'combat') {
+        return;
+      }
+      const targetEl = e.target as HTMLElement | null;
       if (
-        gameStateRef.current.phase !== 'combat' ||
-        isAnimatingRef.current ||
-        autoAiModeRef.current
+        targetEl &&
+        (targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA' ||
+          targetEl.tagName === 'SELECT' ||
+          targetEl.isContentEditable)
       ) {
         return;
       }
+      if (e.code === 'KeyP' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        audioEngine.play('select');
+        setCombatPaused((prev) => !prev);
+        return;
+      }
+      if (isAnimatingRef.current) {
+        return;
+      }
       const cur = getActiveUnit(gameStateRef.current);
-      if (!cur || cur.team !== 'blue') return;
+      if (!cur || cur.team !== 'blue' || getUnitAutoPersona(cur)) return;
 
       if (e.code === 'KeyM' && getAvailableMoveTiles(cur) > 0) {
         audioEngine.play('select');
@@ -1396,6 +1600,7 @@ export default function App() {
         );
       } else if (e.code === 'Space') {
         e.preventDefault();
+        if (combatPausedRef.current) setCombatPaused(false);
         const res = endUnitTurn(gameStateRef.current);
         applyResolution(res);
       } else if (
@@ -1430,6 +1635,7 @@ export default function App() {
               Boolean(skill.grantsFullMove || skill.grantsMoveTiles) &&
               Boolean(updatedSelf && getAvailableMoveTiles(updatedSelf) > 0);
             setSelectedAction(shouldSelectMove ? { type: 'move' } : null);
+            if (combatPausedRef.current) setCombatPaused(false);
             applyResolution(res);
           } else {
             audioEngine.play('select');
@@ -1561,10 +1767,14 @@ export default function App() {
     drafts: UnitCustomizationDraft[],
     spawnMode: SpawnMode = 'standard',
     matchOptions?: Parameters<typeof createCombatMatch>[6],
+    isExhibitionAiVsAi: boolean = exhibitionAiVsAiRef.current,
   ) => {
     clearScheduledTimeouts();
     setPinnedUnitId(null);
     setFloatingTexts([]);
+    setCombatPaused(false);
+    setAutoMenuOpen(false);
+    setContractFailureReason(null);
     processedRunEndRef.current = false;
     const biome = matchOptions?.biome ?? 'default';
     lastSpawnModeRef.current = spawnMode;
@@ -1581,6 +1791,24 @@ export default function App() {
       spawnMode,
       matchOptions,
     );
+    const draftById = new Map<string, UnitCustomizationDraft>(
+      drafts.map((d) => [d.draftId, d]),
+    );
+    const autoMap: Record<string, AiPersonaId> = {};
+    for (const u of res.state.units) {
+      if (u.team !== 'blue' || u.isEscortNpc) continue;
+      if (isExhibitionAiVsAi) {
+        autoMap[u.id] = getDefaultPersonaForUnit(u);
+      } else {
+        const presetPersona = u.draftId
+          ? draftById.get(u.draftId)?.defaultAutoPersona
+          : undefined;
+        if (presetPersona) {
+          autoMap[u.id] = presetPersona;
+        }
+      }
+    }
+    setUnitAutoPersonas(autoMap);
     setGameState(res.state);
 
     if (sceneRef.current) {
@@ -1621,7 +1849,8 @@ export default function App() {
   // Normal Combat -> opens intermediate customization screen (Free Lv 1-10)
   const handleStartCombat = () => {
     audioEngine.play('select');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(false);
     setInTowerMatch(false);
     const drafts = buildUnitDraftsFromSlotLists(blueSlots, redSlots, false);
@@ -1629,14 +1858,14 @@ export default function App() {
     setGameState((prev) => ({ ...prev, phase: 'customize', weather }));
   };
 
-  // Auto Combat -> Normal opens customize; Random auto-equips balanced levels, skills, gear & spawns scattered
+  // Auto Combat (IA vs IA) -> Normal opens customize; Random auto-equips balanced levels, skills, gear & assigns default persona by profession
   const handleAutoCombat = (mode: 'normal' | 'random') => {
     audioEngine.play('select');
-    setAutoAiMode(true);
+    setExhibitionAiVsAi(true);
     setInRunMatch(false);
     setInTowerMatch(false);
     if (mode === 'random') {
-      const sizeHint = mapSizePreset === 'procedural' ? 12 : mapSizePreset;
+      const sizeHint = mapSizePreset === 'procedural' ? 24 : mapSizePreset;
       const { blueSlots: rBlue, redSlots: rRed, drafts: randomDrafts } =
         generateBalancedRandomMatchDrafts(sizeHint);
       const newSeed = makeInitialSeed();
@@ -1649,7 +1878,7 @@ export default function App() {
       setMapSeed(newSeed);
       setPreviewGrid(newGrid);
       setCustomDrafts(randomDrafts);
-      startMatchWithGrid(newGrid, maxDim, newSeed, weather, randomDrafts, 'scattered');
+      startMatchWithGrid(newGrid, maxDim, newSeed, weather, randomDrafts, 'scattered', undefined, true);
     } else {
       const drafts = buildUnitDraftsFromSlotLists(blueSlots, redSlots, false);
       setCustomDrafts(drafts);
@@ -1660,10 +1889,11 @@ export default function App() {
   // Random Combat -> auto-picks balanced levels, skills, gear & scatters units
   const handleRandomCombat = () => {
     audioEngine.play('select');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(false);
     setInTowerMatch(false);
-    const sizeHint = mapSizePreset === 'procedural' ? 12 : mapSizePreset;
+    const sizeHint = mapSizePreset === 'procedural' ? 24 : mapSizePreset;
     const { blueSlots: rBlue, redSlots: rRed, drafts: randomDrafts } =
       generateBalancedRandomMatchDrafts(sizeHint);
     const newSeed = makeInitialSeed();
@@ -1676,7 +1906,7 @@ export default function App() {
     setMapSeed(newSeed);
     setPreviewGrid(newGrid);
     setCustomDrafts(randomDrafts);
-    startMatchWithGrid(newGrid, maxDim, newSeed, weather, randomDrafts, 'scattered');
+    startMatchWithGrid(newGrid, maxDim, newSeed, weather, randomDrafts, 'scattered', undefined, false);
   };
 
   // =========================================================================
@@ -1693,7 +1923,8 @@ export default function App() {
     if (!ctx) return;
 
     audioEngine.play('select');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(false);
     setInTowerMatch(true);
 
@@ -1711,15 +1942,17 @@ export default function App() {
       floorSpec.seed,
       floorSpec.weather,
       allDrafts,
-      'scattered',
+      'split_random',
       { biome: floorSpec.biome, inRunMode: true },
+      false,
     );
   };
 
   const handleStartNewTower = () => {
     clearScheduledTimeouts();
     audioEngine.play('dice');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(false);
     setInTowerMatch(false);
     const seed = Math.floor(Math.random() * 899999) + 100000;
@@ -1737,7 +1970,8 @@ export default function App() {
     if (!towerState || !towerState.active || towerState.failed) return;
     clearScheduledTimeouts();
     audioEngine.play('select');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(false);
     setInTowerMatch(true);
     if (towerState.awaitingSummary) {
@@ -1820,7 +2054,8 @@ export default function App() {
   const handleStartNewRun = () => {
     clearScheduledTimeouts();
     audioEngine.play('dice');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(false);
     setInTowerMatch(false);
     setDeploymentDistrict(null);
@@ -1888,7 +2123,8 @@ export default function App() {
     if (!runState || !runState.active || runState.completedRun || runState.failedRun) return;
     clearScheduledTimeouts();
     audioEngine.play('select');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(true);
     setDeploymentDistrict(null);
 
@@ -1967,6 +2203,15 @@ export default function App() {
     if (!runState) return;
     audioEngine.play('select');
     setRunState(toggleDeployHeroInRun(runState, draftId));
+  };
+
+  const handleSetHeroAutoPersonaInRun = (
+    draftId: string,
+    personaId: AiPersonaId | null,
+  ) => {
+    if (!runState) return;
+    audioEngine.play('select');
+    setRunState(setHeroAutoPersonaInRun(runState, draftId, personaId));
   };
 
   const handleCampShortRest = () => {
@@ -2131,6 +2376,36 @@ export default function App() {
     }));
   };
 
+  const handleRetireAdventurers = (selectedItemUids: number[]) => {
+    clearScheduledTimeouts();
+    audioEngine.play('buff');
+    let nextMeta = metaProgress;
+    if (runState) {
+      nextMeta = retireAdventurersWithSpiritualChest(runState, metaProgress, selectedItemUids);
+      setMetaProgress(nextMeta);
+    } else {
+      saveRunState(null);
+    }
+    setRunState(null);
+    setContractFailureReason(null);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
+    setInRunMatch(false);
+    setInTowerMatch(false);
+    setDeploymentDistrict(null);
+
+    const seed = Math.floor(10000 + Math.random() * 89999);
+    const candidates = generateInitialRecruitPool(seed, 'act1', nextMeta);
+    setRecruitDraftSession({ mode: 'act1', seed, candidates });
+    setGameState((prev) => ({
+      ...prev,
+      phase: 'recruit_draft',
+      units: [],
+      winner: null,
+      contractRuntime: null,
+    }));
+  };
+
   const districtToBiome = (districtId: DistrictId): ArenaBiome => {
     if (districtId === 'wind_forest') return 'forest';
     if (districtId === 'snow_peaks') return 'snow';
@@ -2141,11 +2416,13 @@ export default function App() {
 
   const handleStartCampaignNode = (nodeId: string) => {
     if (!runState || !runState.active) return;
-    const ctx = buildCampaignNodeCombatContext(runState, nodeId);
-    if (!ctx) return;
+    const prepared = prepareCampaignNodeCombatRun(runState, metaProgress, nodeId);
+    if (!prepared) return;
+    const { run: preparedRun, ctx } = prepared;
 
     audioEngine.play('select');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(true);
     setInTowerMatch(false);
 
@@ -2160,7 +2437,7 @@ export default function App() {
     const gridMaxSize = Math.max(gridDims.width, gridDims.height);
 
     const updatedRun: RunState = {
-      ...runState,
+      ...preparedRun,
       inActActive: true,
       activeCampaignTarget: { kind: 'node', targetId: nodeId },
       lastContractSummary: null,
@@ -2175,11 +2452,20 @@ export default function App() {
     setPreviewGrid(grid);
     setCustomDrafts(allDrafts);
 
-    startMatchWithGrid(grid, gridMaxSize, combatSeed, ctx.card.weather, allDrafts, 'standard', {
-      metaBonus: getRelicSanctuaryBonuses(metaProgress),
-      biome: districtToBiome(ctx.card.districtId),
-      inRunMode: true,
-    });
+    startMatchWithGrid(
+      grid,
+      gridMaxSize,
+      combatSeed,
+      ctx.card.weather,
+      allDrafts,
+      'split_random',
+      {
+        metaBonus: getRelicSanctuaryBonuses(metaProgress),
+        biome: districtToBiome(ctx.card.districtId),
+        inRunMode: true,
+      },
+      false,
+    );
   };
 
   const handleStartSideContract = (contractId: string) => {
@@ -2188,7 +2474,8 @@ export default function App() {
     if (!ctx) return;
 
     audioEngine.play('select');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(true);
     setInTowerMatch(false);
 
@@ -2218,12 +2505,21 @@ export default function App() {
     setPreviewGrid(grid);
     setCustomDrafts(allDrafts);
 
-    startMatchWithGrid(grid, gridMaxSize, combatSeed, ctx.card.weather, allDrafts, 'standard', {
-      metaBonus: getRelicSanctuaryBonuses(metaProgress),
-      biome: districtToBiome(ctx.card.districtId),
-      inRunMode: true,
-      contractRuntime: ctx.contractRuntime,
-    });
+    startMatchWithGrid(
+      grid,
+      gridMaxSize,
+      combatSeed,
+      ctx.card.weather,
+      allDrafts,
+      'split_random',
+      {
+        metaBonus: getRelicSanctuaryBonuses(metaProgress),
+        biome: districtToBiome(ctx.card.districtId),
+        inRunMode: true,
+        contractRuntime: ctx.contractRuntime,
+      },
+      false,
+    );
   };
 
   const handleRetreatFromContract = () => {
@@ -2232,6 +2528,7 @@ export default function App() {
     }
     const res = retreatFromContractCombat(gameState);
     if (res.state !== gameState) {
+      if (combatPausedRef.current) setCombatPaused(false);
       applyResolution(res);
     }
   };
@@ -2273,7 +2570,8 @@ export default function App() {
     if (!ctx) return;
 
     audioEngine.play('select');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(true);
     setInTowerMatch(false);
 
@@ -2313,11 +2611,20 @@ export default function App() {
     setPreviewGrid(grid);
     setCustomDrafts(allDrafts);
 
-    startMatchWithGrid(grid, gridMaxSize, combatSeed, ctx.card.weather, allDrafts, 'standard', {
-      metaBonus: getRelicSanctuaryBonuses(metaProgress),
-      biome: districtToBiome(ctx.card.districtId),
-      inRunMode: true,
-    });
+    startMatchWithGrid(
+      grid,
+      gridMaxSize,
+      combatSeed,
+      ctx.card.weather,
+      allDrafts,
+      'split_random',
+      {
+        metaBonus: getRelicSanctuaryBonuses(metaProgress),
+        biome: districtToBiome(ctx.card.districtId),
+        inRunMode: true,
+      },
+      false,
+    );
   };
 
   const handleAbortMiniAct = () => {
@@ -2340,9 +2647,9 @@ export default function App() {
     setRunState(nextRun);
   };
 
-  const handleBuyMarketOfferInRun = (offerId: string) => {
+  const handleBuyMarketOfferInRun = (offerId: string, mercenaryCombats?: number) => {
     if (!runState || !runState.active) return;
-    const nextRun = buyMarketOfferInRun(runState, offerId);
+    const nextRun = buyMarketOfferInRun(runState, offerId, undefined, mercenaryCombats);
     if (nextRun !== runState) {
       audioEngine.play('buff');
       setRunState(nextRun);
@@ -2467,7 +2774,8 @@ export default function App() {
     if (!ctx) return;
 
     audioEngine.play('select');
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
     setInRunMatch(true);
 
     const { card, grid } = deploymentContext;
@@ -2507,12 +2815,13 @@ export default function App() {
       deploymentSeed,
       card.weather,
       stageDrafts,
-      'scattered',
+      'split_random',
       {
         metaBonus: getRelicSanctuaryBonuses(metaProgress),
         biome: districtBiomeMap[deploymentDistrict] ?? 'default',
         inRunMode: true,
       },
+      false,
     );
   };
 
@@ -2540,7 +2849,7 @@ export default function App() {
     item: ConsumableId,
     chosenElement?: 'Fogo' | 'Água' | 'Vento' | 'Terra',
   ) => {
-    if (gameState.phase !== 'combat' || isAnimating || autoAiMode) return;
+    if (gameState.phase !== 'combat' || isAnimating || isActiveUnitAuto) return;
     if (!inCampaignOrTower || !activeUnit || activeUnit.team !== 'blue') return;
 
     if (inTowerMatch && towerState) {
@@ -2557,6 +2866,7 @@ export default function App() {
       };
       saveTowerState(nextTower);
       setTowerState(nextTower);
+      if (combatPausedRef.current) setCombatPaused(false);
       applyResolution(res);
       return;
     }
@@ -2601,6 +2911,7 @@ export default function App() {
     };
     saveRunState(nextRun);
     setRunState(nextRun);
+    if (combatPausedRef.current) setCombatPaused(false);
     applyResolution(res);
   };
 
@@ -2708,7 +3019,10 @@ export default function App() {
     setPinnedUnitId(null);
     setActiveDicePopup(null);
     setIsAnimating(false);
-    setAutoAiMode(false);
+    setExhibitionAiVsAi(false);
+    setUnitAutoPersonas({});
+    setCombatPaused(false);
+    setAutoMenuOpen(false);
     setDeploymentDistrict(null);
     setFloatingTexts([]);
     sceneRef.current?.setAimLine(null);
@@ -2737,13 +3051,38 @@ export default function App() {
     if (!nextMuted) audioEngine.play('select');
   };
 
-  const handleToggleAutoAi = () => {
+  const handleToggleCombatPause = () => {
     audioEngine.play('select');
-    setAutoAiMode((prev) => {
-      const next = !prev;
-      if (next) {
-        setSelectedAction(null);
-      }
+    setCombatPaused((prev) => !prev);
+  };
+
+  const handleSelectCombatSpeed = (speed: CombatSpeed) => {
+    audioEngine.play('select');
+    setCombatSpeed(speed);
+    if (combatPaused) {
+      setCombatPaused(false);
+    }
+    try {
+      window.localStorage.setItem('tactical_combat_speed', String(speed));
+    } catch {
+      // Ignore storage access failures
+    }
+  };
+
+  const handleSelectUnitAutoPersona = (unitId: string, personaId: AiPersonaId) => {
+    audioEngine.play('select');
+    if (getActiveUnit(gameStateRef.current)?.id === unitId) {
+      setSelectedAction(null);
+    }
+    setUnitAutoPersonas((prev) => ({ ...prev, [unitId]: personaId }));
+  };
+
+  const handleDisableUnitAuto = (unitId: string) => {
+    audioEngine.play('select');
+    setUnitAutoPersonas((prev) => {
+      if (!(unitId in prev)) return prev;
+      const next = { ...prev };
+      delete next[unitId];
       return next;
     });
   };
@@ -2776,6 +3115,7 @@ export default function App() {
           Boolean(skill.grantsFullMove || skill.grantsMoveTiles) &&
           Boolean(updatedSelf && getAvailableMoveTiles(updatedSelf) > 0);
         setSelectedAction(shouldSelectMove ? { type: 'move' } : null);
+        if (combatPausedRef.current) setCombatPaused(false);
         applyResolution(res);
         return;
       }
@@ -2785,6 +3125,7 @@ export default function App() {
 
   const handleEndTurn = () => {
     if (isAnimating) return;
+    if (combatPausedRef.current) setCombatPaused(false);
     const res = endUnitTurn(gameState);
     applyResolution(res);
   };
@@ -2808,7 +3149,7 @@ export default function App() {
   const hoverSkillPreview: SkillPreview | undefined = useMemo(() => {
     if (
       gameState.phase !== 'combat' ||
-      autoAiMode ||
+      isActiveUnitAuto ||
       !activeUnit ||
       activeUnit.team !== 'blue' ||
       !activeSkillDef ||
@@ -2824,11 +3165,11 @@ export default function App() {
       hoveredCoord.z,
       skillExecOptions,
     );
-  }, [gameState, activeUnit, activeSkillDef, hoveredCoord, autoAiMode, skillExecOptions]);
+  }, [gameState, activeUnit, activeSkillDef, hoveredCoord, isActiveUnitAuto, skillExecOptions]);
 
   // Project floating texts to screen using nearest unit or grid fallback
   const getScreenForGrid = (gx: number, gz: number): { x: number; y: number } | null => {
-    const unitAt = gameState.units.find((u) => u.x === gx && u.z === gz);
+    const unitAt = isTileOccupiedByUnit(gx, gz, gameState.units);
     if (unitAt && projectedPositions[unitAt.id]) {
       return {
         x: projectedPositions[unitAt.id].screenX,
@@ -2916,7 +3257,6 @@ export default function App() {
                 (u.status.cocoonTurns ?? 0) > 0 ||
                 u.physicalRdShred > 0 ||
                 u.status.prone ||
-                u.status.crouching ||
                 u.status.hiddenTurns > 0 ||
                 u.needsReload ||
                 u.status.vigorTurns > 0 ||
@@ -2931,13 +3271,18 @@ export default function App() {
                 u.status.sandBlindTurns > 0 ||
                 u.status.assistedFleeTurns > 0 ||
                 u.status.assistedDcBonus > 0 ||
+                Boolean(u.untargetable) ||
                 isIncapacitated;
 
-              const plateCode = u.isMonster
-                ? getArchetypeDisplayName(u.unitClass).slice(0, 3).toUpperCase()
-                : PROFESSION_DEFINITIONS[resolveProfessionId(u.profession)].name
-                    .slice(0, 3)
-                    .toUpperCase();
+              const plateCode = u.isEscortNpc
+                ? u.npcRescued
+                  ? 'RES'
+                  : 'CAT'
+                : u.isMonster
+                  ? getArchetypeDisplayName(u.unitClass).slice(0, 3).toUpperCase()
+                  : PROFESSION_DEFINITIONS[resolveProfessionId(u.profession)].name
+                      .slice(0, 3)
+                      .toUpperCase();
 
               return (
                 <div
@@ -2949,14 +3294,18 @@ export default function App() {
                 >
                   {hasAnyTag && (
                     <div className="flex flex-wrap justify-center items-center gap-0.5 text-[9px] font-bold">
+                      {u.untargetable && (
+                        <span
+                          className={`rounded px-1 text-[#14100d] ${
+                            u.isEscortNpc && !u.npcRescued ? 'bg-amber-400' : 'bg-emerald-400'
+                          }`}
+                        >
+                          {u.isEscortNpc && !u.npcRescued ? 'CATIVO' : 'INALVEJ.'}
+                        </span>
+                      )}
                       {isMarked && (
                         <span className="rounded bg-amber-500 px-1 text-[#14100d]">
                           MARCADO
-                        </span>
-                      )}
-                      {u.status.crouching && (
-                        <span className="rounded bg-sky-200 px-1 text-[#14100d]">
-                          AGACH.
                         </span>
                       )}
                       {u.status.hiddenTurns > 0 && (
@@ -3197,11 +3546,16 @@ export default function App() {
             const dmgMatch = ft.text.match(/^(-\d+)(.*)$/);
             const isDamageNotice = Boolean(dmgMatch);
 
+            const floatAnimStyle = {
+              animationDuration: `${(4.3 / combatSpeed).toFixed(2)}s`,
+              animationPlayState: combatPaused ? ('paused' as const) : ('running' as const),
+            };
+
             if (isDodgeNotice) {
               return (
                 <div
                   key={ft.id}
-                  style={{ left: screen.x, top: screen.y - 34 }}
+                  style={{ left: screen.x, top: screen.y - 34, ...floatAnimStyle }}
                   className="animate-float-damage absolute z-10 text-center whitespace-nowrap"
                 >
                   <div className="inline-flex flex-col items-center rounded-lg border-2 border-sky-400/85 bg-[#0c141d]/94 px-3 py-1 shadow-[0_6px_20px_rgba(0,0,0,0.92)]">
@@ -3224,7 +3578,7 @@ export default function App() {
               return (
                 <div
                   key={ft.id}
-                  style={{ left: screen.x, top: screen.y - 36 }}
+                  style={{ left: screen.x, top: screen.y - 36, ...floatAnimStyle }}
                   className="animate-float-damage absolute z-10 text-center whitespace-nowrap"
                 >
                   <div
@@ -3263,7 +3617,7 @@ export default function App() {
             return (
               <div
                 key={ft.id}
-                style={{ left: screen.x, top: screen.y - 26, color: ft.color }}
+                style={{ left: screen.x, top: screen.y - 26, color: ft.color, ...floatAnimStyle }}
                 className="animate-float-damage absolute font-bold drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] text-center whitespace-nowrap"
               >
                 <div className="inline-flex flex-col items-center rounded-md border border-[#3a2b1d]/80 bg-[#120e0b]/85 px-2 py-0.5">
@@ -3344,6 +3698,7 @@ export default function App() {
           onFinishStageRest={handleFinishStageRest}
           onFinishStageMarket={handleFinishStageMarket}
           onToggleDeployHero={handleToggleDeployHero}
+          onSetHeroAutoPersona={handleSetHeroAutoPersonaInRun}
           onEquipItem={handleEquipItemInRun}
           onCampRest={handleCampShortRest}
           onCampTrain={handleCampTraining}
@@ -3359,6 +3714,7 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onReturnToMenu={handleBackToSetup}
           onAbandonRun={runState.campaignMode ? handleAbandonWithLegacy : handleAbandonRun}
+          onRetireAdventurers={handleRetireAdventurers}
           onStartAct1March={handleStartAct1March}
           onStartCampaignNode={handleStartCampaignNode}
           onResolveBifurcation={handleResolveBifurcation}
@@ -3548,7 +3904,7 @@ export default function App() {
       {gameState.phase === 'customize' && (
         <CustomizeOverlay
           drafts={customDrafts}
-          isAutoCombat={autoAiMode}
+          isAutoCombat={exhibitionAiVsAi}
           runState={inRunMatch ? runState : null}
           spawnMode={arenaSpawnMode}
           onChangeSpawnMode={(mode) => {
@@ -3608,15 +3964,17 @@ export default function App() {
             muted={muted}
             showLog={showLog}
             showAutoToggle={true}
-            autoAiMode={autoAiMode}
+            unitAutoPersonas={unitAutoPersonas}
             onFocusUnit={(u: CombatUnit) => {
-              sceneRef.current?.focusTile(u.x, u.z);
+              sceneRef.current?.focusTile(u.x, u.z, u.footprintSize);
               setPinnedUnitId(u.id);
               audioEngine.play('select');
             }}
             onToggleMute={handleToggleMute}
             onToggleLog={() => setShowLog((s) => !s)}
-            onToggleAutoAi={handleToggleAutoAi}
+            onAutoMenuOpenChange={setAutoMenuOpen}
+            onSelectUnitAutoPersona={handleSelectUnitAutoPersona}
+            onDisableUnitAuto={handleDisableUnitAuto}
             onReturnToSetup={handleBackToSetup}
           />
 
@@ -3657,8 +4015,7 @@ export default function App() {
                     {(gameState.contractRuntime.sabotageTargets ?? []).length}
                   </span>
                 )}
-                {(gameState.contractRuntime.kind === 'escort' ||
-                  gameState.contractRuntime.kind === 'rescue') && (
+                {gameState.contractRuntime.kind === 'escort' && (
                   <span>
                     NPCs Salvos: {gameState.contractRuntime.escortEscapedCount ?? 0}/
                     {gameState.contractRuntime.escortTotalNpcs ?? 1}
@@ -3667,6 +4024,31 @@ export default function App() {
                       : ''}
                   </span>
                 )}
+                {gameState.contractRuntime.kind === 'rescue' && (() => {
+                  const scout = gameState.units.find((u) => u.isEscortNpc);
+                  const rescued = Boolean(scout?.npcRescued);
+                  const alarmed = Boolean(gameState.contractRuntime?.rescueAlarmTriggered);
+                  return (
+                    <div className="flex flex-col gap-1">
+                      <span className={rescued ? 'text-emerald-300' : 'text-amber-200'}>
+                        {rescued
+                          ? 'Batedor: Resgatado (alvejável · 5 casas/turno) → proteja-o até a Zona Segura'
+                          : 'Batedor: Cativo atrás da guarda (alcance a 1 casela)'}
+                      </span>
+                      <span
+                        className={
+                          alarmed
+                            ? 'text-red-300 font-semibold'
+                            : 'text-amber-300/90'
+                        }
+                      >
+                        {alarmed
+                          ? 'Alarme: ATIVO — Guarnição hostil!'
+                          : 'Alarme: Inativo — Cruzar para a metade inimiga aciona a guarda'}
+                      </span>
+                    </div>
+                  );
+                })()}
                 {gameState.contractRuntime.kind === 'defense' && (
                   <span>
                     Caixas Intactas:{' '}
@@ -3697,6 +4079,10 @@ export default function App() {
             selectedSkill={activeSkillDef}
             skillPreview={hoverSkillPreview}
             biome={gameState.biome}
+            unitAutoPersonas={unitAutoPersonas}
+            onSelectUnitAutoPersona={handleSelectUnitAutoPersona}
+            onDisableUnitAuto={handleDisableUnitAuto}
+            onAiMenuOpenChange={setTooltipAutoMenuOpen}
           />
 
           <CombatLogDrawer
@@ -3711,7 +4097,19 @@ export default function App() {
               allUnits={gameState.units}
               selectedAction={selectedAction}
               isAnimating={isAnimating}
-              isAutoCombat={autoAiMode}
+              isAutoCombat={isActiveUnitAuto}
+              autoPersonaName={
+                isActiveUnitAutonomousNpc
+                  ? 'Fuga Automática (Batedor)'
+                  : activeUnitAutoPersona
+                    ? AI_PERSONAS[activeUnitAutoPersona].name
+                    : undefined
+              }
+              isCombatPaused={combatPaused}
+              onResumeCombat={() => {
+                audioEngine.play('select');
+                setCombatPaused(false);
+              }}
               inRunMode={inCampaignOrTower}
               runGold={availableRunGold}
               taunterName={
@@ -3772,7 +4170,21 @@ export default function App() {
             />
           )}
 
+          {gameState.phase === 'combat' && (
+            <CombatSpeedControlsBox
+              combatPaused={combatPaused}
+              combatSpeed={combatSpeed}
+              onTogglePause={handleToggleCombatPause}
+              onSelectSpeed={handleSelectCombatSpeed}
+            />
+          )}
+
           <CameraControlsBox
+            cameraLocked={cameraLocked}
+            onToggleCameraLock={() => {
+              audioEngine.play('select');
+              setCameraLocked((prev) => !prev);
+            }}
             onRotateCamera={(dir) => sceneRef.current?.rotateCameraStep(dir)}
             onZoomCamera={(d) => sceneRef.current?.zoomCamera(d)}
             onCenterCamera={() => sceneRef.current?.centerCamera()}
@@ -3785,6 +4197,8 @@ export default function App() {
         popup={activeDicePopup?.event ?? null}
         durationMs={activeDicePopup?.durationMs}
         rollLockMs={activeDicePopup?.rollLockMs}
+        speed={combatSpeed}
+        paused={combatPaused}
       />
 
       {/* Roguelike Post-Arena Reward, Hero XP & Skill Manuals Modal */}
@@ -3832,8 +4246,22 @@ export default function App() {
             onStartFreshRun={handleStartFreshRun}
             onRewindToCheckpoint={runState?.actCheckpoint ? handleRewindToCheckpoint : undefined}
             onAbandonWithLegacy={runState?.campaignMode ? handleAbandonWithLegacy : undefined}
+            onRetireAdventurers={runState ? handleRetireAdventurers : undefined}
+            metaSpiritualChestCount={metaProgress.spiritualChest?.length ?? 0}
             onStartFreshTower={handleStartFreshTower}
             onContinueTowerReserve={handleReturnToTowerWithReserve}
+            contractFailed={Boolean(contractFailureReason)}
+            contractFailureReason={contractFailureReason}
+            onReturnToCampaignHub={() => {
+              setContractFailureReason(null);
+              setInRunMatch(false);
+              setGameState((prev) => ({
+                ...prev,
+                phase: 'act1_hub',
+                units: [],
+                winner: null,
+              }));
+            }}
           />
         )}
     </div>

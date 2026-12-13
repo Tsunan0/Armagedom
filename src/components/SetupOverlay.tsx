@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   Feather,
+  FileSpreadsheet,
   Flame,
   Layers,
   Mountain,
@@ -25,6 +26,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { ArsenalSheetsModal } from './ArsenalSheetsModal';
 import { WEATHER_META } from '../game/elements';
 import { ARENA_DENSITY_META, ARENA_DENSITY_ORDER } from '../game/mapGenerator';
 import {
@@ -172,6 +174,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
   const [tab, setTab] = useState<'setup' | 'proficiencies' | 'bestiary'>('setup');
   const [inspectArena, setInspectArena] = useState(false);
   const [showAutoPrompt, setShowAutoPrompt] = useState(false);
+  const [showArsenalModal, setShowArsenalModal] = useState(false);
 
   const blueTotal = blueSlots.length;
   const redTotal = redSlots.length;
@@ -274,6 +277,15 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                 Bestiário
               </button>
             </div>
+
+            <button
+              onClick={() => setShowArsenalModal(true)}
+              title="Abrir Catálogo do Arsenal e exportar para Google Sheets"
+              className="flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-950/35 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/45 transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+              Arsenal &amp; Sheets
+            </button>
 
             <button
               onClick={() => setInspectArena(true)}
@@ -433,7 +445,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
-                    {(['procedural', 9, 14] as MapSizePreset[]).map((preset) => (
+                    {(['procedural', 24, 36] as MapSizePreset[]).map((preset) => (
                       <button
                         key={String(preset)}
                         onClick={() => onChangeMapSizePreset(preset)}
@@ -449,7 +461,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                         <div className="text-[10px] text-[#9f917c] truncate">
                           {preset === 'procedural'
                             ? 'Retangular Auto'
-                            : preset === 9
+                            : preset === 24
                               ? 'Escaramuça'
                               : 'Arena Ampla'}
                         </div>
@@ -948,6 +960,10 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {showArsenalModal && (
+        <ArsenalSheetsModal onClose={() => setShowArsenalModal(false)} />
       )}
     </div>
   );

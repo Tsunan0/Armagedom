@@ -1,6 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
+  AlertTriangle,
+  Archive,
   Building2,
+  Compass,
   Layers,
   RefreshCw,
   RotateCcw,
@@ -13,6 +16,7 @@ import { calculateGloryShardsFromStats } from '../game/metaProgression';
 import { PROFESSION_DEFINITIONS } from '../game/professions';
 import { MatchStats, RunState, Team, TowerRecord, TowerState } from '../game/types';
 import { PartySummaryPanel } from './PartySummaryPanel';
+import { RetireAdventurersModal } from './RetireAdventurersModal';
 
 interface GameOverModalProps {
   winner: Team;
@@ -29,6 +33,11 @@ interface GameOverModalProps {
   onAbandonWithLegacy?: () => void;
   onStartFreshTower?: () => void;
   onContinueTowerReserve?: () => void;
+  contractFailed?: boolean;
+  contractFailureReason?: string | null;
+  onReturnToCampaignHub?: () => void;
+  metaSpiritualChestCount?: number;
+  onRetireAdventurers?: (selectedItemUids: number[]) => void;
 }
 
 export const GameOverModal: React.FC<GameOverModalProps> = ({
@@ -46,11 +55,18 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   onAbandonWithLegacy,
   onStartFreshTower,
   onContinueTowerReserve,
+  contractFailed = false,
+  contractFailureReason,
+  onReturnToCampaignHub,
+  metaSpiritualChestCount = 0,
+  onRetireAdventurers,
 }) => {
+  const [showRetireModal, setShowRetireModal] = useState(false);
   const blueWon = winner === 'blue';
   const isTowerEnd = Boolean(towerState?.failed);
   const isTowerReserveSurvive = Boolean(towerState && !towerState.failed && !blueWon);
-  const isAct1Run = Boolean(runState && !isTowerEnd && !isTowerReserveSurvive);
+  const isContractFailure = Boolean(contractFailed && !blueWon && !isTowerEnd && !isTowerReserveSurvive);
+  const isAct1Run = Boolean(runState && !isTowerEnd && !isTowerReserveSurvive && !isContractFailure);
   const isRunCompleted = Boolean(runState?.completedRun && blueWon && !isTowerEnd && !isTowerReserveSurvive);
   const isRunDefeat = Boolean(isAct1Run && !blueWon);
 
@@ -65,13 +81,17 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             className={`flex h-14 w-14 items-center justify-center rounded-full border ${
               isTowerEnd
                 ? 'border-indigo-400/50 bg-indigo-500/15 text-indigo-300'
-                : blueWon
+                : isContractFailure
                   ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
-                  : 'border-rose-500/50 bg-rose-500/15 text-rose-400'
+                  : blueWon
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                    : 'border-rose-500/50 bg-rose-500/15 text-rose-400'
             }`}
           >
             {isTowerEnd ? (
               <Layers className="w-7 h-7" />
+            ) : isContractFailure ? (
+              <AlertTriangle className="w-7 h-7" />
             ) : blueWon ? (
               <Trophy className="w-7 h-7" />
             ) : (
@@ -83,24 +103,28 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               ? `Fim da Escalada — Torre Infinita (Andar ${towerState?.floor ?? 1})`
               : isTowerReserveSurvive
                 ? `Esquadrão Abatido no Andar ${towerState?.floor ?? 1} — Reserva Sobreviveu`
-                : isRunCompleted
-                  ? 'Ato 1 Conquistado!'
-                  : isRunDefeat
-                    ? 'Companhia Dizimada — Fim da Expedição'
-                    : blueWon
-                      ? 'Vitória da Companhia Azul!'
-                      : 'Derrota — Vitória da Hoste Vermelha'}
+                : isContractFailure
+                  ? 'Derrota em Combate — A Run Continua Ativa'
+                  : isRunCompleted
+                    ? 'Ato 1 Conquistado!'
+                    : isRunDefeat
+                      ? 'TPK — Companhia Dizimada (Fim da Run)'
+                      : blueWon
+                        ? 'Vitória da Companhia Azul!'
+                        : 'Derrota — Vitória da Hoste Vermelha'}
           </h2>
           <p className="text-xs text-[#b7ab98]">
             {isTowerEnd && towerState
               ? `Todos os heróis vivos tombaram no Andar ${towerState.floor}. Andares conquistados nesta escalada: ${towerState.highestFloorCleared} · Chefes derrotados: ${towerState.bossesDefeated}${towerRecord ? ` · Recorde histórico: Andar ${towerRecord.highestFloorCleared}` : ''}.`
               : isTowerReserveSurvive && towerState
                 ? `Os heróis que lutaram neste andar morreram permanentemente, mas ${towerState.roster.length} sobrevivente(s) na reserva podem tentar o Andar ${towerState.floor} novamente.`
-                : isRunCompleted
-                  ? `Você conquistou todos os 4 Distritos (${act1Stats?.arenasCompleted ?? 24}/24 Arenas) e superou os Mini-Chefes do Ato 1 em ${stats.rounds} rodadas finais!`
-                  : isRunDefeat
-                    ? 'Todos os heróis escalados tombaram em combate. Os Fragmentos de Glória conquistados foram salvos na Vila.'
-                    : `Combate concluído em ${stats.rounds} rodada${stats.rounds > 1 ? 's' : ''}.`}
+                : isContractFailure
+                  ? `${contractFailureReason ?? 'O grupo falhou neste combate.'} Ainda restam ${runState?.reserveSquad.length ?? 1} herói(s) vivo(s) na companhia — a Run só termina se todos morrerem.`
+                  : isRunCompleted
+                    ? `Você conquistou todos os 4 Distritos (${act1Stats?.arenasCompleted ?? 24}/24 Arenas) e superou os Mini-Chefes do Ato 1 em ${stats.rounds} rodadas finais!`
+                    : isRunDefeat
+                      ? 'Todos os heróis da companhia morreram (TPK). Você pode aposentar a equipe para guardar itens escolhidos no Baú Espiritual e iniciar uma nova Run.'
+                      : `Combate concluído em ${stats.rounds} rodada${stats.rounds > 1 ? 's' : ''}.`}
           </p>
         </div>
 
@@ -216,6 +240,16 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 Voltar à Torre com a Reserva ({towerState?.roster.length ?? 0} vivos)
               </button>
             )
+          ) : isContractFailure ? (
+            onReturnToCampaignHub && (
+              <button
+                onClick={onReturnToCampaignHub}
+                className="flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-[#140e09] hover:bg-amber-500 transition cursor-pointer"
+              >
+                <Compass className="w-4 h-4" />
+                Voltar ao Acampamento da Campanha
+              </button>
+            )
           ) : (isRunCompleted || isRunDefeat) ? (
             <>
               {isRunDefeat && runState?.campaignMode && (
@@ -238,7 +272,21 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                         </span>
                       </button>
                     )}
-                    {onAbandonWithLegacy && (
+                    {onRetireAdventurers && runState && (
+                      <button
+                        onClick={() => setShowRetireModal(true)}
+                        className="flex flex-col items-start gap-1 rounded-lg border border-amber-400/70 bg-amber-950/45 p-3 text-left hover:bg-amber-900/55 transition cursor-pointer"
+                      >
+                        <span className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
+                          <Archive className="w-4 h-4 text-amber-300 shrink-0" />
+                          Aposentar Aventureiros &amp; Nova Run
+                        </span>
+                        <span className="text-[11px] text-[#dfd1bc] leading-snug">
+                          Escolha quais itens da expedição guardar no Baú Espiritual permanente e comece imediatamente uma nova Run.
+                        </span>
+                      </button>
+                    )}
+                    {onAbandonWithLegacy && !onRetireAdventurers && (
                       <button
                         onClick={onAbandonWithLegacy}
                         className="flex flex-col items-start gap-1 rounded-lg border border-amber-500/60 bg-amber-950/35 p-3 text-left hover:bg-amber-900/45 transition cursor-pointer"
@@ -301,6 +349,19 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </button>
         </div>
       </div>
+
+      {showRetireModal && runState && onRetireAdventurers && (
+        <RetireAdventurersModal
+          run={runState}
+          currentChestCount={metaSpiritualChestCount}
+          isTpk={isRunDefeat}
+          onCancel={() => setShowRetireModal(false)}
+          onConfirmRetire={(selectedUids) => {
+            setShowRetireModal(false);
+            onRetireAdventurers(selectedUids);
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -31,6 +31,8 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
       pmSpent: acc.pmSpent + row.pmSpent,
       kills: acc.kills + row.kills,
       dodges: acc.dodges + row.dodges,
+      buffsApplied: acc.buffsApplied + (row.buffsApplied ?? 0),
+      debuffsApplied: acc.debuffsApplied + (row.debuffsApplied ?? 0),
     }),
     {
       damageDealt: 0,
@@ -42,6 +44,8 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
       pmSpent: 0,
       kills: 0,
       dodges: 0,
+      buffsApplied: 0,
+      debuffsApplied: 0,
     },
   );
 
@@ -102,6 +106,7 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
                   Mitigado (F/M)
                 </span>
               </th>
+              <th className="py-2 px-2 text-right font-semibold whitespace-nowrap">Buff / Deb</th>
               <th className="py-2 px-2 text-right font-semibold whitespace-nowrap">PM Gasto</th>
               <th className="py-2 pl-2 text-right font-semibold whitespace-nowrap">Abates / Esq</th>
             </tr>
@@ -148,6 +153,11 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
                     <span className="text-[#6f614e]"> / </span>
                     <span className="text-violet-300 font-semibold">{row.magicMitigated}</span>
                   </td>
+                  <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                    <span className="text-amber-300 font-semibold">{row.buffsApplied ?? 0}</span>
+                    <span className="text-[#6f614e]"> / </span>
+                    <span className="text-fuchsia-300 font-semibold">{row.debuffsApplied ?? 0}</span>
+                  </td>
                   <td className="py-2 px-2 text-right font-mono text-indigo-300 tabular-nums whitespace-nowrap">
                     {row.pmSpent}
                   </td>
@@ -175,6 +185,11 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
                   <span className="text-sky-300">{totals.physicalMitigated}</span>
                   <span className="text-[#6f614e]"> / </span>
                   <span className="text-violet-300">{totals.magicMitigated}</span>
+                </td>
+                <td className="py-2 px-2 text-right">
+                  <span className="text-amber-300">{totals.buffsApplied}</span>
+                  <span className="text-[#6f614e]"> / </span>
+                  <span className="text-fuchsia-300">{totals.debuffsApplied}</span>
                 </td>
                 <td className="py-2 px-2 text-right text-indigo-300">{totals.pmSpent}</td>
                 <td className="py-2 pl-2 text-right">

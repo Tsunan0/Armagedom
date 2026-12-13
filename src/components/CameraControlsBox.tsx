@@ -1,13 +1,17 @@
 import React from 'react';
-import { Compass, RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Compass, Lock, RotateCcw, RotateCw, Unlock, ZoomIn, ZoomOut } from 'lucide-react';
 
 interface CameraControlsBoxProps {
+  cameraLocked: boolean;
+  onToggleCameraLock: () => void;
   onRotateCamera: (dir: 1 | -1) => void;
   onZoomCamera: (delta: number) => void;
   onCenterCamera: () => void;
 }
 
 export const CameraControlsBox: React.FC<CameraControlsBoxProps> = ({
+  cameraLocked,
+  onToggleCameraLock,
   onRotateCamera,
   onZoomCamera,
   onCenterCamera,
@@ -63,6 +67,24 @@ export const CameraControlsBox: React.FC<CameraControlsBoxProps> = ({
           className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#3a2b1d] bg-[#1b1511] text-[#d6cbb8] hover:border-amber-500/60 hover:text-amber-300 transition cursor-pointer shrink-0"
         >
           <Compass className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onToggleCameraLock}
+          title={
+            cameraLocked
+              ? 'Câmera Travada no Personagem (clique para destravar)'
+              : 'Câmera Destravada (clique para travar no personagem)'
+          }
+          aria-label={cameraLocked ? 'Destravar Câmera' : 'Travar Câmera'}
+          aria-pressed={cameraLocked}
+          className={`flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer shrink-0 ${
+            cameraLocked
+              ? 'border-amber-500/75 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+              : 'border-[#3a2b1d] bg-[#1b1511] text-[#d6cbb8] hover:border-amber-500/60 hover:text-amber-300'
+          }`}
+        >
+          {cameraLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
         </button>
       </div>
     </div>

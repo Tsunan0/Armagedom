@@ -1,20 +1,30 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Dices, Flame, Shield, Sparkles, Swords } from 'lucide-react';
 import { DicePopupEvent } from '../game/types';
+import { CombatSpeed } from './CombatSpeedControlsBox';
 
 interface DiceRollPopupProps {
   popup: DicePopupEvent | null;
   durationMs?: number;
   rollLockMs?: number;
+  speed?: CombatSpeed;
+  paused?: boolean;
 }
 
 export const DiceRollPopup: React.FC<DiceRollPopupProps> = ({
   popup,
   durationMs = 3150,
   rollLockMs = 650,
+  speed = 1,
+  paused = false,
 }) => {
   const [rollingFaces, setRollingFaces] = useState<number[]>([]);
   const [revealed, setRevealed] = useState<boolean>(false);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const speedRef = useRef<CombatSpeed>(speed);
+  speedRef.current = speed;
+  const pausedRef = useRef<boolean>(paused);
+  pausedRef.current = paused;
 
   useEffect(() => {
     if (!popup) {
@@ -30,22 +40,52 @@ export const DiceRollPopup: React.FC<DiceRollPopupProps> = ({
       Array.from({ length: count }, () => 1 + Math.floor(Math.random() * sides));
 
     setRollingFaces(makeRandomFaces());
+    if (progressBarRef.current) {
+      progressBarRef.current.style.transform = 'scaleX(1)';
+    }
 
-    const interval = window.setInterval(() => {
-      setRollingFaces(makeRandomFaces());
-    }, 85);
+    let elapsedSimMs = 0;
+    let lastFaceSwapSimMs = 0;
+    let isRevealed = false;
+    let lastNow = performance.now();
+    let rafId = 0;
+    const safeDuration = Math.max(1, durationMs);
 
-    const lockTimer = window.setTimeout(() => {
-      window.clearInterval(interval);
-      setRollingFaces(popup.rolledValues);
-      setRevealed(true);
-    }, rollLockMs);
+    const tick = (now: number) => {
+      const rawDtMs = Math.min(Math.max(0, now - lastNow), 50);
+      lastNow = now;
+
+      if (!pausedRef.current) {
+        elapsedSimMs += rawDtMs * speedRef.current;
+
+        if (progressBarRef.current) {
+          const remainingFrac = Math.max(0, 1 - elapsedSimMs / safeDuration);
+          progressBarRef.current.style.transform = `scaleX(${remainingFrac})`;
+        }
+
+        if (!isRevealed) {
+          if (elapsedSimMs >= rollLockMs) {
+            isRevealed = true;
+            setRollingFaces(popup.rolledValues);
+            setRevealed(true);
+          } else if (elapsedSimMs - lastFaceSwapSimMs >= 85) {
+            lastFaceSwapSimMs = elapsedSimMs;
+            setRollingFaces(makeRandomFaces());
+          }
+        }
+      }
+
+      if (elapsedSimMs < safeDuration) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
 
     return () => {
-      window.clearInterval(interval);
-      window.clearTimeout(lockTimer);
+      window.cancelAnimationFrame(rafId);
     };
-  }, [popup, rollLockMs]);
+  }, [popup, durationMs, rollLockMs]);
 
   if (!popup) return null;
 
@@ -78,6 +118,10 @@ export const DiceRollPopup: React.FC<DiceRollPopupProps> = ({
     <div className="pointer-events-none fixed left-0 top-1/2 -translate-y-1/2 z-30">
       <div
         key={popup.id}
+        style={{
+          animationDuration: `${Math.round(350 / speed)}ms`,
+          animationPlayState: paused ? 'paused' : 'running',
+        }}
         className={`animate-dice-pop relative w-[278px] sm:w-[305px] overflow-hidden rounded-r-xl rounded-l-none border-2 border-l-0 bg-[#14100d]/95 px-3 py-2.5 shadow-2xl ${teamAccent}`}
       >
         {/* Header */}
@@ -244,8 +288,9 @@ export const DiceRollPopup: React.FC<DiceRollPopupProps> = ({
         {/* Countdown Bar */}
         <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[#2a2017]">
           <div
-            className="animate-dice-timer h-full bg-amber-400"
-            style={{ animationDuration: `${durationMs}ms` }}
+            ref={progressBarRef}
+            className="h-full w-full origin-left bg-amber-400 will-change-transform"
+            style={{ transform: 'scaleX(1)' }}
           />
         </div>
       </div>

@@ -34,13 +34,197 @@ export function doesTileBlockLoS(tile: TileData): boolean {
   return blocksLineOfSight(tile.obstacle, tile.destroyed);
 }
 
+export function getUnitFootprintSize(
+  unit?: { footprintSize?: 1 | 2 | 3 } | null,
+): 1 | 2 | 3 {
+  if (!unit?.footprintSize) return 1;
+  return unit.footprintSize === 3 ? 3 : unit.footprintSize === 2 ? 2 : 1;
+}
+
+export function getUnitOccupiedTiles(
+  unit: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  overrideX?: number,
+  overrideZ?: number,
+): GridCoord[] {
+  const s = getUnitFootprintSize(unit);
+  const ax = overrideX ?? unit.x;
+  const az = overrideZ ?? unit.z;
+  const tiles: GridCoord[] = [];
+  for (let dz = 0; dz < s; dz++) {
+    for (let dx = 0; dx < s; dx++) {
+      tiles.push({ x: ax + dx, z: az + dz });
+    }
+  }
+  return tiles;
+}
+
+export function unitOccupiesTile(
+  unit: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  tx: number,
+  tz: number,
+): boolean {
+  const s = getUnitFootprintSize(unit);
+  return tx >= unit.x && tx < unit.x + s && tz >= unit.z && tz < unit.z + s;
+}
+
+export function getUnitCenterCoord(
+  unit: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+): { x: number; z: number } {
+  const offset = (getUnitFootprintSize(unit) - 1) * 0.5;
+  return { x: unit.x + offset, z: unit.z + offset };
+}
+
+export function getClosestFootprintTile(
+  unit: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  from: GridCoord,
+): GridCoord {
+  const s = getUnitFootprintSize(unit);
+  return {
+    x: Math.max(unit.x, Math.min(unit.x + s - 1, from.x)),
+    z: Math.max(unit.z, Math.min(unit.z + s - 1, from.z)),
+  };
+}
+
+export function getClosestFootprintTilePair(
+  a: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  b: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+): { from: GridCoord; to: GridCoord } {
+  const bCenter = getUnitCenterCoord(b);
+  const from = getClosestFootprintTile(a, {
+    x: Math.round(bCenter.x),
+    z: Math.round(bCenter.z),
+  });
+  const to = getClosestFootprintTile(b, from);
+  const refinedFrom = getClosestFootprintTile(a, to);
+  return { from: refinedFrom, to };
+}
+
+export function unitToTileDistance(
+  unit: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  coord: GridCoord,
+): number {
+  const closest = getClosestFootprintTile(unit, coord);
+  return Math.abs(closest.x - coord.x) + Math.abs(closest.z - coord.z);
+}
+
+export function unitGridDistance(
+  a: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  b: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+): number {
+  const sa = getUnitFootprintSize(a);
+  const sb = getUnitFootprintSize(b);
+  const dx =
+    a.x + sa - 1 < b.x
+      ? b.x - (a.x + sa - 1)
+      : b.x + sb - 1 < a.x
+        ? a.x - (b.x + sb - 1)
+        : 0;
+  const dz =
+    a.z + sa - 1 < b.z
+      ? b.z - (a.z + sa - 1)
+      : b.z + sb - 1 < a.z
+        ? a.z - (b.z + sb - 1)
+        : 0;
+  return dx + dz;
+}
+
+export function unitChebyshevDistance(
+  a: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  b: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+): number {
+  const sa = getUnitFootprintSize(a);
+  const sb = getUnitFootprintSize(b);
+  const dx =
+    a.x + sa - 1 < b.x
+      ? b.x - (a.x + sa - 1)
+      : b.x + sb - 1 < a.x
+        ? a.x - (b.x + sb - 1)
+        : 0;
+  const dz =
+    a.z + sa - 1 < b.z
+      ? b.z - (a.z + sa - 1)
+      : b.z + sb - 1 < a.z
+        ? a.z - (b.z + sb - 1)
+        : 0;
+  return Math.max(dx, dz);
+}
+
+export function getSurroundingRingCoordsForUnit(
+  unit: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  mapWidth: number,
+  mapHeight: number,
+  includeSelf = false,
+): GridCoord[] {
+  const s = getUnitFootprintSize(unit);
+  const coords: GridCoord[] = [];
+  for (let gz = unit.z - 1; gz <= unit.z + s; gz++) {
+    for (let gx = unit.x - 1; gx <= unit.x + s; gx++) {
+      if (gx < 0 || gx >= mapWidth || gz < 0 || gz >= mapHeight) continue;
+      if (!includeSelf && unitOccupiesTile(unit, gx, gz)) continue;
+      coords.push({ x: gx, z: gz });
+    }
+  }
+  return coords;
+}
+
 export function isTileOccupiedByUnit(
   x: number,
   z: number,
   units: CombatUnit[],
   ignoreUnitId?: string,
 ): CombatUnit | undefined {
-  return units.find((u) => u.alive && u.id !== ignoreUnitId && u.x === x && u.z === z);
+  return units.find(
+    (u) => u.alive && u.id !== ignoreUnitId && unitOccupiesTile(u, x, z),
+  );
+}
+
+export function canFootprintFitAt(
+  grid: TileData[][],
+  width: number,
+  height: number,
+  units: CombatUnit[],
+  unit: {
+    id?: string;
+    team?: CombatUnit['team'];
+    footprintSize?: 1 | 2 | 3;
+    canFly?: boolean;
+    incorporeal?: boolean;
+  },
+  ax: number,
+  az: number,
+  options?: {
+    forStop?: boolean;
+    canPassEnemies?: boolean;
+  },
+): boolean {
+  const s = getUnitFootprintSize(unit);
+  if (ax < 0 || az < 0 || ax + s > width || az + s > height) return false;
+  const forStop = options?.forStop ?? true;
+  const canPassEnemies = Boolean(options?.canPassEnemies);
+
+  for (let dz = 0; dz < s; dz++) {
+    for (let dx = 0; dx < s; dx++) {
+      const gx = ax + dx;
+      const gz = az + dz;
+      const tile = grid[gz]?.[gx];
+      if (!tile) return false;
+      if (forStop) {
+        if (!isTilePassable(tile)) return false;
+      } else if (!unit.incorporeal) {
+        const ok = unit.canFly ? isTileFlyableOver(tile) : isTilePassable(tile);
+        if (!ok) return false;
+      }
+
+      const occ = isTileOccupiedByUnit(gx, gz, units, unit.id);
+      if (occ) {
+        if (forStop) return false;
+        if (!unit.incorporeal && (!canPassEnemies || occ.team === unit.team)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
 }
 
 export interface ReachableTileNode {
@@ -59,7 +243,6 @@ export function computeReachableTiles(
 ): Map<string, ReachableTileNode> {
   if (
     maxSteps <= 0 ||
-    unit.status.crouching ||
     unit.status.hiddenTurns > 0 ||
     unit.status.rootedTurns > 0 ||
     unit.status.paralyzedTurns > 0 ||
@@ -71,14 +254,10 @@ export function computeReachableTiles(
 
   const height = grid.length;
   const width = grid[0]?.length ?? size;
+  const footprintSize = getUnitFootprintSize(unit);
 
   const canPassEnemies =
     unit.incorporeal || (!unit.isMonster && RACE_DEFINITIONS[unit.race].canPassThroughEnemies);
-  const canStepTile = (tile: TileData): boolean => {
-    if (unit.incorporeal) return true;
-    if (unit.canFly) return isTileFlyableOver(tile);
-    return isTilePassable(tile);
-  };
   const hasPushcart = !unit.isMonster && (unit.skills?.merchant_pushcart ?? 0) >= 1;
   const stepCost =
     weather === 'blizzard' && !unit.canFly && !unit.canWalkOnWater && !hasPushcart ? 2 : 1;
@@ -106,16 +285,15 @@ export function computeReachableTiles(
     for (const [dx, dz] of dirs) {
       const nx = cur.x + dx;
       const nz = cur.z + dz;
-      if (nx < 0 || nx >= width || nz < 0 || nz >= height) continue;
+      if (nx < 0 || nx + footprintSize > width || nz < 0 || nz + footprintSize > height) continue;
 
-      const tile = grid[nz][nx];
-      if (!canStepTile(tile)) continue;
-
-      const occupant = isTileOccupiedByUnit(nx, nz, units, unit.id);
-      if (occupant) {
-        if (!unit.incorporeal && (!canPassEnemies || occupant.team === unit.team)) {
-          continue;
-        }
+      if (
+        !canFootprintFitAt(grid, width, height, units, unit, nx, nz, {
+          forStop: false,
+          canPassEnemies,
+        })
+      ) {
+        continue;
       }
 
       const nextCost = cur.cost + stepCost;
@@ -130,19 +308,13 @@ export function computeReachableTiles(
     }
   }
 
-  const occupiedKeys = new Set<string>();
-  for (const u of units) {
-    if (u.alive && u.id !== unit.id) {
-      occupiedKeys.add(`${u.x},${u.z}`);
-    }
-  }
-
   const distMap = new Map<string, ReachableTileNode>();
   for (const [key, node] of allNodes.entries()) {
-    if (key === startKey || occupiedKeys.has(key)) continue;
+    if (key === startKey) continue;
     const [xs, zs] = key.split(',').map(Number);
-    const t = grid[zs]?.[xs];
-    if (!t || !isTilePassable(t)) continue;
+    if (!canFootprintFitAt(grid, width, height, units, unit, xs, zs, { forStop: true })) {
+      continue;
+    }
 
     const fullPath: GridCoord[] = [];
     let curKey: string | null = key;
@@ -193,8 +365,10 @@ export function isFlankingTarget(
   target: CombatUnit,
   units: CombatUnit[],
 ): boolean {
-  const ax = attacker.x - target.x;
-  const az = attacker.z - target.z;
+  const atkCenter = getUnitCenterCoord(attacker);
+  const tgtCenter = getUnitCenterCoord(target);
+  const ax = atkCenter.x - tgtCenter.x;
+  const az = atkCenter.z - tgtCenter.z;
   const aLen = Math.hypot(ax, az);
   if (aLen === 0) return false;
 
@@ -203,19 +377,20 @@ export function isFlankingTarget(
       u.alive &&
       u.id !== attacker.id &&
       u.team === attacker.team &&
-      gridDistance(u, target) <= 1,
+      unitGridDistance(u, target) <= 1,
   );
   if (alliesAdj.length === 0) return false;
 
   for (const ally of alliesAdj) {
-    const bx = ally.x - target.x;
-    const bz = ally.z - target.z;
+    const allyCenter = getUnitCenterCoord(ally);
+    const bx = allyCenter.x - tgtCenter.x;
+    const bz = allyCenter.z - tgtCenter.z;
     const bLen = Math.hypot(bx, bz);
     if (bLen === 0) continue;
     const dot = (ax / aLen) * (bx / bLen) + (az / aLen) * (bz / bLen);
     if (dot <= -0.25) return true;
   }
-  return alliesAdj.length >= 1 && gridDistance(attacker, target) <= 1;
+  return alliesAdj.length >= 1 && unitGridDistance(attacker, target) <= 1;
 }
 
 function segmentIntersectsTileBox(
@@ -334,6 +509,9 @@ export function evaluateLineOfSightAndCover(
   const minZ = Math.max(0, Math.min(az, tz));
   const maxZ = Math.min(height - 1, Math.max(az, tz));
 
+  const originUnit = isTileOccupiedByUnit(ax, az, units);
+  const destUnit = isTileOccupiedByUnit(tx, tz, units);
+
   let sawHalfCover = false;
 
   // 1. Exact 2D segment-vs-tile-AABB check for every tile in the ray's bounding box
@@ -351,7 +529,13 @@ export function evaluateLineOfSightAndCover(
         sawHalfCover = true;
       }
 
-      const blockingUnit = units.find((u) => u.alive && u.x === gx && u.z === gz);
+      const blockingUnit = units.find(
+        (u) =>
+          u.alive &&
+          u.id !== originUnit?.id &&
+          u.id !== destUnit?.id &&
+          unitOccupiesTile(u, gx, gz),
+      );
       if (blockingUnit) {
         sawHalfCover = true;
       }

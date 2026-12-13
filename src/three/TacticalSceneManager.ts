@@ -175,6 +175,7 @@ export class TacticalSceneManager {
   private textures: ProceduralTextures;
   private isSoftwareGl: boolean;
   private envRenderTarget: THREE.WebGLRenderTarget;
+  private keyLight!: THREE.DirectionalLight;
 
   private boardGroup = new THREE.Group();
   private obstacleGroup = new THREE.Group();
@@ -187,6 +188,7 @@ export class TacticalSceneManager {
   private mapHeight = 9;
   private currentBiome: ArenaBiome = 'default';
   private unitMeshes = new Map<string, THREE.Group>();
+  private unitFootprintMarkers = new Map<string, THREE.Group>();
   private obstacleMeshes = new Map<string, THREE.Object3D>();
   private tileMeshes = new Map<
     string,
@@ -206,7 +208,7 @@ export class TacticalSceneManager {
   private pathLine: THREE.Line | null = null;
   private aimLine: THREE.Line | null = null;
   private aimTargetRing: THREE.Mesh | null = null;
-  private activeHalo: THREE.Mesh;
+  private activeHalo: THREE.Group;
   private turnArrow: THREE.Group;
   private turnArrowTarget = new THREE.Vector3(0, 1.5, 0);
   private turnArrowActive = false;
@@ -239,7 +241,11 @@ export class TacticalSceneManager {
   private camDist = 26;
   private frustumBase = 11.5;
   private setupOrbit = true;
+  private cameraFollowLocked = true;
   private shakeIntensity = 0;
+  private timeScale: 1 | 2 | 4 = 1;
+  private combatPaused = false;
+  private simElapsed = 0;
 
   // Input state
   private keysHeld = new Set<string>();
@@ -255,7 +261,7 @@ export class TacticalSceneManager {
   private timer = new THREE.Timer();
   private disposed = false;
   private onTileHoverCb?: (coord: GridCoord | null) => void;
-  private onTileClickCb?: (coord: GridCoord) => void;
+  private onTileClickCb?: (coord: GridCoord, clickedUnitId?: string | null) => void;
   private onProjectUnitsCb?: (positions: ProjectedUnitPos[]) => void;
   private trackedUnits: CombatUnit[] = [];
   private lastProjectedSnapshot = '';
@@ -264,7 +270,7 @@ export class TacticalSceneManager {
     container: HTMLElement,
     callbacks: {
       onTileHover?: (coord: GridCoord | null) => void;
-      onTileClick?: (coord: GridCoord) => void;
+      onTileClick?: (coord: GridCoord, clickedUnitId?: string | null) => void;
       onProjectUnits?: (positions: ProjectedUnitPos[]) => void;
     },
   ) {
@@ -332,6 +338,7 @@ export class TacticalSceneManager {
     keyLight.shadow.camera.bottom = -12;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
+    this.keyLight = keyLight;
     this.scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.55);
@@ -348,18 +355,50 @@ export class TacticalSceneManager {
     this.scene.add(this.unitsGroup);
     this.scene.add(this.vfxGroup);
 
-    // Active Unit Floor Halo
-    this.activeHalo = new THREE.Mesh(
-      new THREE.RingGeometry(0.41, 0.49, 32),
-      new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.92,
-        depthWrite: false,
-      }),
-    );
-    this.activeHalo.rotation.x = -Math.PI / 2;
+    // Active Unit Floor Halo (Double-Ring Tactical Aura + Rotating Compass Ticks)
+    this.activeHalo = new THREE.Group();
+    const innerHaloMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+    });
+    const innerHalo = new THREE.Mesh(new THREE.RingGeometry(0.415, 0.468, 36), innerHaloMat);
+    innerHalo.rotation.x = -Math.PI / 2;
+    innerHalo.name = 'active_halo_inner';
+    this.activeHalo.add(innerHalo);
+
+    const outerHaloMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const outerHalo = new THREE.Mesh(new THREE.RingGeometry(0.49, 0.545, 36), outerHaloMat);
+    outerHalo.rotation.x = -Math.PI / 2;
+    outerHalo.name = 'active_halo_outer';
+    this.activeHalo.add(outerHalo);
+
+    const haloTicks = new THREE.Group();
+    haloTicks.name = 'active_halo_ticks';
+    const tickMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const tick = new THREE.Mesh(new THREE.PlaneGeometry(0.055, 0.055), tickMat);
+      tick.rotation.x = -Math.PI / 2;
+      tick.rotation.z = Math.PI / 4;
+      tick.position.set(Math.cos(a) * 0.52, 0.002, Math.sin(a) * 0.52);
+      haloTicks.add(tick);
+    }
+    this.activeHalo.add(haloTicks);
     this.activeHalo.position.y = 0.03;
     this.activeHalo.visible = false;
     this.scene.add(this.activeHalo);
@@ -430,6 +469,83 @@ export class TacticalSceneManager {
     return out.set(gx - halfX, this.getTileTopY(gx, gz), gz - halfZ);
   }
 
+  private footprintAnchorToWorld(
+    gx: number,
+    gz: number,
+    footprintSize = 1,
+    out = new THREE.Vector3(),
+  ): THREE.Vector3 {
+    const s = footprintSize === 3 ? 3 : footprintSize === 2 ? 2 : 1;
+    const halfX = (this.mapWidth - 1) / 2;
+    const halfZ = (this.mapHeight - 1) / 2;
+    const offset = (s - 1) * 0.5;
+    let maxY = this.getTileTopY(gx, gz);
+    if (s > 1) {
+      for (let dz = 0; dz < s; dz++) {
+        for (let dx = 0; dx < s; dx++) {
+          const ty = this.getTileTopY(gx + dx, gz + dz);
+          if (ty > maxY) maxY = ty;
+        }
+      }
+    }
+    return out.set(gx + offset - halfX, maxY, gz + offset - halfZ);
+  }
+
+  private buildFootprintMarker(footprintSize: 2 | 3, isBoss: boolean): THREE.Group {
+    const group = new THREE.Group();
+    const span = footprintSize - 0.08;
+    const thickness = footprintSize === 3 ? 0.09 : 0.075;
+    const edgeColor = isBoss || footprintSize === 3 ? 0xf59e0b : 0xf43f5e;
+
+    const fillMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(span, span),
+      new THREE.MeshBasicMaterial({
+        color: edgeColor,
+        transparent: true,
+        opacity: footprintSize === 3 ? 0.16 : 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    fillMesh.rotation.x = -Math.PI / 2;
+    fillMesh.position.y = 0.022;
+    group.add(fillMesh);
+
+    const edgeMat = new THREE.MeshBasicMaterial({
+      color: edgeColor,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const half = span / 2;
+    const horizGeo = new THREE.PlaneGeometry(span, thickness);
+    const vertGeo = new THREE.PlaneGeometry(thickness, span);
+
+    const north = new THREE.Mesh(horizGeo, edgeMat);
+    north.rotation.x = -Math.PI / 2;
+    north.position.set(0, 0.028, -half + thickness / 2);
+    group.add(north);
+
+    const south = new THREE.Mesh(horizGeo, edgeMat);
+    south.rotation.x = -Math.PI / 2;
+    south.position.set(0, 0.028, half - thickness / 2);
+    group.add(south);
+
+    const west = new THREE.Mesh(vertGeo, edgeMat);
+    west.rotation.x = -Math.PI / 2;
+    west.position.set(-half + thickness / 2, 0.028, 0);
+    group.add(west);
+
+    const east = new THREE.Mesh(vertGeo, edgeMat);
+    east.rotation.x = -Math.PI / 2;
+    east.position.set(half - thickness / 2, 0.028, 0);
+    group.add(east);
+
+    group.userData.footprintSig = `${footprintSize}_${isBoss ? 'b' : 'e'}`;
+    return group;
+  }
+
   private configureWeatherInstances(weather: WeatherType): void {
     const isRain = weather === 'storm';
     const targetGeo = isRain ? this.weatherStreakGeo : this.weatherFlakeGeo;
@@ -469,44 +585,45 @@ export class TacticalSceneManager {
   public setWeather(weather: WeatherType): void {
     this.currentWeather = weather;
     const mat = this.weatherMesh.material as THREE.MeshBasicMaterial;
+    const fogScale = Math.min(1, 26 / Math.max(26, this.camDist));
     if (weather === 'fog') {
-      this.scene.fog = new THREE.FogExp2(0x475569, 0.036);
+      this.scene.fog = new THREE.FogExp2(0x475569, 0.036 * fogScale);
       (this.scene.background as THREE.Color).setHex(0x131a26);
       this.weatherMesh.visible = false;
     } else if (weather === 'darkness') {
-      this.scene.fog = new THREE.FogExp2(0x030712, 0.044);
+      this.scene.fog = new THREE.FogExp2(0x030712, 0.044 * fogScale);
       (this.scene.background as THREE.Color).setHex(0x050811);
       this.weatherMesh.visible = false;
     } else if (weather === 'blizzard') {
-      this.scene.fog = new THREE.FogExp2(0x1e293b, 0.026);
+      this.scene.fog = new THREE.FogExp2(0x1e293b, 0.026 * fogScale);
       (this.scene.background as THREE.Color).setHex(0x0f172a);
       this.weatherMesh.visible = true;
       mat.color.setHex(0xf0f9ff);
       mat.opacity = 0.92;
       this.configureWeatherInstances(weather);
     } else if (weather === 'storm') {
-      this.scene.fog = new THREE.FogExp2(0x16222c, 0.024);
+      this.scene.fog = new THREE.FogExp2(0x16222c, 0.024 * fogScale);
       (this.scene.background as THREE.Color).setHex(0x101c24);
       this.weatherMesh.visible = true;
       mat.color.setHex(0xbae6fd);
       mat.opacity = 0.78;
       this.configureWeatherInstances(weather);
     } else if (weather === 'sunny') {
-      this.scene.fog = new THREE.FogExp2(0x3b1f14, 0.02);
+      this.scene.fog = new THREE.FogExp2(0x3b1f14, 0.02 * fogScale);
       (this.scene.background as THREE.Color).setHex(0x21110b);
       this.weatherMesh.visible = true;
       mat.color.setHex(0xfb923c);
       mat.opacity = 0.82;
       this.configureWeatherInstances(weather);
     } else if (weather === 'cave') {
-      this.scene.fog = new THREE.FogExp2(0x1c1714, 0.028);
+      this.scene.fog = new THREE.FogExp2(0x1c1714, 0.028 * fogScale);
       (this.scene.background as THREE.Color).setHex(0x120f0d);
       this.weatherMesh.visible = true;
       mat.color.setHex(0xd6d3d1);
       mat.opacity = 0.45;
       this.configureWeatherInstances(weather);
     } else {
-      this.scene.fog = new THREE.FogExp2(0x0c0b0e, 0.016);
+      this.scene.fog = new THREE.FogExp2(0x0c0b0e, 0.016 * fogScale);
       (this.scene.background as THREE.Color).setHex(0x0c0b0e);
       this.weatherMesh.visible = false;
     }
@@ -537,18 +654,29 @@ export class TacticalSceneManager {
   }
 
   public zoomCamera(delta: number): void {
-    this.desiredCamZoom = THREE.MathUtils.clamp(this.desiredCamZoom + delta, 0.65, 2.2);
+    const maxDim = Math.max(this.mapWidth, this.mapHeight);
+    const maxZoom = Math.max(2.4, maxDim / 6.5);
+    this.desiredCamZoom = THREE.MathUtils.clamp(this.desiredCamZoom + delta, 0.55, maxZoom);
   }
 
   public centerCamera(): void {
     this.desiredCamTarget.set(0, 0, 0);
     const maxDim = Math.max(this.mapWidth, this.mapHeight);
-    this.desiredCamZoom = maxDim >= 13 ? 0.92 : 1.08;
+    this.desiredCamZoom = maxDim >= 20 ? Math.min(2.6, Math.max(1.2, maxDim / 15)) : maxDim >= 13 ? 0.92 : 1.08;
   }
 
-  public focusTile(gx: number, gz: number): void {
-    this.gridToWorld(gx, gz, _vec3A);
+  public focusTile(gx: number, gz: number, footprintSize = 1): void {
+    this.footprintAnchorToWorld(gx, gz, footprintSize, _vec3A);
     this.desiredCamTarget.set(_vec3A.x, 0, _vec3A.z);
+  }
+
+  public setCameraFollowLocked(locked: boolean): void {
+    this.cameraFollowLocked = locked;
+  }
+
+  public setPlaybackState(speed: 1 | 2 | 4, paused: boolean): void {
+    this.timeScale = speed;
+    this.combatPaused = paused;
   }
 
   private initTileMaterials(): void {
@@ -750,8 +878,36 @@ export class TacticalSceneManager {
     this.currentBiome = biome;
     const maxDim = Math.max(this.mapWidth, this.mapHeight);
     this.frustumBase = Math.max(10.5, maxDim * 1.18);
-    this.desiredCamZoom = maxDim >= 13 ? 0.95 : 1.05;
+    this.camDist = Math.max(26, maxDim * 1.45);
+    this.camera.far = Math.max(160, this.camDist * 3.5 + maxDim * 2);
+    const maxZoom = Math.max(2.4, maxDim / 6.5);
+    this.desiredCamZoom = showSpawnZones
+      ? maxDim >= 13
+        ? 0.95
+        : 1.05
+      : maxDim >= 20
+        ? Math.min(maxZoom, Math.max(1.25, maxDim / 14.5))
+        : maxDim >= 13
+          ? 0.95
+          : 1.05;
     this.desiredCamTarget.set(0, 0, 0);
+
+    // Expand key light shadow volume cleanly to cover large 3x boards
+    const shadowHalf = Math.max(12, maxDim * 0.72);
+    this.keyLight.position.set(
+      Math.max(12, maxDim * 0.65),
+      Math.max(22, maxDim * 1.15),
+      Math.max(10, maxDim * 0.55),
+    );
+    this.keyLight.shadow.camera.left = -shadowHalf;
+    this.keyLight.shadow.camera.right = shadowHalf;
+    this.keyLight.shadow.camera.top = shadowHalf;
+    this.keyLight.shadow.camera.bottom = -shadowHalf;
+    this.keyLight.shadow.camera.far = Math.max(60, maxDim * 3.4);
+    this.keyLight.shadow.camera.updateProjectionMatrix();
+
+    // Re-apply fog scaling for updated camDist
+    this.setWeather(this.currentWeather);
     this.updateCameraProjection();
 
     // Rebuild board tiles + plinth (preserve shared tileMaterials)
@@ -1079,6 +1235,12 @@ export class TacticalSceneManager {
         if (this.moveAnim && this.moveAnim.unitId === id) {
           this.moveAnim = null;
         }
+        const fpMarker = this.unitFootprintMarkers.get(id);
+        if (fpMarker) {
+          this.unitsGroup.remove(fpMarker);
+          disposeObjectTree(fpMarker);
+          this.unitFootprintMarkers.delete(id);
+        }
         this.unitMeshes.delete(id);
         this.unitReactions.delete(id);
         this.attackerLunges.delete(id);
@@ -1120,8 +1282,12 @@ export class TacticalSceneManager {
 
     for (const u of units) {
       if (!u.alive) continue;
-      const unitScale = u.visualScale ?? 1;
-      const meshSig = `${u.unitClass}_${u.team}_${u.profession ?? ''}_${u.loadout.mainHand}_${u.loadout.offHand}_${u.loadout.armor}_${u.monsterSubclass ?? ''}_${unitScale}`;
+      const fpSize: 1 | 2 | 3 = u.footprintSize === 3 ? 3 : u.footprintSize === 2 ? 2 : 1;
+      const baseFpScale = fpSize === 3 ? 2.28 : fpSize === 2 ? 1.62 : 1;
+      const unitScale = Math.max(u.visualScale ?? 1, baseFpScale);
+      const activeTempImbue =
+        (u.status.tempImbueTurns ?? 0) > 0 ? u.status.tempImbueElement : undefined;
+      const meshSig = `${u.unitClass}_${u.team}_${u.profession ?? ''}_${u.loadout.mainHand}_${u.loadout.offHand}_${u.loadout.armor}_${u.loadout.helmet ?? 'none'}_${u.loadout.mainHandRefine ?? 0}_${u.loadout.armorRefine ?? 0}_${u.loadout.mainHandRarity ?? 'common'}_${u.loadout.armorRarity ?? 'common'}_${u.loadout.imbuedElement ?? ''}_${activeTempImbue ?? ''}_${u.monsterSubclass ?? ''}_${unitScale}_${fpSize}`;
       let token = this.unitMeshes.get(u.id);
       if (token && token.userData.meshSig !== meshSig) {
         this.unitsGroup.remove(token);
@@ -1137,13 +1303,29 @@ export class TacticalSceneManager {
           u.monsterSubclass,
           u.profession,
           u.loadout,
+          activeTempImbue,
         );
         token.userData.meshSig = meshSig;
         if (unitScale !== 1) {
           token.scale.setScalar(unitScale);
         }
-        this.gridToWorld(u.x, u.z, token.position);
+        this.footprintAnchorToWorld(u.x, u.z, fpSize, token.position);
         token.rotation.y = u.facing;
+
+        // Deterministic per-unit idle animation phase offset + cached sub-part refs (Zero-GC render loop)
+        let phaseSeed = 0;
+        for (let i = 0; i < u.id.length; i++) {
+          phaseSeed = (phaseSeed * 31 + u.id.charCodeAt(i)) % 628;
+        }
+        token.userData.idlePhase = phaseSeed / 100;
+        token.userData.animUpperBody = token.getObjectByName('token_upper_body') ?? null;
+        token.userData.animCape = token.getObjectByName('token_cape') ?? null;
+        token.userData.animRightArm = token.getObjectByName('token_right_arm') ?? null;
+        token.userData.animHalo = token.getObjectByName('token_halo') ?? null;
+        token.userData.animOrb = token.getObjectByName('cleric_orb') ?? null;
+        token.userData.animMark = token.getObjectByName('status_marked') ?? null;
+        token.userData.cargoPack = token.getObjectByName('token_cargo_pack') ?? null;
+
         // Cache figure materials so hit flash & stealth opacity can animate cleanly per-unit
         const flashMaterials: CachedFlashMat[] = [];
         const opacityMaterials: Array<{
@@ -1175,6 +1357,7 @@ export class TacticalSceneManager {
             }
           });
         }
+        token.userData.unitId = u.id;
         token.userData.flashMaterials = flashMaterials;
         token.userData.opacityMaterials = opacityMaterials;
         this.unitsGroup.add(token);
@@ -1183,17 +1366,45 @@ export class TacticalSceneManager {
 
       // If not currently executing a stepped path animation, update target pos smoothly
       if (!this.moveAnim || this.moveAnim.unitId !== u.id) {
-        const targetPos = this.gridToWorld(u.x, u.z, _vec3A);
+        const targetPos = this.footprintAnchorToWorld(u.x, u.z, fpSize, _vec3A);
         token.userData.targetPos = targetPos.clone();
         token.userData.targetFacing = u.facing;
       }
 
-      // Apply crouching posture and stealth translucency cleanly
+      // Maintain grid-aligned tactical footprint border for 2x2 Grande and 3x3 Enorme units
+      const existingMarker = this.unitFootprintMarkers.get(u.id);
+      if (fpSize === 2 || fpSize === 3) {
+        const wantSig = `${fpSize}_${u.isBoss ? 'b' : 'e'}`;
+        if (!existingMarker || existingMarker.userData.footprintSig !== wantSig) {
+          if (existingMarker) {
+            this.unitsGroup.remove(existingMarker);
+            disposeObjectTree(existingMarker);
+          }
+          const marker = this.buildFootprintMarker(fpSize, Boolean(u.isBoss));
+          marker.position.copy(token.position);
+          this.unitsGroup.add(marker);
+          this.unitFootprintMarkers.set(u.id, marker);
+        } else if (!this.moveAnim || this.moveAnim.unitId !== u.id) {
+          existingMarker.position.copy(token.position);
+        }
+      } else if (existingMarker) {
+        this.unitsGroup.remove(existingMarker);
+        disposeObjectTree(existingMarker);
+        this.unitFootprintMarkers.delete(u.id);
+      }
+
+      // Toggle strapped extraction cargo pack on back when unit carries cargo
+      const cargoPack = token.userData.cargoPack as THREE.Object3D | null | undefined;
+      if (cargoPack) {
+        cargoPack.visible = (u.cargoCarriedCount ?? 0) > 0;
+      }
+
+      // Keep standing posture and apply stealth translucency cleanly
       const figNode = token.getObjectByName('token_figure');
       if (figNode) {
         const baseScaleY = (token.userData.baseFigScaleY as number | undefined) ?? 1;
-        figNode.scale.y = u.status.crouching ? baseScaleY * 0.76 : baseScaleY;
-        figNode.position.y = u.status.crouching ? 0.11 : 0.14;
+        figNode.scale.y = baseScaleY;
+        figNode.position.y = 0.14;
       }
       const opacityMats = token.userData.opacityMaterials as
         | Array<{ mat: THREE.Material; baseOpacity: number; baseTransparent: boolean }>
@@ -1240,11 +1451,21 @@ export class TacticalSceneManager {
     if (activeUnit) {
       this.activeHalo.visible = true;
       const hex = activeUnit.team === 'blue' ? 0x38bdf8 : 0xf97316;
-      (this.activeHalo.material as THREE.MeshBasicMaterial).color.setHex(hex);
-      this.gridToWorld(activeUnit.x, activeUnit.z, _vec3A);
+      this.activeHalo.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshBasicMaterial) {
+          obj.material.color.setHex(hex);
+        }
+      });
+      const activeFp = activeUnit.footprintSize === 3 ? 3 : activeUnit.footprintSize === 2 ? 2 : 1;
+      const activeScale = Math.max(
+        activeUnit.visualScale ?? 1,
+        activeFp === 3 ? 2.28 : activeFp === 2 ? 1.62 : 1,
+      );
+      this.activeHalo.scale.setScalar(activeFp === 3 ? 2.55 : activeFp === 2 ? 1.75 : 1);
+      this.footprintAnchorToWorld(activeUnit.x, activeUnit.z, activeFp, _vec3A);
       this.activeHalo.position.set(_vec3A.x, _vec3A.y + 0.03, _vec3A.z);
 
-      this.turnArrowTarget.set(_vec3A.x, _vec3A.y + 1.52, _vec3A.z);
+      this.turnArrowTarget.set(_vec3A.x, _vec3A.y + 1.52 + (activeScale - 1) * 0.92, _vec3A.z);
       if (!this.turnArrowActive) {
         this.turnArrow.position.copy(this.turnArrowTarget);
         this.turnArrowActive = true;
@@ -1437,6 +1658,94 @@ export class TacticalSceneManager {
       ring.position.set(pos.x, pos.y + 0.035, pos.z);
       this.contractGroup.add(ring);
     }
+
+    // 6. Rescue enemy-half alert perimeter line (amber before alert, crimson once triggered)
+    if (contractRuntime.kind === 'rescue' && this.mapWidth >= 2 && this.mapHeight >= 2) {
+      const splitVertical = this.mapHeight > this.mapWidth;
+      const axisLen = splitVertical ? this.mapHeight : this.mapWidth;
+      const midline = Math.floor(axisLen / 2);
+      const alarmed = Boolean(contractRuntime.rescueAlarmTriggered);
+      const lineColor = alarmed ? 0xef4444 : 0xf59e0b;
+      const lineOpacity = alarmed ? 0.52 : 0.88;
+      const edgeOpacity = alarmed ? 0.1 : 0.22;
+      const halfX = (this.mapWidth - 1) / 2;
+      const halfZ = (this.mapHeight - 1) / 2;
+
+      if (!splitVertical) {
+        const borderWorldX = midline - this.mapWidth / 2;
+        for (let gz = 0; gz < this.mapHeight; gz++) {
+          const yLeft = this.getTileTopY(Math.max(0, midline - 1), gz);
+          const yRight = this.getTileTopY(Math.min(this.mapWidth - 1, midline), gz);
+          const topY = Math.max(yLeft, yRight) + 0.04;
+          const worldZ = gz - halfZ;
+
+          const strip = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.11, 0.94),
+            new THREE.MeshBasicMaterial({
+              color: lineColor,
+              transparent: true,
+              opacity: lineOpacity,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          );
+          strip.rotation.x = -Math.PI / 2;
+          strip.position.set(borderWorldX, topY, worldZ);
+          this.contractGroup.add(strip);
+
+          // Subtle edge tint inside the first enemy-half column so crossing is unmistakable
+          const edgeGlow = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.24, 0.94),
+            new THREE.MeshBasicMaterial({
+              color: lineColor,
+              transparent: true,
+              opacity: edgeOpacity,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          );
+          edgeGlow.rotation.x = -Math.PI / 2;
+          edgeGlow.position.set(borderWorldX + 0.18, yRight + 0.028, worldZ);
+          this.contractGroup.add(edgeGlow);
+        }
+      } else {
+        const borderWorldZ = midline - this.mapHeight / 2;
+        for (let gx = 0; gx < this.mapWidth; gx++) {
+          const yTop = this.getTileTopY(gx, Math.max(0, midline - 1));
+          const yBot = this.getTileTopY(gx, Math.min(this.mapHeight - 1, midline));
+          const topY = Math.max(yTop, yBot) + 0.04;
+          const worldX = gx - halfX;
+
+          const strip = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.94, 0.11),
+            new THREE.MeshBasicMaterial({
+              color: lineColor,
+              transparent: true,
+              opacity: lineOpacity,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          );
+          strip.rotation.x = -Math.PI / 2;
+          strip.position.set(worldX, topY, borderWorldZ);
+          this.contractGroup.add(strip);
+
+          const edgeGlow = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.94, 0.24),
+            new THREE.MeshBasicMaterial({
+              color: lineColor,
+              transparent: true,
+              opacity: edgeOpacity,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          );
+          edgeGlow.rotation.x = -Math.PI / 2;
+          edgeGlow.position.set(worldX, yBot + 0.028, borderWorldZ + 0.18);
+          this.contractGroup.add(edgeGlow);
+        }
+      }
+    }
   }
 
   public animateUnitMove(
@@ -1450,9 +1759,11 @@ export class TacticalSceneManager {
       onDone?.();
       return;
     }
+    const movingUnit = this.trackedUnits.find((u) => u.id === unitId);
+    const fpSize = movingUnit?.footprintSize ?? 1;
     const waypoints = [token.position.clone()];
     for (const c of path) {
-      waypoints.push(this.gridToWorld(c.x, c.z, new THREE.Vector3()));
+      waypoints.push(this.footprintAnchorToWorld(c.x, c.z, fpSize, new THREE.Vector3()));
     }
     this.moveAnim = {
       unitId,
@@ -1834,15 +2145,19 @@ export class TacticalSceneManager {
         }
 
         const duration =
-          projStyle === 'bullet' ? 0.45 : projStyle === 'dart' ? 0.72 : 0.96;
-        const arcHeight =
           projStyle === 'bullet'
+            ? 0.45
+            : projStyle === 'dart'
+              ? 0.72
+              : projStyle === 'arrow'
+                ? 0.8
+                : 0.96;
+        const arcHeight =
+          projStyle === 'bullet' || projStyle === 'arrow'
             ? 0.04
             : projStyle === 'dart'
               ? 0.22
-              : projStyle === 'arrow'
-                ? 0.55
-                : 0.18;
+              : 0.18;
 
         this.projectiles.push({
           mesh,
@@ -2053,14 +2368,19 @@ export class TacticalSceneManager {
     this.camera.updateProjectionMatrix();
   }
 
-  private updateCameraTransform(dt: number): void {
+  private updateCameraTransform(dt: number, simDt = dt): void {
     const lambda = 10;
+    const followLambda =
+      this.cameraFollowLocked && this.moveAnim && !this.setupOrbit
+        ? lambda * this.timeScale
+        : lambda;
     if (this.setupOrbit) {
       this.desiredCamYaw += dt * 0.12;
     }
 
-    // Keyboard pan
-    const panSpeed = 9 * dt;
+    // Keyboard pan (scales smoothly with visible viewport frustum on large 3x maps)
+    const panSpeed =
+      Math.max(9, (this.frustumBase / Math.max(0.55, this.camZoom)) * 0.85) * dt;
     if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) {
       this.desiredCamTarget.x -= Math.sin(this.camYaw) * panSpeed;
       this.desiredCamTarget.z -= Math.cos(this.camYaw) * panSpeed;
@@ -2084,8 +2404,8 @@ export class TacticalSceneManager {
     this.desiredCamTarget.z = THREE.MathUtils.clamp(this.desiredCamTarget.z, -boundZ, boundZ);
 
     if (dt > 0) {
-      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, this.desiredCamTarget.x, lambda, dt);
-      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, this.desiredCamTarget.z, lambda, dt);
+      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, this.desiredCamTarget.x, followLambda, dt);
+      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, this.desiredCamTarget.z, followLambda, dt);
       this.camYaw = THREE.MathUtils.damp(this.camYaw, this.desiredCamYaw, lambda, dt);
       const prevZoom = this.camZoom;
       this.camZoom = THREE.MathUtils.damp(this.camZoom, this.desiredCamZoom, lambda, dt);
@@ -2099,10 +2419,10 @@ export class TacticalSceneManager {
 
     let sx = 0;
     let sy = 0;
-    if (this.shakeIntensity > 0.001) {
+    if (this.shakeIntensity > 0.001 && simDt > 0) {
       sx = (Math.random() - 0.5) * this.shakeIntensity;
       sy = (Math.random() - 0.5) * this.shakeIntensity;
-      this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 0.18);
+      this.shakeIntensity = Math.max(0, this.shakeIntensity - simDt * 0.18);
     }
 
     this.camera.position.set(
@@ -2111,6 +2431,9 @@ export class TacticalSceneManager {
       this.camTarget.z + Math.cos(this.camYaw) * horizDist,
     );
     this.camera.lookAt(this.camTarget.x + sx, 0, this.camTarget.z);
+    if (this.weatherMesh) {
+      this.weatherMesh.position.set(this.camTarget.x, 0, this.camTarget.z);
+    }
   }
 
   private emitProjectedPositions(force = false): void {
@@ -2125,7 +2448,13 @@ export class TacticalSceneManager {
       if (!u.alive) continue;
       const token = this.unitMeshes.get(u.id);
       if (!token) continue;
-      _projVec.set(token.position.x, token.position.y + 1.15, token.position.z);
+      const fpSize = u.footprintSize === 3 ? 3 : u.footprintSize === 2 ? 2 : 1;
+      const unitScale = Math.max(u.visualScale ?? 1, fpSize === 3 ? 2.28 : fpSize === 2 ? 1.62 : 1);
+      _projVec.set(
+        token.position.x,
+        token.position.y + 1.15 + (unitScale - 1) * 0.88,
+        token.position.z,
+      );
       _projVec.project(this.camera);
       const sx = Math.round((( _projVec.x + 1 ) / 2) * w);
       const sy = Math.round(((-_projVec.y + 1) / 2) * h);
@@ -2140,6 +2469,8 @@ export class TacticalSceneManager {
   }
 
   private stepAnimations(dt: number, elapsed: number): void {
+    if (dt <= 0) return;
+
     // 1. Stepped movement animation
     if (this.moveAnim) {
       const token = this.unitMeshes.get(this.moveAnim.unitId);
@@ -2150,14 +2481,23 @@ export class TacticalSceneManager {
       } else {
         const speedPerTile = 2.26; // +30% speed (was 1.74)
         this.moveAnim.segProgress += dt * speedPerTile;
+        let steppedThisFrame = false;
         while (this.moveAnim && this.moveAnim.segProgress >= 1) {
           this.moveAnim.segProgress -= 1;
           this.moveAnim.currentSeg += 1;
-          this.moveAnim.onStep?.();
+          if (!steppedThisFrame) {
+            steppedThisFrame = true;
+            this.moveAnim.onStep?.();
+          }
           if (this.moveAnim.currentSeg >= this.moveAnim.waypoints.length - 1) {
             const finalPt = this.moveAnim.waypoints[this.moveAnim.waypoints.length - 1];
             token.position.copy(finalPt);
             token.userData.targetPos = finalPt.clone();
+            const fpMarkerDone = this.unitFootprintMarkers.get(this.moveAnim.unitId);
+            if (fpMarkerDone) fpMarkerDone.position.copy(finalPt);
+            if (this.cameraFollowLocked && !this.setupOrbit) {
+              this.desiredCamTarget.set(finalPt.x, 0, finalPt.z);
+            }
             const done = this.moveAnim.onDone;
             this.moveAnim = null;
             done?.();
@@ -2169,10 +2509,16 @@ export class TacticalSceneManager {
           const p1 = this.moveAnim.waypoints[this.moveAnim.currentSeg + 1];
           const t = this.moveAnim.segProgress;
           token.position.lerpVectors(p0, p1, t);
-          token.position.y = Math.sin(t * Math.PI) * 0.22;
+          const groundY = THREE.MathUtils.lerp(p0.y, p1.y, t);
+          token.position.y = groundY + Math.sin(t * Math.PI) * 0.22;
           const desiredAngle = Math.atan2(p1.x - p0.x, p1.z - p0.z);
           token.rotation.y = desiredAngle;
           token.userData.targetFacing = desiredAngle;
+          const fpMarkerWalk = this.unitFootprintMarkers.get(this.moveAnim.unitId);
+          if (fpMarkerWalk) fpMarkerWalk.position.set(token.position.x, groundY, token.position.z);
+          if (this.cameraFollowLocked && !this.setupOrbit) {
+            this.desiredCamTarget.set(token.position.x, 0, token.position.z);
+          }
         }
       }
     }
@@ -2191,8 +2537,25 @@ export class TacticalSceneManager {
         3.2,
         dt,
       );
-      this.turnArrow.position.y = 1.52 + Math.sin(elapsed * 1.1) * 0.06;
+      this.turnArrow.position.y = this.turnArrowTarget.y + Math.sin(elapsed * 1.1) * 0.06;
       this.turnArrow.rotation.y = elapsed * 0.58;
+    }
+
+    // Subtle double-ring pulse & compass rotation on active unit floor halo
+    if (this.activeHalo.visible) {
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.8);
+      const outer = this.activeHalo.getObjectByName('active_halo_outer') as THREE.Mesh | undefined;
+      if (outer) {
+        const s = 1 + pulse * 0.075;
+        outer.scale.set(s, s, 1);
+        if (outer.material instanceof THREE.MeshBasicMaterial) {
+          outer.material.opacity = 0.28 + pulse * 0.28;
+        }
+      }
+      const ticks = this.activeHalo.getObjectByName('active_halo_ticks');
+      if (ticks) {
+        ticks.rotation.y = elapsed * 0.45;
+      }
     }
 
     // 2b. Death fade-out animations (1s fade-out)
@@ -2223,13 +2586,16 @@ export class TacticalSceneManager {
       if (targetPos) {
         token.position.x = THREE.MathUtils.damp(token.position.x, targetPos.x, 4.2, dt);
         token.position.z = THREE.MathUtils.damp(token.position.z, targetPos.z, 4.2, dt);
-        token.position.y = THREE.MathUtils.damp(token.position.y, 0, 4.2, dt);
+        token.position.y = THREE.MathUtils.damp(token.position.y, targetPos.y, 4.2, dt);
+        const fpMarkerIdle = this.unitFootprintMarkers.get(id);
+        if (fpMarkerIdle) fpMarkerIdle.position.copy(token.position);
       }
 
       const fig = token.getObjectByName('token_figure');
       let figOffX = 0;
       let figOffZ = 0;
       let figTiltZ = 0;
+      let figTiltX = 0;
 
       // Hit vs Dodge Knockback Reaction on token_figure
       const react = this.unitReactions.get(id);
@@ -2264,7 +2630,7 @@ export class TacticalSceneManager {
         }
       }
 
-      // Attacker Lunge (Guerreiro)
+      // Attacker Lunge (forward shift + dynamic attack lean)
       const lunge = this.attackerLunges.get(id);
       if (lunge) {
         lunge.elapsed += dt;
@@ -2272,6 +2638,7 @@ export class TacticalSceneManager {
         const curve = p < 0.35 ? p / 0.35 : 1 - (p - 0.35) / 0.65;
         figOffX += lunge.dirX * curve * 0.28;
         figOffZ += lunge.dirZ * curve * 0.28;
+        figTiltX = curve * 0.22;
         if (lunge.elapsed >= lunge.duration) {
           this.attackerLunges.delete(id);
         }
@@ -2305,17 +2672,39 @@ export class TacticalSceneManager {
         fig.position.x = figOffX;
         fig.position.z = figOffZ;
         fig.rotation.z = figTiltZ;
+        fig.rotation.x = figTiltX;
+      }
+
+      // Subtle zero-GC idle life micro-animations (unique per-unit phase offset)
+      const phase = (token.userData.idlePhase as number | undefined) ?? 0;
+      const upperBody = token.userData.animUpperBody as THREE.Object3D | null | undefined;
+      if (upperBody) {
+        const breath = Math.sin(elapsed * 2.1 + phase);
+        upperBody.position.y = 0.26 + breath * 0.008;
+        upperBody.scale.y = 1 + breath * 0.018;
+      }
+      const cape = token.userData.animCape as THREE.Object3D | null | undefined;
+      if (cape) {
+        cape.rotation.x = Math.sin(elapsed * 2.6 + phase) * 0.075;
+      }
+      const rightArm = token.userData.animRightArm as THREE.Object3D | null | undefined;
+      if (rightArm) {
+        rightArm.rotation.x = Math.sin(elapsed * 2.1 + phase + 0.65) * 0.05;
+      }
+      const halo = token.userData.animHalo as THREE.Object3D | null | undefined;
+      if (halo) {
+        halo.rotation.z = elapsed * 0.55 + phase;
       }
 
       // Spin marked diamond & cleric orb gently
-      const mark = token.getObjectByName('status_marked');
+      const mark = token.userData.animMark as THREE.Object3D | null | undefined;
       if (mark && mark.visible) {
         mark.rotation.y = elapsed * 0.62;
         mark.position.y = 1.08 + Math.sin(elapsed * 0.9) * 0.05;
       }
-      const orb = token.getObjectByName('cleric_orb');
+      const orb = token.userData.animOrb as THREE.Object3D | null | undefined;
       if (orb) {
-        orb.rotation.y = elapsed * 0.48;
+        orb.rotation.y = elapsed * 0.85;
       }
     }
 
@@ -2508,10 +2897,14 @@ export class TacticalSceneManager {
       this.timer.update();
       const rawDt = this.timer.getDelta();
       const dt = Math.min(rawDt, 0.05);
-      const elapsed = this.timer.getElapsed();
+      const simDt =
+        !this.setupOrbit && this.combatPaused
+          ? 0
+          : dt * (this.setupOrbit ? 1 : this.timeScale);
+      this.simElapsed += simDt;
 
-      this.updateCameraTransform(dt);
-      this.stepAnimations(dt, elapsed);
+      this.updateCameraTransform(dt, simDt);
+      this.stepAnimations(simDt, this.simElapsed);
       this.renderer.render(this.scene, this.camera);
       this.emitProjectedPositions();
 
@@ -2538,6 +2931,27 @@ export class TacticalSceneManager {
     const hit = _raycaster.ray.intersectPlane(_groundPlane, _hitPoint);
     if (!hit) return null;
     return this.worldToGrid(_hitPoint.x, _hitPoint.z);
+  }
+
+  private raycastUnitToken(clientX: number, clientY: number): string | null {
+    if (this.unitMeshes.size === 0) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    _ndcMouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _ndcMouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    _raycaster.setFromCamera(_ndcMouse, this.camera);
+
+    const targets = Array.from(this.unitMeshes.values());
+    const hits = _raycaster.intersectObjects(targets, true);
+    for (const hit of hits) {
+      let cur: THREE.Object3D | null = hit.object;
+      while (cur) {
+        const uid = cur.userData?.unitId as string | undefined;
+        if (uid) return uid;
+        cur = cur.parent;
+      }
+    }
+    return null;
   }
 
   private onPointerDown = (e: PointerEvent) => {
@@ -2593,9 +3007,18 @@ export class TacticalSceneManager {
     );
     if (dist > 6) return;
 
+    const hitUnitId = this.raycastUnitToken(e.clientX, e.clientY);
+    if (hitUnitId) {
+      const matched = this.trackedUnits.find((u) => u.id === hitUnitId && u.alive);
+      if (matched) {
+        this.onTileClickCb?.({ x: matched.x, z: matched.z }, hitUnitId);
+        return;
+      }
+    }
+
     const coord = this.raycastGroundTile(e.clientX, e.clientY);
     if (coord) {
-      this.onTileClickCb?.(coord);
+      this.onTileClickCb?.(coord, null);
     }
   };
 
@@ -2667,6 +3090,7 @@ export class TacticalSceneManager {
     this.weatherFlakeGeo.dispose();
     this.weatherStreakGeo.dispose();
     this.dyingUnits.clear();
+    this.unitFootprintMarkers.clear();
     if (this.tileGeo) {
       this.tileGeo.dispose();
       this.tileGeo = null;

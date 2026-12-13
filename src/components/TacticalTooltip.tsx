@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Pin, X } from 'lucide-react';
+import { Bot, Pin, X } from 'lucide-react';
+import {
+  AI_PERSONAS,
+  AiPersonaId,
+  getDefaultPersonaForUnit,
+} from '../game/aiPersonas';
 import {
   getAuraPhysicalRdBonus,
   getUnitEffectivePaEconomy,
@@ -16,6 +21,7 @@ import {
   SkillPreview,
   TileData,
 } from '../game/types';
+import { AutoPersonaDropdown } from './AutoPersonaDropdown';
 
 interface TacticalTooltipProps {
   hoveredTile?: TileData;
@@ -26,6 +32,10 @@ interface TacticalTooltipProps {
   selectedSkill?: SkillDefinition;
   skillPreview?: SkillPreview;
   biome?: ArenaBiome;
+  unitAutoPersonas?: Record<string, AiPersonaId>;
+  onSelectUnitAutoPersona?: (unitId: string, personaId: AiPersonaId) => void;
+  onDisableUnitAuto?: (unitId: string) => void;
+  onAiMenuOpenChange?: (open: boolean) => void;
 }
 
 interface StatusBadgeItem {
@@ -57,6 +67,21 @@ const OBSTACLE_LABELS: Record<TileData['obstacle'], { name: string; info: string
 function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
   const s = unit.status;
   const items: StatusBadgeItem[] = [];
+
+  if (unit.untargetable) {
+    items.push({
+      id: 'untargetable',
+      label: unit.isEscortNpc && !unit.npcRescued ? 'Cativo (Inalvejável)' : 'Inalvejável',
+      badgeClass:
+        unit.isEscortNpc && !unit.npcRescued
+          ? 'bg-amber-500/20 text-amber-300 border-amber-500/35'
+          : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35',
+      description:
+        unit.isEscortNpc && !unit.npcRescued
+          ? 'Prisioneiro guardado pela guarnição. Aproxime um herói a 1 casela para libertá-lo.'
+          : 'Inalvejável: não pode ser alvo de ataques, habilidades de área, reações ou perigos ambientais.',
+    });
+  }
 
   if (s.markedByUnitId) {
     items.push({
@@ -403,15 +428,6 @@ function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
         'Derrubado no chão: sofre -5 ESQ e -4 RD contra ataques corpo a corpo, mas ganha +4 ESQ contra ataques à distância. Exige usar Levantar (consome todo o movimento do turno).',
     });
   }
-  if (s.crouching) {
-    items.push({
-      id: 'crouching',
-      label: 'Agachado (+4 Ranged / -4 Melee)',
-      badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/35',
-      description:
-        'Postura Agachada: +4 ESQ contra ataques à distância e -4 ESQ contra corpo a corpo. Não pode mover, atacar ou conjurar até usar Levantar.',
-    });
-  }
   if (s.hiddenTurns > 0) {
     items.push({
       id: 'hidden',
@@ -563,16 +579,33 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
   selectedSkill,
   skillPreview,
   biome,
+  unitAutoPersonas = {},
+  onSelectUnitAutoPersona,
+  onDisableUnitAuto,
+  onAiMenuOpenChange,
 }) => {
   const activePinned = pinnedUnit && pinnedUnit.alive ? pinnedUnit : undefined;
-  const displayUnit = hoveredUnit ?? activePinned;
-  const isShowingPinned = Boolean(displayUnit && activePinned && displayUnit.id === activePinned.id);
-
   const [hoveredStatusId, setHoveredStatusId] = useState<string | null>(null);
+  const [isPanelHovered, setIsPanelHovered] = useState(false);
+  const [isAiMenuOpen, setIsAiMenuOpen] = useState(false);
+
+  const lockToPinned = Boolean(activePinned && (isPanelHovered || isAiMenuOpen));
+  const displayUnit = lockToPinned ? activePinned : (hoveredUnit ?? activePinned);
+  const isShowingPinned = Boolean(
+    displayUnit && activePinned && displayUnit.id === activePinned.id,
+  );
 
   useEffect(() => {
     setHoveredStatusId(null);
   }, [displayUnit?.id]);
+
+  useEffect(() => {
+    if (!activePinned) {
+      setIsPanelHovered(false);
+      setIsAiMenuOpen(false);
+      onAiMenuOpenChange?.(false);
+    }
+  }, [activePinned, onAiMenuOpenChange]);
 
   if (!hoveredTile && !displayUnit && !skillPreview) return null;
 
@@ -585,8 +618,28 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
   const effFor = displayUnit ? Math.max(0, displayUnit.attributes.FOR - statPenalty) : 0;
   const effDex = displayUnit ? Math.max(0, displayUnit.attributes.DEX - statPenalty) : 0;
 
+  const canConfigureDisplayAi = Boolean(
+    displayUnit &&
+      displayUnit.team === 'blue' &&
+      !displayUnit.isEscortNpc &&
+      onSelectUnitAutoPersona,
+  );
+  const displayPersonaId =
+    displayUnit && canConfigureDisplayAi ? unitAutoPersonas[displayUnit.id] : undefined;
+  const displayPersona = displayPersonaId ? AI_PERSONAS[displayPersonaId] : undefined;
+  const displayCleanName = displayUnit
+    ? displayUnit.name.replace(' (Azul)', '').replace(' (Vermelho)', '')
+    : '';
+  const displayProfName = displayUnit
+    ? PROFESSION_DEFINITIONS[resolveProfessionId(displayUnit.profession)].name
+    : '';
+
   return (
     <div
+      onMouseEnter={() => {
+        if (activePinned) setIsPanelHovered(true);
+      }}
+      onMouseLeave={() => setIsPanelHovered(false)}
       className={`${
         activePinned ? 'pointer-events-auto' : 'pointer-events-none'
       } fixed top-16 left-3 z-20 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-[#4a3723] bg-[#14100d]/95 p-3 shadow-2xl space-y-2 text-xs`}
@@ -615,13 +668,26 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
           )}
 
           <div className="flex items-center justify-between gap-2">
-            <span
-              className={`font-display font-bold truncate ${
-                displayUnit.team === 'blue' ? 'text-sky-300' : 'text-rose-300'
-              }`}
-            >
-              {displayUnit.name}
-            </span>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`font-display font-bold truncate ${
+                  displayUnit.team === 'blue' ? 'text-sky-300' : 'text-rose-300'
+                }`}
+              >
+                {displayUnit.name}
+              </span>
+              {(displayUnit.footprintSize ?? 1) >= 2 && (
+                <span
+                  className={`rounded border px-1 py-0.5 text-[9px] font-bold uppercase tracking-wide shrink-0 ${
+                    displayUnit.footprintSize === 3
+                      ? 'border-amber-400/55 bg-amber-500/20 text-amber-200'
+                      : 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                  }`}
+                >
+                  {displayUnit.footprintSize === 3 ? 'Enorme 3×3' : 'Grande 2×2'}
+                </span>
+              )}
+            </div>
             <span className="font-mono text-[11px] text-[#e7ded0] tabular-nums shrink-0">
               PV {displayUnit.hp}/{displayUnit.maxHp}
             </span>
@@ -665,6 +731,58 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
             {' · '}
             AGI {displayUnit.attributes.AGI} · INT {displayUnit.attributes.INT} · VIG {displayUnit.attributes.VIG}
           </div>
+
+          {/* Anytime Per-Character AI Selector when Pinned, or Quick Mode Hint on Hover */}
+          {canConfigureDisplayAi && isShowingPinned && onSelectUnitAutoPersona && (
+            <div className="mt-2 pt-2 border-t border-[#342619] space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#a8967c]">
+                <span className="inline-flex items-center gap-1">
+                  <Bot className="w-3 h-3 text-amber-300" />
+                  IA do Personagem
+                </span>
+                <span className={displayPersona ? 'text-amber-300' : 'text-sky-300'}>
+                  {displayPersona ? 'Automático' : 'Manual'}
+                </span>
+              </div>
+              <AutoPersonaDropdown
+                heroName={displayCleanName}
+                professionName={displayProfName}
+                selectedPersonaId={displayPersonaId}
+                recommendedPersonaId={getDefaultPersonaForUnit(displayUnit)}
+                resetKey={displayUnit.id}
+                menuAlign="left"
+                fullWidth={true}
+                onOpenChange={(open) => {
+                  setIsAiMenuOpen(open);
+                  onAiMenuOpenChange?.(open);
+                }}
+                onSelectPersona={(personaId) => {
+                  onSelectUnitAutoPersona(displayUnit.id, personaId);
+                }}
+                onDisableAuto={
+                  onDisableUnitAuto
+                    ? () => onDisableUnitAuto(displayUnit.id)
+                    : undefined
+                }
+              />
+            </div>
+          )}
+
+          {canConfigureDisplayAi && !isShowingPinned && (
+            <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-[#342619] bg-[#1a1410]/85 px-2 py-1 text-[10px]">
+              <span className="inline-flex items-center gap-1 font-semibold text-[#e7ded0] truncate">
+                <Bot
+                  className={`w-3 h-3 shrink-0 ${
+                    displayPersona ? 'text-amber-300' : 'text-sky-300'
+                  }`}
+                />
+                <span className="truncate">
+                  {displayPersona ? `IA: ${displayPersona.shortName}` : 'Controle Manual'}
+                </span>
+              </span>
+              <span className="text-[#9f917c] shrink-0">Clique p/ alterar IA</span>
+            </div>
+          )}
 
           {statusBadges.length > 0 && (
             <div className="mt-2 space-y-1.5">

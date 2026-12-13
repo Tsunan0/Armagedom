@@ -82,20 +82,20 @@ function mulberry32(seed: number) {
 }
 
 /**
- * Proportional Room Scaling for 1–6 simultaneous heroes (reference party size = 3–4):
- * - Smaller squads (1–2 heroes) trim non-boss support enemies slightly so tactical efficiency wins without unfair density.
- * - Larger squads (5–6 heroes) add proportional flanking threats & slight HP scaling to prevent snowballing.
+ * Fixed Encounter Composition (team-size independent):
+ * - Encounters keep fixed enemy count, HP, and damage regardless of how many heroes the player deploys (1–6).
+ * - Still applies Boss Sabotage debuffs and assigns 2x2 (Elites/Large) and 3x3 (Bosses) footprints.
  */
 export function scaleEnemiesProportionally(
   baseEnemies: ArenaEnemySpec[],
-  deployedCount: number,
+  _deployedCount: number,
   options?: {
     bossHpPenaltyPct?: number;
     bossEscortReduction?: number;
     isArenaContract?: boolean;
+    isRescueContract?: boolean;
   },
 ): ArenaEnemySpec[] {
-  const count = Math.max(1, Math.min(6, deployedCount));
   let enemies = baseEnemies.map((e) => ({ ...e }));
 
   // Apply Sabotage Contract debuffs to Boss arenas
@@ -117,54 +117,81 @@ export function scaleEnemiesProportionally(
     );
   }
 
-  // Arena Contract ("Prova de Campeão") uses fixed elite sizing for 1–2 heroes
-  if (options?.isArenaContract) {
-    if (count === 1) {
-      return enemies.map((e) => ({
-        ...e,
-        hpScale: Number(((e.hpScale ?? 1) * 0.85).toFixed(2)),
-      }));
+  const assignFootprint = (e: ArenaEnemySpec): ArenaEnemySpec => {
+    if (e.footprintSize) return e;
+    if (e.isBoss) return { ...e, footprintSize: 3 };
+    if (/elite|alfa|minichefe|guardi|capit|colossal|blindado/i.test(e.label)) {
+      return { ...e, footprintSize: 2 };
     }
-    return enemies;
-  }
+    return e;
+  };
 
-  if (count <= 2) {
-    // Keep bosses + minimum 2 threats, trim extra fodder for 1–2 hero stealth/agile comps
-    const bosses = enemies.filter((e) => e.isBoss);
-    const regulars = enemies.filter((e) => !e.isBoss);
-    const keepRegulars = Math.max(bosses.length > 0 ? 1 : 2, Math.ceil(regulars.length * (count === 1 ? 0.55 : 0.72)));
-    const trimmed = [...bosses, ...regulars.slice(0, keepRegulars)];
-    const hpFactor = count === 1 ? 0.82 : 0.92;
-    return trimmed.map((e) => ({
-      ...e,
-      hpScale: Number(((e.hpScale ?? 1) * hpFactor).toFixed(2)),
-    }));
-  }
-
-  if (count === 3 || count === 4) {
-    // Baseline tense scaling (slight bump at 4 heroes)
-    const hpFactor = count === 4 ? 1.08 : 1.0;
+  // Arena Contract ("Prova de Campeão") uses fixed elite sizing (Grande 2x2) regardless of party size
+  if (options?.isArenaContract) {
     return enemies.map((e) => ({
-      ...e,
-      hpScale: Number(((e.hpScale ?? 1) * hpFactor).toFixed(2)),
+      ...assignFootprint(e),
+      footprintSize: e.footprintSize ?? 2,
     }));
   }
 
-  // 5–6 heroes: add proportional reinforcements from the room's non-boss archetypes + modest HP bump
-  const extraCount = count === 5 ? 1 : 2;
-  const templates = enemies.filter((e) => !e.isBoss);
-  const scaled = enemies.map((e) => ({
-    ...e,
-    hpScale: Number(((e.hpScale ?? 1) * (count === 6 ? 1.16 : 1.1)).toFixed(2)),
-  }));
-  for (let i = 0; i < extraCount; i++) {
+  // Rescue Contract keeps a fixed, fair mid-Act 1 garrison regardless of party size
+  if (options?.isRescueContract) {
+    const hpFactor = 0.82;
+    const dmgFactor = 0.82;
+    return enemies.map((e) =>
+      assignFootprint({
+        ...e,
+        footprintSize: e.footprintSize ?? (e.isBoss ? 3 : 1),
+        hpScale: Number(Math.max(0.45, (e.hpScale ?? 1) * hpFactor).toFixed(2)),
+        damageScale: Number(Math.max(0.62, (e.damageScale ?? 1) * dmgFactor).toFixed(2)),
+      }),
+    );
+  }
+
+  // Standard & Boss Campaign Encounters: fixed horde composition independent of team size
+  const bosses = enemies.filter((e) => e.isBoss);
+  const regulars = enemies.filter((e) => !e.isBoss);
+  const templates = regulars.length > 0 ? regulars : enemies;
+
+  const baseHpFactor = 0.84;
+  const bossHpFactor = 1.0;
+
+  const scaled: ArenaEnemySpec[] = [
+    ...bosses.map((e) =>
+      assignFootprint({
+        ...e,
+        footprintSize: e.footprintSize ?? 3,
+        hpScale: Number(((e.hpScale ?? 1) * bossHpFactor).toFixed(2)),
+      }),
+    ),
+    ...regulars.map((e) => {
+      const assigned = assignFootprint(e);
+      const isLarge = (assigned.footprintSize ?? 1) >= 2;
+      return {
+        ...assigned,
+        hpScale: Number(
+          Math.max(0.34, (assigned.hpScale ?? 1) * (isLarge ? 0.98 : baseHpFactor)).toFixed(2),
+        ),
+        damageScale: Number(
+          Math.max(0.66, (assigned.damageScale ?? 1) * (isLarge ? 0.96 : 0.84)).toFixed(2),
+        ),
+      };
+    }),
+  ];
+
+  // Add fixed weaker horde swarm copies to populate 4x arenas consistently
+  const extraSwarm = hasBoss ? 3 : 4;
+  for (let i = 0; i < extraSwarm; i++) {
     const src = templates[i % Math.max(1, templates.length)];
-    if (src) {
+    if (src && !src.isBoss) {
       scaled.push({
         ...src,
         forcedPos: undefined,
-        label: `${src.label.replace(/\s*\d+$/, '')} [Reforço ${i + 1}]`,
-        hpScale: Number(((src.hpScale ?? 1) * 0.95).toFixed(2)),
+        footprintSize: 1,
+        label: `${src.label.replace(/\s*\d+$/, '')} [Horda ${i + 1}]`,
+        hpScale: Number(Math.max(0.3, (src.hpScale ?? 1) * 0.42).toFixed(2)),
+        damageScale: Number(Math.max(0.62, (src.damageScale ?? 1) * 0.72).toFixed(2)),
+        rdBonus: 0,
       });
     }
   }
@@ -300,10 +327,10 @@ export function buildAct1SideContracts(
       id: 'contract_rescue',
       kind: 'rescue',
       title: 'Resgate: Batedor Aprisionado',
-      subtitle: 'Alcance o cativo, liberte-o e escolte até a saída',
+      subtitle: 'Rompa a guarnição, liberte o cativo e proteja-o até a saída',
       description:
-        'Um batedor de Prontera está cercado por vigias. Aproxime-se para libertá-lo e escolte-o até a Zona Segura — reforços surgem continuamente após o grupo ser avistado (raio 6).',
-      rewardSummary: '+60 Ouro + 2 Fragmentos + 1 Peça de Equipamento (Capacete/Arma) + XP',
+        'Um batedor de Prontera está trancado atrás de uma guarnição concentrada em 3 camadas na metade inimiga do terreno. Os guardas permanecem em vigília até o esquadrão cruzar a linha de alerta (ou atacar a guarnição). Chegue a 1 casela para libertá-lo: após o resgate ele ganha turno próprio (5 casas/turno), torna-se alvejável e precisa ser protegido até a Zona Segura.',
+      rewardSummary: '+75 Ouro + 2 Fragmentos + 1 Peça de Equipamento (Capacete/Arma) + XP',
       unlockedAtNode: 4,
       minDeployed: 1,
       maxDeployed: 6,
@@ -312,27 +339,33 @@ export function buildAct1SideContracts(
         id: 'act1_contract_rescue',
         districtId: isSewers ? 'cavern_depths' : 'snow_peaks',
         indexInDistrict: 3,
-        name: 'Contrato de Resgate — Batedor Aprisionado',
-        subtitle: 'Liberte o aliado e evacue antes que os reforços fechem o cerco',
+        name: 'Contrato de Resgate — Fortaleza dos Carcereiros',
+        subtitle: 'Aproxime-se sem acionar o alarme, rompa a guarda e proteja a fuga do batedor',
         description:
-          'Chegue a 1 casela do Batedor Cativo para libertá-lo; após o resgate, ele corre 2 caselas por turno rumo à Zona Segura.',
-        mapSize: 12,
+          'A guarnição está agrupada na metade inimiga e só entra em alerta quando um herói cruza a metade do terreno (ou ataca um guarda). Chegue a 1 casela do Batedor Cativo para libertá-lo: após resgatado, ele anda 5 casas por turno rumo à Zona Segura e é focado pelos monstros se ninguém interceptar o caminho.',
+        mapSize: 14,
         weather: isSewers ? 'cave' : 'clear',
-        layoutId: isSewers ? 'cavern_deep' : 'snow_pass',
-        primaryObjective: 'Libertar o Batedor Cativo e levá-lo à Zona Segura.',
+        layoutId: 'rescue_stronghold',
+        primaryObjective: 'Cruzar o perímetro de alerta, romper a guarda, libertar o Batedor e extraí-lo à Zona Segura.',
         secondaryChallengeId: 'no_deaths',
         secondaryChallengeLabel: 'Completar resgate sem perder nenhum herói.',
-        secondaryGoldBonus: 25,
-        guaranteedGold: 55,
+        secondaryGoldBonus: 30,
+        guaranteedGold: 65,
         guaranteedLootSlots: 1,
         enemies: isSewers
           ? [
-              { family: 'esgotos_catacumbas', subclass: 'esqueleto_bestiario', label: 'Carcereiro Esqueleto', hpScale: 0.88, damageScale: 0.88 },
-              { family: 'esgotos_catacumbas', subclass: 'poporing', label: 'Poporing Vigia', hpScale: 0.85, damageScale: 0.85 },
+              { family: 'esgotos_catacumbas', subclass: 'esqueleto_bestiario', label: 'Esqueleto da Barricada', hpScale: 0.84, damageScale: 0.78, footprintSize: 1 },
+              { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao_femea', label: 'Besouro Fêmea do Flanco', hpScale: 0.85, damageScale: 0.82 },
+              { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Familiar da Guarita Norte', hpScale: 0.82, damageScale: 0.82 },
+              { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro-Ladrão da Guarita Sul', hpScale: 0.85, damageScale: 0.82 },
+              { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao_femea', label: 'Carcereira da Ninhada', hpScale: 0.9, damageScale: 0.84 },
             ]
           : [
-              { family: 'campos_prontera', subclass: 'mandragora', label: 'Mandrágora Sentinela', hpScale: 0.9, damageScale: 0.88 },
-              { family: 'campos_prontera', subclass: 'yoyo', label: 'Yoyo Batedor', hpScale: 0.84, damageScale: 0.86 },
+              { family: 'floresta_pantano', subclass: 'salgueiro', label: 'Salgueiro da Barricada', hpScale: 0.86, damageScale: 0.82, footprintSize: 1 },
+              { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda do Flanco', hpScale: 0.84, damageScale: 0.82 },
+              { family: 'campos_prontera', subclass: 'mandragora', label: 'Mandrágora da Guarita Norte', hpScale: 0.84, damageScale: 0.82 },
+              { family: 'floresta_pantano', subclass: 'zangao', label: 'Zangão da Guarita Sul', hpScale: 0.82, damageScale: 0.8 },
+              { family: 'campos_prontera', subclass: 'rocker', label: 'Rocker Carcereiro da Cela', hpScale: 0.9, damageScale: 0.84 },
             ],
       },
     },
@@ -366,7 +399,7 @@ export function buildAct1SideContracts(
         name: 'Contrato de Resistência — Última Barricada',
         subtitle: 'Sobreviva 4 rodadas defendendo os suprimentos de Prontera',
         description:
-          'Use Agachar, cobertura e escudos para segurar as ondas por 4 rodadas mantendo ao menos 1 caixa intacta.',
+          'Use cobertura e escudos para segurar as ondas por 4 rodadas mantendo ao menos 1 caixa intacta.',
         mapSize: 12,
         weather: isSewers ? 'cave' : 'storm',
         layoutId: isSewers ? 'cavern_deep' : 'forest_glade',
@@ -387,26 +420,26 @@ export function buildAct1SideContracts(
       id: 'contract_arena',
       kind: 'arena',
       title: 'Arena: Prova de Campeão',
-      subtitle: 'Duelo Restrito (1 ou 2 heróis) contra Dupla de Elites',
+      subtitle: 'Duelo em Arena Fechada contra Dupla de Elites (esquadrão livre)',
       description:
-        'Envie apenas 1 ou 2 heróis para enfrentar uma dupla de Elites em arena fechada. Teste puro de build, capacete e sinergias antes do Chefe do Ato 1.',
+        'Escolha quantos heróis levar para enfrentar uma dupla de Elites em arena fechada. Teste puro de build, capacete e sinergias antes do Chefe do Ato 1.',
       rewardSummary: 'Peça garantida de Conjunto de Sinergia (Rara) + Salto forte de XP',
       unlockedAtNode: 6,
       minDeployed: 1,
-      maxDeployed: 2,
+      maxDeployed: 6,
       completed: false,
       arenaCard: {
         id: 'act1_contract_arena',
         districtId: 'volcanic_ridge',
         indexInDistrict: 5,
         name: 'Arena Fechada — Prova de Campeão',
-        subtitle: 'Apenas 1 ou 2 heróis · Teste de build individual',
+        subtitle: 'Arena de Elites · Esquadrão livre',
         description:
-          'Vença a dupla de Elites na arena restrita para receber uma peça garantida de Conjunto de Sinergia e grande bônus de XP.',
+          'Vença a dupla de Elites na arena fechada para receber uma peça garantida de Conjunto de Sinergia e grande bônus de XP.',
         mapSize: 10,
         weather: 'clear',
         layoutId: 'volcanic_rim',
-        primaryObjective: 'Derrotar a Dupla de Elites com apenas 1–2 heróis.',
+        primaryObjective: 'Derrotar a Dupla de Elites na Arena.',
         secondaryChallengeId: 'no_deaths',
         secondaryChallengeLabel: 'Vencer o duelo sem nenhum herói cair.',
         secondaryGoldBonus: 40,
@@ -577,8 +610,8 @@ export function buildAct1CampaignNodes(
         guaranteedLootSlots: 2,
         rescueHeroReward: true,
         enemies: [
-          { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao_femea', label: 'Besouro Fêmea [Elite]', hpScale: 1.15, damageScale: 0.96, rdBonus: 2 },
-          { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Zumbi Guardião [Elite]', hpScale: 1.05, damageScale: 0.94, rdBonus: 1 },
+          { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao_femea', label: 'Besouro Fêmea [Elite]', hpScale: 2.35, damageScale: 0.96, rdBonus: 1 },
+          { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Zumbi Guardião [Elite]', hpScale: 1.4, damageScale: 0.94, rdBonus: 1 },
           { family: 'esgotos_catacumbas', subclass: 'esporo_venenoso', label: 'Esporo Venenoso', hpScale: 0.92, damageScale: 0.92 },
           { family: 'esgotos_catacumbas', subclass: 'poporing', label: 'Poporing Alfa', hpScale: 0.92, damageScale: 0.9 },
         ],
@@ -602,8 +635,8 @@ export function buildAct1CampaignNodes(
         guaranteedLootSlots: 2,
         rescueHeroReward: true,
         enemies: [
-          { family: 'floresta_pantano', subclass: 'besouro_chifre', label: 'Besouro-Chifre [Elite]', hpScale: 1.12, damageScale: 0.96, rdBonus: 2 },
-          { family: 'campos_prontera', subclass: 'creamy', label: 'Creamy Ilusória [Elite]', hpScale: 1.04, damageScale: 0.94 },
+          { family: 'floresta_pantano', subclass: 'besouro_chifre', label: 'Besouro-Chifre [Elite]', hpScale: 1.02, damageScale: 0.96, rdBonus: 0 },
+          { family: 'campos_prontera', subclass: 'creamy', label: 'Creamy Ilusória [Elite]', hpScale: 1.55, damageScale: 0.94 },
           { family: 'floresta_pantano', subclass: 'esporo', label: 'Esporo Guardião', hpScale: 0.94, damageScale: 0.9 },
           { family: 'campos_prontera', subclass: 'yoyo', label: 'Yoyo Ardiloso', hpScale: 0.92, damageScale: 0.92 },
         ],
@@ -634,9 +667,9 @@ export function buildAct1CampaignNodes(
             subclass: 'besouro_ladrao_femea',
             label: 'Matriarca dos Esgotos',
             isBoss: true,
-            hpScale: 1.85,
+            hpScale: 3.3,
             damageScale: 1.05,
-            rdBonus: 3,
+            rdBonus: 2,
             forcedPos: { x: 10, z: 7 },
           },
           { family: 'esgotos_catacumbas', subclass: 'esporo_venenoso', label: 'Esporo Venenoso 1', hpScale: 0.92, damageScale: 0.9 },
@@ -668,9 +701,9 @@ export function buildAct1CampaignNodes(
             subclass: 'salgueiro_anciao',
             label: 'Salgueiro Ancião',
             isBoss: true,
-            hpScale: 1.8,
+            hpScale: 1.02,
             damageScale: 1.05,
-            rdBonus: 3,
+            rdBonus: 1,
             forcedPos: { x: 10, z: 7 },
           },
           { family: 'floresta_pantano', subclass: 'esporo_venenoso', label: 'Esporo Venenoso', hpScale: 0.9, damageScale: 0.9 },
@@ -681,6 +714,58 @@ export function buildAct1CampaignNodes(
 
   // Suppress unused warning on deterministic seed hook for future route variation
   void mulberry32(seed);
+
+  const node2ArenaSewers: ArenaMissionCard = {
+    id: 'act1_node2_sewers',
+    districtId: 'cavern_depths',
+    indexInDistrict: 1,
+    name: 'Nó 2 · Entrada dos Esgotos de Prontera',
+    subtitle: 'Rota Revelada: Esgotos de Prontera (Nv 2–4)',
+    description:
+      'A encruzilhada levou o esquadrão diretamente para as grades subterrâneas dos Esgotos. Limpe a patrulha inicial para avançar na rota.',
+    mapSize: 12,
+    weather: 'cave',
+    layoutId: 'cavern_entry',
+    primaryObjective: 'Derrotar a patrulha na entrada dos Esgotos.',
+    secondaryChallengeId: 'no_deaths',
+    secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
+    secondaryGoldBonus: 20,
+    guaranteedGold: 42,
+    guaranteedLootSlots: 1,
+    enemies: [
+      { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro-Ladrão da Grade 1', hpScale: 0.82, damageScale: 0.85 },
+      { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro-Ladrão da Grade 2', hpScale: 0.82, damageScale: 0.85 },
+      { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Familiar das Galerias', hpScale: 0.85, damageScale: 0.86 },
+      { family: 'esgotos_catacumbas', subclass: 'ovo_besouro_ladrao', label: 'Ovo de Besouro', hpScale: 0.8, damageScale: 0.8 },
+    ],
+  };
+
+  const node2ArenaWoods: ArenaMissionCard = {
+    id: 'act1_node2_woods',
+    districtId: 'wind_forest',
+    indexInDistrict: 1,
+    name: 'Nó 2 · Orla do Bosque de Prontera',
+    subtitle: 'Rota Revelada: Campos & Bosque de Prontera (Nv 2–4)',
+    description:
+      'A encruzilhada conduziu o grupo pelas trilhas densas do Bosque de Prontera. Enfrente a fauna local para abrir caminho na rota.',
+    mapSize: 12,
+    weather: 'clear',
+    layoutId: 'forest_edge',
+    primaryObjective: 'Derrotar as criaturas na orla do Bosque.',
+    secondaryChallengeId: 'no_deaths',
+    secondaryChallengeLabel: 'Vencer sem nenhum herói cair em Exaustão.',
+    secondaryGoldBonus: 20,
+    guaranteedGold: 42,
+    guaranteedLootSlots: 1,
+    enemies: [
+      { family: 'campos_prontera', subclass: 'chonchon', label: 'Chonchon da Orla 1', hpScale: 0.82, damageScale: 0.85 },
+      { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda', hpScale: 0.84, damageScale: 0.85 },
+      { family: 'floresta_pantano', subclass: 'salgueiro', label: 'Salgueiro Jovem', hpScale: 0.86, damageScale: 0.86 },
+      { family: 'campos_prontera', subclass: 'fabre', label: 'Fabre da Trilha', hpScale: 0.8, damageScale: 0.82 },
+    ],
+  };
+
+  const node2Arena = route === null ? undefined : isSewers ? node2ArenaSewers : node2ArenaWoods;
 
   return [
     {
@@ -699,7 +784,7 @@ export function buildAct1CampaignNodes(
       title: 'Nó 1 · Arredores dos Portões',
       subtitle: 'Combate Introdutório (Nv 1–3)',
       description:
-        'Primeiro teste real do esquadrão inicial (até 3 heróis) contra a fauna nos arredores da capital.',
+        'Primeiro teste real do esquadrão contra a fauna nos arredores da capital.',
       kind: 'combat',
       completed: false,
       arenaCard: node1Arena,
@@ -707,12 +792,23 @@ export function buildAct1CampaignNodes(
     {
       index: 2,
       id: 'node_2_bifurcation',
-      title: 'Nó 2 · Primeira Bifurcação de Rota',
-      subtitle: `Sorteio de Rota (${routeLabel}) · Libera Contratos 1`,
+      title:
+        route === null
+          ? 'Nó 2 · Encruzilhada Desconhecida'
+          : isSewers
+            ? 'Nó 2 · Entrada dos Esgotos'
+            : 'Nó 2 · Orla do Bosque',
+      subtitle:
+        route === null
+          ? 'Combate de Rota Aleatória (revelada no combate) · Libera Contratos 1'
+          : `Combate de Rota (${routeLabel}) · Libera Contratos 1`,
       description:
-        'Batedores trazem relatórios urgentes: sorteia a rota principal (Campos/Bosque ou Esgotos de Prontera) e libera os Contratos de Extração e Sabotagem no Quadro da Guilda.',
-      kind: 'bifurcation',
+        route === null
+          ? 'A rota (Campos/Bosque ou Esgotos de Prontera) é sorteada aleatoriamente ao iniciar o combate — você só descobre em qual território caiu ao entrar na batalha! Vença para liberar os Contratos de Extração e Sabotagem.'
+          : 'Confronto inicial da rota sorteada. Vença para abrir os Contratos de Extração e Sabotagem no Quadro da Guilda.',
+      kind: 'combat',
       completed: false,
+      arenaCard: node2Arena,
       unlockedContractId: 'contract_extraction',
     },
     {
@@ -721,7 +817,7 @@ export function buildAct1CampaignNodes(
       title: isSewers ? 'Nó 3 · Galerias Úmidas' : 'Nó 3 · Clareira dos Casulos',
       subtitle: 'Combate Intermediário (Nv 4–7)',
       description:
-        'Pressão crescente de terreno e casulos. Heróis abatidos entram em Exaustão (1 PV) até receberem cura ou poção.',
+        'Pressão crescente de terreno e casulos. Heróis abatidos em combate vencido entram em Exaustão (1 PV) até receberem cura ou poção.',
       kind: 'combat',
       completed: false,
       arenaCard: node3Arena,
@@ -730,9 +826,9 @@ export function buildAct1CampaignNodes(
       index: 4,
       id: 'node_4_outpost',
       title: 'Nó 4 · Posto Avançado da Expansão',
-      subtitle: 'Ferreiro (+2) · Mercador · Recrutamento · Contratos 2',
+      subtitle: 'Ferreiro (+2) · Mercador · 1 Recruta · Contratos 2',
       description:
-        'Pare no posto avançado para forjar até +2, comprar suprimentos, recrutar o 4º/5º membro e liberar os Contratos de Escolta, Resgate e Trabalho.',
+        'Pare no posto avançado para forjar até +2, contratar mercenários temporários no mercador, recrutar até 1 novo membro permanente e liberar os Contratos de Escolta, Resgate e Trabalho.',
       kind: 'outpost',
       completed: false,
       recruitmentAvailable: true,
@@ -745,7 +841,7 @@ export function buildAct1CampaignNodes(
       title: isSewers ? 'Nó 5 · Fossas Contaminadas' : 'Nó 5 · Pântano das Mandrágoras',
       subtitle: 'Ameaça Tática (Nv 7–10)',
       description:
-        'Salas táticas escalonadas proporcionalmente ao tamanho do seu grupo (1 a 6 heróis). Pistas sobre Glastheim e a Rekenber surgem nos espólios.',
+        'Salas táticas de alto risco com composição fixa de inimigos — escolha livremente quantos heróis levar. Pistas sobre Glastheim e a Rekenber surgem nos espólios.',
       kind: 'combat',
       completed: false,
       arenaCard: node5Arena,
@@ -756,7 +852,7 @@ export function buildAct1CampaignNodes(
       title: isSewers ? 'Nó 6 · Guarda da Matriarca' : 'Nó 6 · Bastião das Raízes',
       subtitle: 'Pré-Chefe / Elite · Resgate de Reforço · Contratos 3',
       description:
-        'Enfrentamento de Elite que abre a chance de expandir até 6 heróis e libera os Contratos de Resistência e Prova de Campeão (Arena 1–2 heróis).',
+        'Enfrentamento de Elite que abre a chance de expandir até 6 heróis e libera os Contratos de Resistência e Prova de Campeão.',
       kind: 'elite',
       completed: false,
       arenaCard: node6Arena,
@@ -989,9 +1085,9 @@ export function buildAct1MiniActArenas(route: Act1RouteBranch | null): {
             subclass: 'esqueleto_bestiario',
             label: 'Executor Esqueleto [Mini-Chefe]',
             isBoss: true,
-            hpScale: 1.48,
+            hpScale: 1.62,
             damageScale: 1.0,
-            rdBonus: 2,
+            rdBonus: 1,
             forcedPos: { x: 9, z: 6 },
           },
           { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Escolta Zumbi', hpScale: 0.9, damageScale: 0.88 },
@@ -1022,9 +1118,9 @@ export function buildAct1MiniActArenas(route: Act1RouteBranch | null): {
             subclass: 'besouro_chifre',
             label: 'Líder Besouro-Chifre [Mini-Chefe]',
             isBoss: true,
-            hpScale: 1.48,
+            hpScale: 1.0,
             damageScale: 1.0,
-            rdBonus: 2,
+            rdBonus: 0,
             forcedPos: { x: 9, z: 6 },
           },
           { family: 'floresta_pantano', subclass: 'esporo', label: 'Esporo Escolta', hpScale: 0.9, damageScale: 0.88 },

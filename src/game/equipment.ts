@@ -118,7 +118,6 @@ export interface OffHandItem {
   magicRd?: number;
   rangedRdBonus?: number;
   speedMod?: number;
-  crouchBlocksRanged?: boolean;
   reflectSingleTargetMagicPct?: number;
   noReloadPenalty?: boolean;
   fleeMod: number;
@@ -2089,14 +2088,13 @@ export const OFF_HAND_ITEMS: Record<OffHandId, OffHandItem> = {
     physicalRd: 7,
     rangedRdBonus: 8,
     speedMod: -1,
-    crouchBlocksRanged: true,
     fleeMod: -1,
     fleeVsMeleeBonus: 0,
     meleeDamageBonus: 0,
     dcBonus: 0,
     magicDamageBonus: 0,
     maxPmBonus: 0,
-    effectText: '+7 RD Fís · +8 RD Ranged · -1 Mov · Agachar anula ataques diretos à distância',
+    effectText: '+7 RD Fís · +8 RD Ranged · -1 Mov',
     recommendedProfessions: ['swordsman', 'merchant'],
   },
   silver_mirror_shield: {
@@ -2246,14 +2244,13 @@ export const OFF_HAND_ITEMS: Record<OffHandId, OffHandItem> = {
     physicalRd: 7,
     rangedRdBonus: 5,
     speedMod: -1,
-    crouchBlocksRanged: true,
     fleeMod: 0,
     fleeVsMeleeBonus: 0,
     meleeDamageBonus: 0,
     dcBonus: 0,
     magicDamageBonus: 0,
     maxPmBonus: 0,
-    effectText: '+7 RD Fís · +5 RD vs Distância · -1 Mov · Agachar anula projéteis',
+    effectText: '+7 RD Fís · +5 RD vs Distância · -1 Mov',
     recommendedProfessions: ['swordsman', 'merchant', 'acolyte'],
   },
 };

@@ -961,6 +961,7 @@ export function generateTowerFloorSpec(
       dcDelta?: number;
       monsterVariant?: 'armored' | 'colossal';
       visualScale?: number;
+      footprintSize?: 1 | 2 | 3;
     },
   ) => {
     const isBoss = Boolean(opts?.isBoss);
@@ -973,10 +974,10 @@ export function generateTowerFloorSpec(
         ? `${baseName} ${count}`
         : baseName;
     const hpScale = Number(
-      Math.max(0.32, (isBoss ? bossHpScale : baseHpScale) * (opts?.hpMult ?? 1)).toFixed(2),
+      Math.max(0.28, (isBoss ? bossHpScale : baseHpScale) * (opts?.hpMult ?? 1)).toFixed(2),
     );
     const damageScale = Number(
-      Math.max(0.58, baseDamageScale * (opts?.damageMult ?? (isBoss ? 1.05 : 1))).toFixed(2),
+      Math.max(0.54, baseDamageScale * (opts?.damageMult ?? (isBoss ? 1.05 : 1))).toFixed(2),
     );
     const rdBonus = Math.max(0, baseRdBonus + (opts?.rdDelta ?? (isBoss ? 1 : 0)));
     const dcBonus = Math.max(0, baseDcBonus + (opts?.dcDelta ?? (isBoss ? 1 : 0)));
@@ -991,10 +992,11 @@ export function generateTowerFloorSpec(
       damageScale,
       monsterVariant: opts?.monsterVariant,
       visualScale: opts?.visualScale,
+      footprintSize: opts?.footprintSize ?? (isBoss ? 3 : 1),
     });
   };
 
-  let roomArchetype: 'horde' | 'pack_leader' | 'armored_vanguard' | 'elite' | 'boss' = 'pack_leader';
+  let roomArchetype: 'horde' | 'pack_leader' | 'armored_vanguard' | 'elite' | 'boss' = 'horde';
   let themeDisplay = theme.themeName;
 
   if (isBossFloor) {
@@ -1003,30 +1005,33 @@ export function generateTowerFloorSpec(
     pushEnemy(cfg.boss.family, cfg.boss.subclass, {
       isBoss: true,
       customLabel: cfg.boss.label,
+      footprintSize: 3,
     });
-    // Thematic escort swarm with proportionally reduced stats so AoE shines in boss fights too
-    const escortCount = Math.max(3, Math.min(6, effectiveParty + Math.floor(floor / 10)));
+    // Thematic escort swarm: more numerous, weaker minions to populate the 4x boss arena
+    const escortCount = Math.max(4, Math.min(8, effectiveParty + 2 + Math.floor(floor / 8)));
     for (let i = 0; i < escortCount; i++) {
       const picked = pickRng(theme.minions, rng);
       pushEnemy(picked.family, picked.subclass, {
-        hpMult: 0.45,
-        damageMult: 0.78,
+        hpMult: 0.36,
+        damageMult: 0.72,
         rdDelta: -2,
       });
     }
   } else {
-    // Balanced encounter variety: horde ~36%, pack_leader ~28%, armored_vanguard ~22%, elite ~14%
+    // Strongly favor hordes & packs to populate 4x arenas: horde ~54%, pack_leader ~26%, elite ~12%, armored_vanguard ~8%
     const roll = rng();
-    if (roll < 0.36) {
+    if (roll < 0.54) {
       roomArchetype = 'horde';
-      const minHorde = floor1Calibration ? Math.max(5, floor1Calibration.enemyCount + 2) : 6;
+      const minHorde = floor1Calibration
+        ? Math.max(6, floor1Calibration.enemyCount + 3)
+        : Math.max(7, effectiveParty + 4);
       const maxHorde = floor1Calibration
-        ? Math.min(8, minHorde + 2)
-        : Math.min(12, Math.max(7, effectiveParty * 2 + Math.floor(floor / 2)));
+        ? Math.min(10, minHorde + 3)
+        : Math.min(15, Math.max(10, effectiveParty * 3 + Math.floor(floor / 2)));
       const hordeCount = minHorde + Math.floor(rng() * (Math.max(0, maxHorde - minHorde) + 1));
-      // Horde minions tuned to normally fall in 1 solid hit under the 0.64 global damage scale
-      const swarmHpMult = hordeCount >= 10 ? 0.36 : hordeCount >= 8 ? 0.42 : 0.47;
-      const swarmDmgMult = hordeCount >= 10 ? 0.68 : hordeCount >= 8 ? 0.74 : 0.8;
+      // Numerous weaker swarm enemies so AoE and movement shine on larger maps
+      const swarmHpMult = hordeCount >= 12 ? 0.3 : hordeCount >= 9 ? 0.35 : 0.4;
+      const swarmDmgMult = hordeCount >= 12 ? 0.62 : hordeCount >= 9 ? 0.68 : 0.74;
 
       const hasRareSupport = Boolean(theme.support && theme.support.length > 0 && rng() < 0.35);
       const supportSlots = hasRareSupport ? 1 : 0;
@@ -1046,24 +1051,25 @@ export function generateTowerFloorSpec(
           rdDelta: -1,
         });
       }
-    } else if (roll < 0.64) {
+    } else if (roll < 0.8) {
       roomArchetype = 'pack_leader';
-      const minPack = 4;
-      const maxPack = floor1Calibration ? 5 : Math.min(7, Math.max(5, effectiveParty + 2));
+      const minPack = 6;
+      const maxPack = floor1Calibration ? 7 : Math.min(11, Math.max(7, effectiveParty * 2 + 2));
       const totalPack = minPack + Math.floor(rng() * (Math.max(0, maxPack - minPack) + 1));
-      const minionCount = Math.max(3, totalPack - 1);
+      const minionCount = Math.max(5, totalPack - 1);
 
-      // Thematic Alpha / Mini-Boss Leader (durable centerpiece)
+      // Thematic Alpha / Mini-Boss Leader (Grande 2x2)
       pushEnemy(theme.leader.family, theme.leader.subclass, {
         customLabel: `${theme.leader.label} [Alfa]`,
-        hpMult: floor1Calibration ? 1.15 : 1.28,
+        hpMult: floor1Calibration ? 1.18 : 1.32,
         damageMult: 1.0,
         rdDelta: 1,
         dcDelta: 1,
+        footprintSize: 2,
       });
 
-      const minionHpMult = minionCount >= 5 ? 0.45 : 0.5;
-      const minionDmgMult = minionCount >= 5 ? 0.74 : 0.8;
+      const minionHpMult = minionCount >= 7 ? 0.36 : 0.42;
+      const minionDmgMult = minionCount >= 7 ? 0.68 : 0.74;
       const includeSupport = Boolean(theme.support && theme.support.length > 0 && rng() < 0.3);
       for (let i = 0; i < minionCount; i++) {
         const picked =
@@ -1076,8 +1082,33 @@ export function generateTowerFloorSpec(
           rdDelta: -2,
         });
       }
-    } else if (roll < 0.86) {
-      // Counter-horde: lean formation of 2-3 high-durability Blindado/Colossal mobs (normal damage, high HP & RD)
+    } else if (roll < 0.92) {
+      roomArchetype = 'elite';
+      const escortCount = floor1Calibration
+        ? 3
+        : Math.max(4, Math.min(7, effectiveParty + 2));
+      // Elite centerpiece (Grande 2x2) + weaker flankers to fill the 4x room
+      pushEnemy(theme.leader.family, theme.leader.subclass, {
+        customLabel: `${theme.leader.label} [Elite]`,
+        hpMult: 1.32,
+        damageMult: 1.04,
+        rdDelta: 1,
+        dcDelta: 1,
+        footprintSize: 2,
+      });
+      for (let i = 0; i < escortCount; i++) {
+        const picked =
+          theme.support && theme.support.length > 0 && i === escortCount - 1 && rng() < 0.45
+            ? pickRng(theme.support, rng)
+            : pickRng(theme.minions, rng);
+        pushEnemy(picked.family, picked.subclass, {
+          hpMult: 0.48,
+          damageMult: 0.78,
+          rdDelta: -1,
+        });
+      }
+    } else {
+      // Armored Vanguard: Grande 2x2 Colossal & Blindado leaders + weaker skirmishers
       roomArchetype = 'armored_vanguard';
       const vanguardCount = floor1Calibration
         ? 2
@@ -1089,7 +1120,7 @@ export function generateTowerFloorSpec(
         damageMult: 1.0,
         rdDelta: 2,
         monsterVariant: 'colossal',
-        visualScale: 1.25,
+        footprintSize: 2,
       });
 
       for (let i = 1; i < vanguardCount; i++) {
@@ -1097,34 +1128,20 @@ export function generateTowerFloorSpec(
         const subName = MONSTER_SUBCLASSES[picked.subclass].name;
         pushEnemy(picked.family, picked.subclass, {
           customLabel: `${subName} [Blindado]`,
-          hpMult: floor1Calibration ? 1.58 : 1.68,
+          hpMult: floor1Calibration ? 1.52 : 1.62,
           damageMult: 1.0,
           rdDelta: 2,
           monsterVariant: 'armored',
-          visualScale: 1.18,
+          footprintSize: 2,
         });
       }
-    } else {
-      roomArchetype = 'elite';
-      const eliteCount = floor1Calibration
-        ? Math.max(2, Math.min(3, floor1Calibration.enemyCount))
-        : Math.max(2, Math.min(4, effectiveParty));
-      pushEnemy(theme.leader.family, theme.leader.subclass, {
-        customLabel: `${theme.leader.label} [Elite]`,
-        hpMult: 1.28,
-        damageMult: 1.04,
-        rdDelta: 1,
-        dcDelta: 1,
-      });
-      for (let i = 1; i < eliteCount; i++) {
-        const picked =
-          theme.support && theme.support.length > 0 && i === eliteCount - 1 && rng() < 0.45
-            ? pickRng(theme.support, rng)
-            : pickRng(theme.minions, rng);
+
+      for (let i = 0; i < 2; i++) {
+        const picked = pickRng(theme.minions, rng);
         pushEnemy(picked.family, picked.subclass, {
-          hpMult: 1.15,
-          damageMult: 1.0,
-          rdDelta: 1,
+          hpMult: 0.38,
+          damageMult: 0.7,
+          rdDelta: -2,
         });
       }
     }
@@ -1132,8 +1149,8 @@ export function generateTowerFloorSpec(
 
   const initialEntities = effectiveParty + enemies.length;
   const dims = rollProceduralRoomDimensions(initialEntities, floorSeed, {
-    minExtra: isBossFloor ? 2 : 0,
-    maxSideCap: Math.min(24, Math.max(16, Math.ceil(initialEntities * 1.5) + 3)),
+    minExtra: isBossFloor ? 3 : 0,
+    maxSideCap: Math.min(64, Math.max(44, Math.ceil(initialEntities * 4) + 5)),
   });
   const mapSize: MapSize = Math.max(dims.width, dims.height);
 
@@ -1144,7 +1161,7 @@ export function generateTowerFloorSpec(
 
   const archetypeLabel =
     roomArchetype === 'boss'
-      ? `Chefe + Escolta (${enemies.length} inimigos)`
+      ? `Chefe Enorme + Horda (${enemies.length} inimigos)`
       : roomArchetype === 'horde'
         ? `Horda Temática · ${enemies.length} inimigos menores`
         : roomArchetype === 'pack_leader'
@@ -2101,6 +2118,7 @@ export function buildTowerCombatContext(tower: TowerState): {
     d.monsterSubclass = enemy.subclass;
     d.monsterVariant = enemy.monsterVariant;
     d.visualScale = enemy.visualScale;
+    d.footprintSize = enemy.footprintSize;
     d.hpScale = enemy.hpScale;
     d.rdBonus = enemy.rdBonus;
     d.dcBonus = enemy.dcBonus;

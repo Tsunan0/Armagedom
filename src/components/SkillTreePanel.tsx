@@ -350,7 +350,16 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                   } else if (node.pmCost !== undefined) {
                     costParts.push(`${node.pmCost} PM`);
                   }
-                  if (node.cooldown && node.cooldown > 0) {
+                  if (node.cooldownByLevel && node.cooldownByLevel.length > 0) {
+                    if (curLvl > 0) {
+                      const lvlCd = node.cooldownByLevel[Math.min(curLvl - 1, node.cooldownByLevel.length - 1)];
+                      costParts.push(`Rec ${lvlCd}t`);
+                    } else {
+                      costParts.push(
+                        `Rec ${node.cooldownByLevel[0]}–${node.cooldownByLevel[node.cooldownByLevel.length - 1]}t`,
+                      );
+                    }
+                  } else if (node.cooldown && node.cooldown > 0) {
                     costParts.push(`Rec ${node.cooldown}t`);
                   }
                   if (node.requiresElementChoice) {

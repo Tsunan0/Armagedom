@@ -118,17 +118,16 @@ export function getGridDimensions(grid: TileData[][]): MapDimensions {
 
 /**
  * Enforces all procedural room dimension invariants:
- * 1) Smaller side >= initialEntityCount (and at least 6 for valid playability)
- * 2) Larger side >= ceil(initialEntityCount * 1.5) so multi-entity hordes always have tactical room
- * 3) Smaller side is strictly greater than half of the larger side (min * 2 > max)
+ * 1) Larger side >= ceil(initialEntityCount * 4) (and at least 16 for large-scale arenas)
+ * 2) Smaller side is strictly greater than half of the larger side (min * 2 > max)
  */
 export function validateRoomDimensions(
   width: number,
   height: number,
   initialEntityCount: number,
 ): MapDimensions {
-  const minSmall = Math.max(6, Math.ceil(initialEntityCount));
-  const minLarge = Math.max(minSmall, Math.ceil(initialEntityCount * 1.5));
+  const minLarge = Math.max(16, Math.ceil(initialEntityCount * 4));
+  const minSmall = Math.max(9, Math.floor(minLarge / 2) + 1);
   let w = Math.max(minSmall, Math.round(width));
   let h = Math.max(minSmall, Math.round(height));
 
@@ -147,8 +146,8 @@ export function validateRoomDimensions(
 
 /**
  * Procedurally rolls rectangular or square room dimensions (width x height)
- * respecting minimum small side (>= entities), minimum large side (>= ceil(entities * 1.5)),
- * and strict aspect ratio (min > max / 2).
+ * respecting minimum large side (>= ceil(entities * 4))
+ * and strict aspect ratio (min * 2 > max, i.e., shorter side never half or less of longer side).
  */
 export function rollProceduralRoomDimensions(
   initialEntityCount: number,
@@ -156,16 +155,16 @@ export function rollProceduralRoomDimensions(
   options?: { minExtra?: number; maxSideCap?: number },
 ): MapDimensions {
   const rng = mulberry32((seed ^ 0x6b2f91a3) >>> 0);
-  const minSmall = Math.max(6, Math.ceil(initialEntityCount));
-  const minLarge = Math.max(minSmall, Math.ceil(initialEntityCount * 1.5));
+  const minLarge = Math.max(16, Math.ceil(initialEntityCount * 4));
+  const minSmall = Math.max(9, Math.floor(minLarge / 2) + 1);
   const extra = Math.max(0, options?.minExtra ?? 0);
   const hardCap = Math.max(
-    minLarge + extra + 2,
-    options?.maxSideCap ?? Math.min(24, Math.max(16, minLarge + extra + 3)),
+    minLarge + extra + 4,
+    options?.maxSideCap ?? Math.min(64, Math.max(44, minLarge + extra + 5)),
   );
 
   const largeMin = Math.min(hardCap, minLarge + extra);
-  const largeMax = Math.min(hardCap, largeMin + 3);
+  const largeMax = Math.min(hardCap, largeMin + 4);
   const largeSide = largeMin + Math.floor(rng() * (largeMax - largeMin + 1));
 
   // Strict aspect constraint: smallSide >= minSmall AND smallSide * 2 > largeSide
@@ -231,7 +230,11 @@ interface DensityBudget {
 function getDensityBudget(density: ArenaDensityType, width: number, height: number): DensityBudget {
   const area = width * height;
   const isSmall = area <= 96;
-  const scale = Math.max(0.7, Math.min(2.2, area / 81));
+  const rawScale = area / 81;
+  const scale =
+    rawScale <= 2.2
+      ? Math.max(0.7, rawScale)
+      : Math.min(6.2, 2.2 + (rawScale - 2.2) * 0.42);
   const scaled = (smallVal: number, largeVal: number) =>
     isSmall ? smallVal : Math.max(smallVal, Math.round(largeVal * (scale / 2.2)));
 
@@ -413,7 +416,8 @@ export function generateProceduralMap(
   // 3. Wooden Wagons ("carroças")
   let carsPlaced = 0;
   let attempts = 0;
-  while (carsPlaced < budget.carTargetCount && attempts < 45) {
+  const maxCarAttempts = Math.max(45, budget.carTargetCount * 14);
+  while (carsPlaced < budget.carTargetCount && attempts < maxCarAttempts) {
     attempts++;
     const x = 2 + Math.floor(rng() * innerSpanX);
     const z = 1 + Math.floor(rng() * innerSpanZ);
@@ -434,7 +438,7 @@ export function generateProceduralMap(
       grid[nz][nx].carGroupId = groupId;
       grid[nz][nx].carPart = 'front';
       carsPlaced++;
-    } else if (isFree(x, z) && attempts > 25) {
+    } else if (isFree(x, z) && attempts > maxCarAttempts * 0.55) {
       grid[z][x].obstacle = 'car';
       grid[z][x].rotation = rng() * Math.PI * 2;
       grid[z][x].carGroupId = `car_${carsPlaced}_${seed}`;
@@ -447,7 +451,8 @@ export function generateProceduralMap(
   let explosiveBarrelsPlaced = 0;
   let barrelsPlaced = 0;
   attempts = 0;
-  while (barrelsPlaced < budget.barrelTargetCount && attempts < 80) {
+  const maxBarrelAttempts = Math.max(80, budget.barrelTargetCount * 10);
+  while (barrelsPlaced < budget.barrelTargetCount && attempts < maxBarrelAttempts) {
     attempts++;
     const x = 2 + Math.floor(rng() * innerSpanX);
     const z = Math.floor(rng() * height);
@@ -469,7 +474,8 @@ export function generateProceduralMap(
   // 5. Wooden Crates
   let cratesPlaced = 0;
   attempts = 0;
-  while (cratesPlaced < budget.crateTargetCount && attempts < 60) {
+  const maxCrateAttempts = Math.max(60, budget.crateTargetCount * 10);
+  while (cratesPlaced < budget.crateTargetCount && attempts < maxCrateAttempts) {
     attempts++;
     const x = 2 + Math.floor(rng() * innerSpanX);
     const z = Math.floor(rng() * height);
@@ -483,7 +489,8 @@ export function generateProceduralMap(
   // 6. Hay Bales
   let hayPlaced = 0;
   attempts = 0;
-  while (hayPlaced < budget.hayTargetCount && attempts < 60) {
+  const maxHayAttempts = Math.max(60, budget.hayTargetCount * 10);
+  while (hayPlaced < budget.hayTargetCount && attempts < maxHayAttempts) {
     attempts++;
     const x = 2 + Math.floor(rng() * innerSpanX);
     const z = Math.floor(rng() * height);
@@ -497,7 +504,8 @@ export function generateProceduralMap(
   // 7. Pits
   let pitsPlaced = 0;
   attempts = 0;
-  while (pitsPlaced < budget.pitTargetCount && attempts < 60) {
+  const maxPitAttempts = Math.max(60, budget.pitTargetCount * 10);
+  while (pitsPlaced < budget.pitTargetCount && attempts < maxPitAttempts) {
     attempts++;
     const x = 2 + Math.floor(rng() * innerSpanX);
     const z = 1 + Math.floor(rng() * innerSpanZ);
@@ -552,7 +560,7 @@ export function generateAct1ArenaGrid(
 ): TileData[][] {
   const effectiveEntityCount = Math.max(6, initialEntityCount ?? card.enemies.length + 2);
   let dims = rollProceduralRoomDimensions(effectiveEntityCount, seed ^ 0x517cc1b7, {
-    maxSideCap: Math.max(card.mapSize + 4, Math.ceil(effectiveEntityCount * 1.5) + 4),
+    maxSideCap: Math.max(card.mapSize * 3 + 4, Math.ceil(effectiveEntityCount * 4) + 5),
   });
   let maxForcedX = 0;
   let maxForcedZ = 0;
@@ -562,7 +570,15 @@ export function generateAct1ArenaGrid(
       maxForcedZ = Math.max(maxForcedZ, e.forcedPos.z);
     }
   }
-  if (maxForcedX >= dims.width || maxForcedZ >= dims.height) {
+  if (card.layoutId === 'rescue_stronghold') {
+    const strongholdW = Math.max(dims.width, dims.height, maxForcedX + 2);
+    const strongholdH = Math.min(dims.width, dims.height);
+    dims = validateRoomDimensions(
+      strongholdW,
+      Math.max(strongholdH, maxForcedZ + 2),
+      effectiveEntityCount,
+    );
+  } else if (maxForcedX >= dims.width || maxForcedZ >= dims.height) {
     dims = validateRoomDimensions(
       Math.max(dims.width, maxForcedX + 1),
       Math.max(dims.height, maxForcedZ + 1),
@@ -841,6 +857,61 @@ export function generateAct1ArenaGrid(
       setObs(3, 7, 'crate', 0.2);
       break;
     }
+    case 'rescue_stronghold': {
+      const midZ = Math.floor(height / 2);
+      const isIceMap = card.districtId === 'snow_peaks';
+      const midlineX = Math.floor(width / 2);
+
+      // Light tactical cover on the player's approach half (x < midlineX)
+      const approachX = Math.max(3, Math.floor(midlineX * 0.55));
+      if (approachX < midlineX - 1) {
+        setObs(approachX, Math.max(2, midZ - 2), 'crate', 0.15);
+        setObs(approachX, Math.min(height - 3, midZ + 2), 'barrel', 0.35);
+      }
+
+      // Anchor the 3-layer fortified prison garrison tightly around the captive at (width - 2, midZ)
+      const cellWallX = Math.max(midlineX + 2, width - 3);
+      const towerX = Math.max(midlineX + 1, cellWallX - 3);
+      const barricadeX = Math.max(midlineX, towerX - 2);
+
+      // Layer 1: Outer garrison barricade right inside the enemy half
+      setObs(barricadeX, midZ - 2, 'wall', Math.PI / 2);
+      setObs(barricadeX, midZ + 2, 'wall', Math.PI / 2);
+      setObs(barricadeX + 1, midZ - 3, 'pillar', 0);
+      setObs(barricadeX + 1, midZ + 3, 'pillar', 0);
+      setObs(barricadeX, midZ - 1, 'crate', 0.15);
+      setObs(barricadeX, midZ + 1, 'barrel', 0.45);
+      setObs(barricadeX + 1, midZ - 1, 'explosive_barrel', 0);
+      if (isIceMap) {
+        setIce(barricadeX + 1, Math.max(1, midZ - 4));
+        setIce(barricadeX + 1, Math.min(height - 2, midZ + 4));
+      } else {
+        setObs(barricadeX + 1, Math.max(1, midZ - 4), 'pit', 0);
+        setObs(barricadeX + 1, Math.min(height - 2, midZ + 4), 'pit', 0);
+      }
+
+      // Layer 2: Inner courtyard & dual elevated watchtowers (within <= 5 tiles of captive)
+      const northTowerZ = Math.max(2, midZ - 3);
+      const southTowerZ = Math.min(height - 3, midZ + 3);
+      for (let x = towerX; x <= Math.min(cellWallX - 1, towerX + 2); x++) {
+        setElev(x, northTowerZ, 1);
+        setElev(x, southTowerZ, 1);
+      }
+      setElev(towerX + 1, northTowerZ, 2);
+      setElev(towerX + 1, southTowerZ, 2);
+      setObs(towerX, Math.max(2, midZ - 2), 'pillar', 0);
+      setObs(towerX, Math.min(height - 3, midZ + 2), 'pillar', 0);
+      setObs(towerX + 1, midZ + 1, 'explosive_barrel', 0);
+
+      // Layer 3: Fortified holding cell around the captive at (width - 2, midZ)
+      setObs(cellWallX, midZ - 2, 'pillar', 0);
+      setObs(cellWallX, midZ + 2, 'pillar', 0);
+      setObs(cellWallX + 1, midZ - 2, 'wall', 0);
+      setObs(cellWallX + 1, midZ + 2, 'wall', 0);
+      setObs(cellWallX - 1, midZ - 1, 'crate', 0.25);
+      setObs(cellWallX - 1, midZ + 1, 'barrel', -0.35);
+      break;
+    }
     case 'forest_edge': {
       setObs(4, 3, 'wall', Math.PI / 2);
       setObs(4, 5, 'corner', 0);
@@ -911,6 +982,31 @@ export function generateAct1ArenaGrid(
       setObs(5, 7, 'explosive_barrel', 0);
       setObs(3, 4, 'crate', 0);
       break;
+    }
+  }
+
+  // On tripled large Act 1 arenas, scatter extra tactical cover across the expanded perimeter
+  if (Math.max(width, height) >= 18) {
+    const extraFeatures = Math.min(28, Math.max(8, Math.round((width * height) / 36)));
+    const pool: ObstacleType[] =
+      card.districtId === 'wind_forest'
+        ? ['pillar', 'hay_bale', 'crate', 'barrel', 'wall']
+        : card.districtId === 'snow_peaks'
+          ? ['pillar', 'wall', 'crate', 'barrel']
+          : ['pillar', 'wall', 'crate', 'barrel', 'corner'];
+    let placed = 0;
+    let tries = 0;
+    while (placed < extraFeatures && tries < extraFeatures * 8) {
+      tries++;
+      const ox = 3 + Math.floor(rng() * Math.max(1, width - 6));
+      const oz = 1 + Math.floor(rng() * Math.max(1, height - 2));
+      if (ox < 12 && oz < 12) continue;
+      if (reservedCoords.has(`${ox},${oz}`)) continue;
+      const t = grid[oz][ox];
+      if (t.obstacle !== 'floor' || t.terrainEffect !== 'normal' || t.elevation !== 0) continue;
+      const pick = pool[Math.floor(rng() * pool.length)];
+      setObs(ox, oz, pick, Math.floor(rng() * 4) * (Math.PI / 2));
+      placed++;
     }
   }
 

@@ -1,6 +1,6 @@
 export type MapSize = number;
 
-export type MapSizePreset = 'procedural' | 9 | 14;
+export type MapSizePreset = 'procedural' | 24 | 36;
 
 export interface MapDimensions {
   width: number;
@@ -448,16 +448,29 @@ export interface SkillTreeNode {
   maxLevel: 1 | 3;
   tier: 1 | 2 | 3;
   prerequisite?: { skillId: string; level: number };
-  paCost?: 0 | 1 | 2;
+  paCost?: 0 | 1 | 2 | 3;
   pmCost?: number;
   goldCostInRun?: number;
   arenaPmCostOverride?: number;
   cooldown?: number;
+  cooldownByLevel?: number[];
   requiresElementChoice?: Array<'Fogo' | 'Água' | 'Vento' | 'Terra'>;
   requiresWeaponCategories?: WeaponCategory[];
   summary: string;
   levelEffects: string[];
 }
+
+export type AiPersonaId =
+  | 'prudent_sentinel'
+  | 'bold_assaulter'
+  | 'protective_bulwark'
+  | 'relentless_fighter'
+  | 'flank_predator'
+  | 'tactical_controller'
+  | 'area_bombardier'
+  | 'elite_hunter'
+  | 'pure_medic'
+  | 'combat_supporter';
 
 export interface UnitCustomizationDraft {
   draftId: string;
@@ -489,8 +502,13 @@ export interface UnitCustomizationDraft {
   damageScale?: number;
   monsterVariant?: 'armored' | 'colossal';
   visualScale?: number;
+  footprintSize?: 1 | 2 | 3;
   isBoss?: boolean;
   forcedPos?: GridCoord;
+  defaultAutoPersona?: AiPersonaId | null;
+  isTemporaryMercenary?: boolean;
+  mercenaryCombatsLeft?: number;
+  mercenaryOriginalUids?: number[];
 }
 
 export type ObstacleType =
@@ -568,7 +586,7 @@ export interface SkillDefinition {
   name: string;
   category?: 'maneuver' | 'class_skill' | 'monster';
   skillLevel?: number;
-  paCost: 0 | 1 | 2;
+  paCost: 0 | 1 | 2 | 3;
   pmCost: number;
   goldCostInRun?: number;
   arenaPmCostOverride?: number;
@@ -645,7 +663,6 @@ export interface SkillDefinition {
   createsPillarsCount?: number;
   // Universal maneuvers & new 1st-class skill mechanics
   isBasicAttack?: boolean;
-  isCrouchAction?: boolean;
   isStandUpAction?: boolean;
   isShoveManeuver?: boolean;
   isTripManeuver?: boolean;
@@ -707,7 +724,6 @@ export interface SkillDefinition {
   cocoonLockMoveTurns?: number;
   passThroughBehindTiles?: number;
   diveLineMaxRange?: number;
-  crouchDamageMultiplier?: number;
   allySubclassBlessingFilter?: MonsterSubclassId[];
   preventSlowFreezeChain?: boolean;
   freezeIfTargetSlowed?: boolean;
@@ -828,7 +844,6 @@ export interface UnitStatus {
   fearedTurns: number;
   prone: boolean;
   // New statuses for maneuvers & 1st-class skill trees
-  crouching: boolean;
   hiddenTurns: number;
   vigorTurns: number;
   vigorRdBonus: number;
@@ -929,6 +944,7 @@ export interface CombatUnit {
   monsterSubclass?: MonsterSubclassId;
   monsterVariant?: 'armored' | 'colossal';
   visualScale?: number;
+  footprintSize?: 1 | 2 | 3;
   isBoss?: boolean;
   bossCounterOnCrit?: boolean;
   race: RaceId;
@@ -983,6 +999,7 @@ export interface CombatUnit {
   isEscortNpc?: boolean;
   npcRescued?: boolean;
   npcEscaped?: boolean;
+  untargetable?: boolean;
   canFly?: boolean;
   incorporeal?: boolean;
   ignoresDimLight?: boolean;
@@ -1030,6 +1047,7 @@ export interface CombatUnit {
   movedTilesThisTurn: number;
   usedBasicAttackThisTurn?: boolean;
   usedMonsterSpecialSkillThisTurn?: boolean;
+  usedMonsterActionThisTurn?: boolean;
   usedSprintThisTurn?: boolean;
   usedConsumableThisTurn?: boolean;
   potionsLeft?: number;
@@ -1214,6 +1232,8 @@ export interface UnitCombatSummary {
   pmSpent: number;
   kills: number;
   dodges: number;
+  buffsApplied?: number;
+  debuffsApplied?: number;
   alive: boolean;
 }
 
@@ -1501,7 +1521,8 @@ export type ArenaPresetLayoutId =
   | 'forest_edge'
   | 'forest_canopy'
   | 'forest_glade'
-  | 'forest_boss';
+  | 'forest_boss'
+  | 'rescue_stronghold';
 
 export type SecondaryChallengeId =
   | 'no_deaths'
@@ -1521,6 +1542,8 @@ export interface ArenaEnemySpec {
   damageScale?: number;
   rdBonus?: number;
   dcBonus?: number;
+  footprintSize?: 1 | 2 | 3;
+  visualScale?: number;
 }
 
 export interface ArenaMissionCard {
@@ -1645,6 +1668,8 @@ export interface Act1MarketOffer {
   rarePassive?: RarePassiveBonus;
   epicTrigger?: EpicTriggerBonus;
   mercenaryDraft?: UnitCustomizationDraft;
+  mercenaryLevel?: number;
+  mercenaryDefaultCombats?: number;
 }
 
 export interface Act1RunStats {
@@ -1814,6 +1839,7 @@ export interface TowerEnemySpec {
   damageScale: number;
   monsterVariant?: 'armored' | 'colossal';
   visualScale?: number;
+  footprintSize?: 1 | 2 | 3;
 }
 
 export interface TowerFloorSpec {

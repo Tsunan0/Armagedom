@@ -60,7 +60,7 @@ const CONTRACT_KIND_LABEL: Record<SideContractState['kind'], string> = {
   extraction: 'Extração · Carga Pesada',
   sabotage: 'Sabotagem · Enfraquece Chefe',
   escort: 'Escolta · 2 NPCs IA',
-  rescue: 'Resgate · Cativo + Alarme',
+  rescue: 'Resgate · Guarnição + Cativo',
   defense: 'Resistência · 4 Rodadas',
   arena: 'Arena · 1–2 Heróis',
   work: 'Trabalho · Envio de Reserva',
@@ -107,12 +107,15 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
     [nodes],
   );
 
-  // Reserve heroes eligible for Work Contract (must leave at least 1 other active hero)
+  // Reserve heroes eligible for Work Contract (permanent heroes only; must leave at least 1 other active hero)
   const eligibleWorkers = useMemo(() => {
     const activeOthers = (id: string) =>
       run.reserveSquad.filter((h) => h.draftId !== id && !h.exhausted).length;
     return run.reserveSquad.filter(
-      (h) => h.draftId !== run.workContract?.draftId && activeOthers(h.draftId) >= 1,
+      (h) =>
+        !h.isTemporaryMercenary &&
+        h.draftId !== run.workContract?.draftId &&
+        activeOthers(h.draftId) >= 1,
     );
   }, [run.reserveSquad, run.workContract]);
 
@@ -371,15 +374,19 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                           >
                             <Hammer className="w-3 h-3" /> Ferreiro & Mercado
                           </button>
-                          {run.reserveSquad.length < 6 && (
+                          {!node.recruited && run.reserveSquad.length < 6 ? (
                             <button
                               type="button"
                               onClick={handleRollOutpost}
                               className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border border-sky-400/45 bg-sky-950/30 px-2 py-1.5 text-[11px] font-semibold text-sky-100 hover:bg-sky-900/40"
                             >
-                              <UserPlus className="w-3 h-3" /> Ver Recrutas (55g)
+                              <UserPlus className="w-3 h-3" /> Ver Recrutas (1/1 · 55g)
                             </button>
-                          )}
+                          ) : node.recruited ? (
+                            <div className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-950/25 px-2 py-1.5 text-[10px] font-semibold text-emerald-300">
+                              <CheckCircle2 className="w-3 h-3" /> Recruta contratado (1/1)
+                            </div>
+                          ) : null}
                         </div>
                         <button
                           type="button"
@@ -390,15 +397,24 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                         </button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        disabled={healthyDeployedCount === 0}
-                        onClick={() => onStartCampaignNode(node.id)}
-                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-[#15100a] hover:bg-amber-400 disabled:opacity-50 transition"
-                      >
-                        <Swords className="w-3.5 h-3.5" />
-                        Iniciar Combate · Nó {node.index}
-                      </button>
+                      <div className="space-y-1">
+                        {node.id === 'node_2_bifurcation' && !run.act1Route && (
+                          <div className="text-[10px] font-mono text-amber-200/90 text-center">
+                            Rota aleatória revelada apenas ao iniciar o combate
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          disabled={healthyDeployedCount === 0}
+                          onClick={() => onStartCampaignNode(node.id)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-[#15100a] hover:bg-amber-400 disabled:opacity-50 transition"
+                        >
+                          <Swords className="w-3.5 h-3.5" />
+                          {node.id === 'node_2_bifurcation' && !run.act1Route
+                            ? 'Iniciar Combate · Nó 2 (Rota Secreta)'
+                            : `Iniciar Combate · Nó ${node.index}`}
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
@@ -407,13 +423,17 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
           })}
         </div>
 
-        {/* Inline Outpost Recruit Panel when at Node 4 and candidates rolled */}
-        {activeNode?.kind === 'outpost' && !isAtBasePonto0 && outpostCandidates.length > 0 && run.reserveSquad.length < 6 && (
+        {/* Inline Outpost Recruit Panel when at Node 4, not yet recruited (limit 1), and candidates rolled */}
+        {activeNode?.kind === 'outpost' &&
+          !activeNode.recruited &&
+          !isAtBasePonto0 &&
+          outpostCandidates.length > 0 &&
+          run.reserveSquad.length < 6 && (
           <div className="rounded-lg border border-sky-500/40 bg-sky-950/15 p-3 space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="text-xs font-bold text-sky-200 flex items-center gap-1.5">
                 <UserPlus className="w-4 h-4" />
-                Recrutamento do Posto Avançado (55 Ouro · Roster {run.reserveSquad.length}/6)
+                Recrutamento do Posto Avançado — Limite: 1 Herói (55 Ouro · Roster {run.reserveSquad.length}/6)
               </div>
               <button
                 type="button"
@@ -439,10 +459,10 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                     </div>
                     <button
                       type="button"
-                      disabled={run.gold < 55 || run.reserveSquad.length >= 6}
+                      disabled={run.gold < 55 || run.reserveSquad.length >= 6 || Boolean(activeNode.recruited)}
                       onClick={() => {
                         onRecruitOutpostHero(cand, 55);
-                        setOutpostCandidates((prev) => prev.filter((c) => c.draftId !== cand.draftId));
+                        setOutpostCandidates([]);
                       }}
                       className="rounded-md bg-sky-500 px-3 py-1.5 text-xs font-bold text-[#0b151c] hover:bg-sky-400 disabled:opacity-40 whitespace-nowrap"
                     >
