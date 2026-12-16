@@ -7951,6 +7951,196 @@ function buildStage1BestiaryModel(
     return true;
   }
 
+  if (monsterSubclass === 'sasquatch') {
+    const group = new THREE.Group();
+    const blackFurMat = new THREE.MeshStandardMaterial({
+      color: 0x1c1e24,
+      roughness: 0.9,
+      metalness: 0.04,
+    });
+    const shoulderManeMat = new THREE.MeshStandardMaterial({
+      color: 0x262932,
+      roughness: 0.86,
+      metalness: 0.05,
+    });
+    const beigeBellyMat = new THREE.MeshStandardMaterial({
+      color: 0xdec7a1,
+      roughness: 0.82,
+      metalness: 0.03,
+    });
+    const moonGrayMat = new THREE.MeshStandardMaterial({
+      color: 0x7c8594,
+      roughness: 0.56,
+      metalness: 0.14,
+    });
+    const snoutMat = new THREE.MeshStandardMaterial({
+      color: 0xd2b790,
+      roughness: 0.78,
+      metalness: 0.03,
+    });
+    const noseMat = new THREE.MeshStandardMaterial({
+      color: 0x101216,
+      roughness: 0.26,
+      metalness: 0.12,
+    });
+    const clawMat = new THREE.MeshStandardMaterial({
+      color: 0xe7e0d0,
+      roughness: 0.34,
+      metalness: 0.14,
+    });
+    const amberEyeMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.65,
+      roughness: 0.22,
+      metalness: 0.05,
+    });
+
+    // Heavy plantigrade bear legs & wide clawed paws grounded flush at y = 0
+    for (const side of [-1, 1]) {
+      const lx = side * 0.17;
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.115, 0.28, 10), blackFurMat);
+      leg.position.set(lx, 0.14, 0.0);
+      group.add(leg);
+
+      const foot = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), blackFurMat);
+      foot.scale.set(1.05, 0.52, 1.38);
+      foot.position.set(lx, 0.052, 0.055);
+      group.add(foot);
+
+      for (const cx of [-0.045, 0, 0.045]) {
+        const toeClaw = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.065, 5), clawMat);
+        toeClaw.rotation.x = Math.PI / 2.2;
+        toeClaw.position.set(lx + cx, 0.032, 0.205);
+        group.add(toeClaw);
+      }
+    }
+
+    // Massive broad black bear torso + muscular alpha shoulder hump
+    const torso = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), blackFurMat);
+    torso.scale.set(1.12, 1.18, 0.96);
+    torso.position.set(0, 0.52, 0);
+    group.add(torso);
+
+    const shoulderHump = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), shoulderManeMat);
+    shoulderHump.scale.set(1.25, 0.78, 0.9);
+    shoulderHump.position.set(0, 0.76, -0.04);
+    group.add(shoulderHump);
+
+    // Warm beige belly patch sculpted cleanly onto the front abdomen
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.235, 14, 12), beigeBellyMat);
+    belly.scale.set(0.95, 1.12, 0.44);
+    belly.position.set(0, 0.49, 0.23);
+    group.add(belly);
+
+    // Gray waning crescent moon mark ("lua minguante cinza") centered on the beige belly
+    const crescentShape = new THREE.Shape();
+    const outerR = 0.092;
+    const innerOffsetX = 0.042;
+    const tipY = Math.sin(Math.PI * 0.34) * outerR;
+    const tipX = Math.cos(Math.PI * 0.34) * outerR;
+    const innerR = Math.hypot(tipX - innerOffsetX, tipY);
+    // Outer C-arc (waning crescent)
+    crescentShape.absarc(0, 0, outerR, Math.PI * 0.34, Math.PI * 1.66, false);
+    // Inner cutout arc returning clockwise with exact mathematical continuity at both tips
+    const innerStartAngle = Math.atan2(-tipY, tipX - innerOffsetX);
+    const innerEndAngle = Math.atan2(tipY, tipX - innerOffsetX);
+    crescentShape.absarc(innerOffsetX, 0, innerR, innerStartAngle, innerEndAngle, true);
+    crescentShape.closePath();
+
+    const crescentGeo = new THREE.ExtrudeGeometry(crescentShape, {
+      depth: 0.018,
+      bevelEnabled: true,
+      bevelThickness: 0.005,
+      bevelSize: 0.004,
+      bevelSegments: 2,
+      curveSegments: 16,
+    });
+    crescentGeo.center();
+    const crescentMesh = new THREE.Mesh(crescentGeo, moonGrayMat);
+    crescentMesh.position.set(0.01, 0.5, 0.338);
+    crescentMesh.rotation.z = -0.15;
+    group.add(crescentMesh);
+
+    // Powerful bear forearms, wide paws, and curved ivory claws
+    for (const side of [-1, 1]) {
+      const armGroup = new THREE.Group();
+      armGroup.position.set(side * 0.34, 0.67, 0.04);
+      armGroup.rotation.set(-0.36, 0, -side * 0.24);
+
+      const upperArm = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.095, 0.105, 0.36, 10),
+        blackFurMat,
+      );
+      upperArm.position.set(0, -0.16, 0.04);
+      armGroup.add(upperArm);
+
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), blackFurMat);
+      paw.scale.set(1.05, 0.85, 1.15);
+      paw.position.set(0, -0.35, 0.08);
+      armGroup.add(paw);
+
+      for (const cx of [-0.045, 0, 0.045]) {
+        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.017, 0.085, 5), clawMat);
+        claw.rotation.x = Math.PI * 0.72;
+        claw.position.set(cx, -0.41, 0.145);
+        armGroup.add(claw);
+      }
+
+      group.add(armGroup);
+    }
+
+    // Bear head, rounded ears, beige snout, glossy nose, glowing amber eyes & fangs
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), blackFurMat);
+    head.scale.set(1.08, 0.96, 1.02);
+    head.position.set(0, 0.9, 0.08);
+    group.add(head);
+
+    const snout = new THREE.Mesh(new THREE.SphereGeometry(0.092, 10, 8), snoutMat);
+    snout.scale.set(1.02, 0.78, 1.24);
+    snout.position.set(0, 0.855, 0.245);
+    group.add(snout);
+
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), noseMat);
+    nose.scale.set(1.2, 0.82, 0.9);
+    nose.position.set(0, 0.885, 0.348);
+    group.add(nose);
+
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), blackFurMat);
+      ear.scale.set(1.0, 1.0, 0.65);
+      ear.position.set(side * 0.155, 1.045, 0.055);
+      group.add(ear);
+
+      const innerEar = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), snoutMat);
+      innerEar.scale.set(1.0, 1.0, 0.45);
+      innerEar.position.set(side * 0.155, 1.042, 0.085);
+      group.add(innerEar);
+
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), amberEyeMat);
+      eye.position.set(side * 0.072, 0.935, 0.245);
+      group.add(eye);
+
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.024, 0.032), shoulderManeMat);
+      brow.position.set(side * 0.074, 0.968, 0.242);
+      brow.rotation.z = side * -0.26;
+      group.add(brow);
+
+      const fang = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.048, 5), clawMat);
+      fang.rotation.x = Math.PI;
+      fang.position.set(side * 0.045, 0.805, 0.31);
+      group.add(fang);
+    }
+
+    // Short rounded bear tail on back
+    const tail = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), blackFurMat);
+    tail.position.set(0, 0.29, -0.3);
+    group.add(tail);
+
+    addShadowMesh(group);
+    return true;
+  }
+
   return false;
 }
 

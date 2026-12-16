@@ -177,9 +177,10 @@ export type MonsterSubclassId =
   | 'gato_nove_caudas'
   | 'flor_do_luar'
   | 'eddga'
-  // Chefes MVPs do Ato de Prontera (Angeling & Deviling)
+  // Chefes MVPs do Ato de Prontera (Angeling, Deviling & Sasquatch)
   | 'angeling'
   | 'deviling'
+  | 'sasquatch'
   | 'goblin_salteador'
   | 'goblin_furtivo'
   | 'goblin_piromaniaco'
@@ -534,7 +535,10 @@ export type AiPersonaId =
   | 'area_bombardier'
   | 'elite_hunter'
   | 'pure_medic'
-  | 'combat_supporter';
+  | 'combat_supporter'
+  | 'ally_follower';
+
+export type HeroGender = 'male' | 'female';
 
 export interface UnitCustomizationDraft {
   draftId: string;
@@ -543,6 +547,8 @@ export interface UnitCustomizationDraft {
   isMonster: boolean;
   monsterSubclass?: MonsterSubclassId;
   profession: ProfessionId;
+  gender?: HeroGender;
+  headSpriteId?: string;
   label: string;
   race: RaceId;
   humanBonusAttrs: [AttributeKey, AttributeKey];
@@ -571,6 +577,7 @@ export interface UnitCustomizationDraft {
   isSabotageTarget?: boolean;
   forcedPos?: GridCoord;
   defaultAutoPersona?: AiPersonaId | null;
+  defaultAutoPersonaTargetDraftId?: string | null;
   isTemporaryMercenary?: boolean;
   mercenaryCombatsLeft?: number;
   mercenaryOriginalUids?: number[];
@@ -616,6 +623,7 @@ export type TilePropVariant =
   | 'tree_2x2_part'
   | 'fallen_log'
   | 'sewer_pillar'
+  | 'sewer_wall'
   | 'rotten_crate'
   | 'rusted_barrel'
   | 'iron_grate'
@@ -633,6 +641,7 @@ export type TilePropVariant =
   | 'fern_bush'
   | 'stalagmite'
   | 'temple_pillar'
+  | 'temple_wall'
   | 'sarcophagus'
   | 'ceramic_urn'
   | 'broken_minecart'
@@ -673,6 +682,7 @@ export interface TileData {
   propVariant?: TilePropVariant;
   isBridge?: boolean;
   isTrail?: boolean;
+  isFlankSpawn?: boolean;
 }
 
 export type TacticalStatusId =
@@ -866,6 +876,7 @@ export interface SkillDefinition {
   reflectMeleeTurns?: number;
   blockRdBonus?: number;
   blockRdTurns?: number;
+  blockPhysicalOnly?: boolean;
   // Bestiary Batch 2 (Nv 21–30) skill properties
   flatMonsterDamageMin?: number;
   flatMonsterDamageMax?: number;
@@ -875,6 +886,7 @@ export interface SkillDefinition {
   isTeleportTile?: boolean;
   // Bestiary Batch 4 (Nv 31–40 Parte 2 & Especiais/MVPs) skill properties
   summonRandomPool?: MonsterSubclassId[][];
+  summonSoloSubclasses?: MonsterSubclassId[];
   maxActiveSummons?: number;
   summonStatScale?: number;
   summonWeakenedLabel?: boolean;
@@ -885,7 +897,7 @@ export interface SkillDefinition {
   aiHealSelfBelowPct?: number;
   aiHealAllyBelowPct?: number;
   teleportWhenSurrounded?: boolean;
-  // Prontera Act MVP Bosses (Angeling & Deviling) skill properties
+  // Prontera Act MVP Bosses (Angeling, Deviling & Sasquatch) skill properties
   blessingRadius?: number;
   aiPreferLowRdOrRanged?: boolean;
   description: string;
@@ -1053,6 +1065,7 @@ export interface UnitStatus {
   meleeReflectPct?: number;
   blockRdTurns?: number;
   blockRdBonus?: number;
+  blockPhysicalOnly?: boolean;
   // Bestiary Batch 2 (Nv 21–30) statuses
   silencedTurns?: number;
   asleepTurns?: number;
@@ -1105,6 +1118,8 @@ export interface CombatUnit {
   team: Team;
   unitClass: UnitClassId;
   profession?: ProfessionId;
+  gender?: HeroGender;
+  headSpriteId?: string;
   level: number;
   skills: HeroSkillMap;
   isMonster: boolean;
@@ -1189,6 +1204,7 @@ export interface CombatUnit {
   metamorphosisAfterRounds?: number;
   metamorphosisRoundsAlive?: number;
   deathHatchSubclass?: MonsterSubclassId;
+  spawnAtQueueFrontNextRound?: boolean;
   acrobaticLeapReaction?: { distance: number; fleeBonus: number; cooldown: number };
   acrobaticLeapCooldownLeft?: number;
   magicSenseRadius?: number;
@@ -1216,10 +1232,12 @@ export interface CombatUnit {
   hasMovedThisTurn: boolean;
   movedTilesThisTurn: number;
   usedBasicAttackThisTurn?: boolean;
+  usedSkillThisTurn?: boolean;
   usedMonsterSpecialSkillThisTurn?: boolean;
   usedMonsterActionThisTurn?: boolean;
   usedSprintThisTurn?: boolean;
   usedConsumableThisTurn?: boolean;
+  lastAttackedEnemyId?: string;
   potionsLeft?: number;
   cooldowns: Record<string, number>;
   status: UnitStatus;
@@ -1737,6 +1755,7 @@ export type SecondaryChallengeId =
   | 'speed_4_rounds'
   | 'speed_5_rounds'
   | 'speed_6_rounds'
+  | 'speed_7_rounds'
   | 'pit_push_trigger'
   | 'denial_profane_throne';
 
@@ -2147,7 +2166,11 @@ export interface TowerFloorResult {
   goldSpentInCombat: number;
   lootLabel?: string;
   bonusPotions: number;
+  bonusGreaterPotions?: number;
+  bonusManaHerbs?: number;
   bonusAntidotes: number;
+  bonusElementalOils?: number;
+  bonusWardScrolls?: number;
   bonusSkillManuals: number;
   bonusOridecon: number;
   bonusElunium: number;
@@ -2176,7 +2199,12 @@ export interface TowerState {
   bossesDefeated: number;
   gold: number;
   potions: number;
+  greaterPotions?: number;
+  manaHerbs?: number;
   antidotes: number;
+  elementalOils?: number;
+  wardScrolls?: number;
+  backpacksInitialized?: boolean;
   skillManuals: number;
   oridecon: number;
   elunium: number;

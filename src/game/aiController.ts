@@ -3,6 +3,7 @@ import {
   filterReachableTilesForTaunt,
   getActiveTaunter,
   getAvailableMoveTiles,
+  getEffectiveSkillCooldown,
   getEffectiveSkillPmCost,
   getEffectiveSkillRange,
   getEffectiveSpeed,
@@ -25,7 +26,7 @@ import {
   unitGridDistance as gridDistance,
   unitOccupiesTile,
 } from './pathfinding';
-import { AI_PERSONAS, AiPersonaId } from './aiPersonas';
+import { AI_PERSONAS, AiPersonaId, getDefaultPersonaForUnit } from './aiPersonas';
 import {
   AssistMode,
   CombatUnit,
@@ -52,9 +53,16 @@ export type AiStep =
       tz: number;
       chosenElement?: ChoosableElement;
       assistMode?: AssistMode;
+      tacticalReason?: string;
     }
-  | { type: 'move'; x: number; z: number }
-  | { type: 'consumable'; item: ConsumableId; targetId?: string }
+  | { type: 'move'; x: number; z: number; tacticalReason?: string }
+  | {
+      type: 'consumable';
+      item: ConsumableId;
+      targetId?: string;
+      chosenElement?: ElementType;
+      tacticalReason?: string;
+    }
   | { type: 'liberate_captive' }
   | { type: 'retreat_contract' }
   | { type: 'end_turn' };
@@ -193,7 +201,7 @@ function findBestSabotageAttack(
         Math.max(0, 22 - target.hp * 0.5) +
         (skill.isBasicAttack ? 24 : 0) -
         pmCost * 2.5 -
-        (skill.cooldown ?? 0) * 6 -
+        getEffectiveSkillCooldown(aiUnit, skill) * 6 -
         skill.paCost * 4 -
         dist * 1.5;
 
@@ -736,7 +744,39 @@ const NON_OFFENSIVE_SELF_IDS = new Set([
   'angeling_blessing',
   'angeling_summon_porings',
   'deviling_summon_poporing',
+  'sasquatch_block',
+  'sasquatch_summon_minions',
 ]);
+
+interface EndangeredAllyInfo {
+  ally: CombatUnit;
+  urgency: number;
+  hpRatio: number;
+  hasToxin: boolean;
+  hasDebuff: boolean;
+  threatIds: string[];
+  isFragileRole: boolean;
+}
+
+interface TeamTacticalContext {
+  turnsUntilAct: Map<string, number>;
+  endangeredAllies: EndangeredAllyInfo[];
+  endangeredById: Map<string, EndangeredAllyInfo>;
+  threatToEndangered: Map<
+    string,
+    { urgency: number; allyId: string; allyName: string; actsBeforeAlly: boolean }
+  >;
+  teamFocusTarget: CombatUnit | null;
+  teamFocusReason: string | null;
+  allyTargetedEnemyIds: Set<string>;
+  engagedByTeammateIds: Set<string>;
+  healerAllies: CombatUnit[];
+  tankAllies: CombatUnit[];
+  squadCenter: { x: number; z: number } | null;
+  hasEnemyAoeThreat: boolean;
+  hasEnemyMagicThreat: boolean;
+  physicalTeammateCount: number;
+}
 
 interface PersonaTacticalContext {
   persona?: AiPersonaId;
@@ -745,6 +785,7 @@ interface PersonaTacticalContext {
   hasActiveThreatToFragile: boolean;
   eliteTarget: CombatUnit | null;
   allyCentroid: { x: number; z: number } | null;
+  majorityAllies: CombatUnit[];
   frontlineAllies: CombatUnit[];
   denseClusterCenter: { x: number; z: number; count: number } | null;
   hasUrgentHealAlly: boolean;
@@ -755,6 +796,49 @@ interface PersonaTacticalContext {
   allAlliesHealthy: boolean;
   isCleanupPhase: boolean;
   hasOtherAllies: boolean;
+  explicitWardAlly: CombatUnit | null;
+  leaderAlly: CombatUnit | null;
+  leaderFocusTarget: CombatUnit | null;
+  team?: TeamTacticalContext;
+  sabotageUrgentMonsterIds?: Set<string>;
+}
+
+export interface AiSquadPersonaContext {
+  unitAutoPersonas?: Record<string, AiPersonaId>;
+  unitAutoPersonaTargets?: Record<string, string>;
+}
+
+function resolveFollowerEffectivePersona(
+  startLeader: CombatUnit,
+  allies: CombatUnit[],
+  squadPersonaCtx?: AiSquadPersonaContext,
+): { effectivePersona: AiPersonaId; inheritedWardAllyId?: string } {
+  const visited = new Set<string>();
+  let cur: CombatUnit | undefined = startLeader;
+  while (cur && !visited.has(cur.id)) {
+    visited.add(cur.id);
+    const assigned = squadPersonaCtx?.unitAutoPersonas?.[cur.id];
+    if (!assigned) {
+      // Leader is under Manual control -> adopt the suggested persona for the leader's class
+      return { effectivePersona: getDefaultPersonaForUnit(cur) };
+    }
+    if (assigned !== 'ally_follower') {
+      return {
+        effectivePersona: assigned,
+        inheritedWardAllyId:
+          assigned === 'protective_bulwark'
+            ? squadPersonaCtx?.unitAutoPersonaTargets?.[cur.id]
+            : undefined,
+      };
+    }
+    const curId: string = cur.id;
+    const nextLeaderId: string | undefined =
+      squadPersonaCtx?.unitAutoPersonaTargets?.[curId];
+    cur = nextLeaderId
+      ? allies.find((a) => a.id === nextLeaderId && a.id !== curId)
+      : undefined;
+  }
+  return { effectivePersona: getDefaultPersonaForUnit(startLeader) };
 }
 
 function unitHasIncapacitatingDebuff(u: CombatUnit): boolean {
@@ -773,25 +857,710 @@ function unitHasIncapacitatingDebuff(u: CombatUnit): boolean {
   );
 }
 
-function buildPersonaContext(
+function unitHasToxinForAntidote(u: CombatUnit): boolean {
+  return (
+    u.status.poisonTurns > 0 ||
+    u.status.bleedTurns > 0 ||
+    u.status.burnTurns > 0 ||
+    (u.status.rotTurns ?? 0) > 0
+  );
+}
+
+function getAiConsumableCount(
+  aiUnit: CombatUnit,
+  item: ConsumableId,
+  inRunMode: boolean,
+  options?: SkillExecutionOptions,
+): number {
+  if (aiUnit.team === 'blue' && aiUnit.backpack) {
+    const bpCount = aiUnit.backpack.reduce(
+      (sum, entry) =>
+        entry.kind === 'consumable' && entry.consumableId === item
+          ? sum + Math.max(0, entry.quantity ?? 0)
+          : sum,
+      0,
+    );
+    if (bpCount > 0) return bpCount;
+    if (item === 'potion' && !inRunMode) {
+      return Math.max(0, aiUnit.potionsLeft ?? 0);
+    }
+    return 0;
+  }
+  if (item === 'potion') {
+    return inRunMode && aiUnit.team === 'blue'
+      ? Math.max(0, options?.availablePotions ?? 0)
+      : Math.max(0, aiUnit.potionsLeft ?? 0);
+  }
+  return 0;
+}
+
+function isFragileAllyRole(u: CombatUnit): boolean {
+  return (
+    u.profession === 'mage' ||
+    u.profession === 'acolyte' ||
+    u.profession === 'archer' ||
+    u.profession === 'gunslinger' ||
+    u.maxHp <= 70 ||
+    u.physicalRd <= 3
+  );
+}
+
+function isHealerAllyUnit(u: CombatUnit, inRunMode: boolean): boolean {
+  if (u.profession === 'acolyte') return true;
+  return getUnitSkillsForCombatUnit(u, inRunMode).some((s) =>
+    Boolean(
+      s.healBase &&
+        (s.targetType === 'ally' ||
+          s.targetType === 'self_or_ally' ||
+          s.targetType === 'enemy_or_ally' ||
+          s.targetType === 'area_3x3_ally'),
+    ),
+  );
+}
+
+function isTankAllyUnit(u: CombatUnit): boolean {
+  return (
+    Boolean(u.hasShield) ||
+    u.profession === 'swordsman' ||
+    (u.physicalRd >= 7 && !u.isRangedWeapon)
+  );
+}
+
+/**
+ * In Sabotage contracts, identifies non-target monsters that are genuinely URGENT
+ * (adjacent/close blocker, standing inside the corridor to the nearest Egg/Pupa/Core,
+ * or actively threatening a teammate). Distant monsters outside the route are ignored.
+ */
+function findUrgentSabotagePathMonsters(
+  aiUnit: CombatUnit,
+  targetCoords: GridCoord[],
+  nonTargetMonsters: CombatUnit[],
+  allies: CombatUnit[],
+  isRanged: boolean,
+): CombatUnit[] {
+  if (nonTargetMonsters.length === 0) return [];
+  const otherAllies = allies.filter((a) => a.id !== aiUnit.id);
+
+  let nearestTarget: GridCoord | null = null;
+  let nearestTargetDist = Infinity;
+  for (const t of targetCoords) {
+    const d = gridDistance(aiUnit, t);
+    if (d < nearestTargetDist) {
+      nearestTargetDist = d;
+      nearestTarget = t;
+    }
+  }
+
+  const urgent: CombatUnit[] = [];
+  for (const m of nonTargetMonsters) {
+    const dHeroToM = gridDistance(aiUnit, m);
+
+    // 1. Adjacent or immediate close-quarters blocker to this hero
+    const isCloseBlocker =
+      dHeroToM <= 1 ||
+      (!m.isRangedWeapon && dHeroToM <= (isRanged ? 3 : 2)) ||
+      ((m.isRangedWeapon || m.weaponRange >= 3) && dHeroToM <= 3);
+
+    // 2. Standing in the corridor between this hero and the nearest Egg/Pupa/Core,
+    //    guarding right next to the target, or strictly closer than the target within combat reach
+    let isInCorridor = false;
+    if (nearestTarget) {
+      const dMToTarget = gridDistance(m, nearestTarget);
+      const inCorridorBand =
+        dHeroToM + dMToTarget <= nearestTargetDist + 2 && dMToTarget <= nearestTargetDist;
+      const guardingTarget = dMToTarget <= 2 && dHeroToM <= nearestTargetDist + 1;
+      const closerBlocker =
+        dHeroToM < nearestTargetDist && dHeroToM <= Math.max(4, aiUnit.weaponRange + 1);
+      isInCorridor = inCorridorBand || guardingTarget || closerBlocker;
+    }
+
+    // 3. Actively threatening a teammate (adjacent to an ally, or pressuring a wounded/fragile ally nearby)
+    const threatensAlly = otherAllies.some((a) => {
+      const dMToAlly = gridDistance(m, a);
+      if (dMToAlly <= 1) return true;
+      const allyHpRatio = a.hp / Math.max(1, a.maxHp);
+      return (
+        (allyHpRatio <= 0.55 || isFragileAllyRole(a)) &&
+        dMToAlly <= 3 &&
+        dHeroToM <= Math.max(5, aiUnit.weaponRange + 2)
+      );
+    });
+
+    if (isCloseBlocker || isInCorridor || threatensAlly) {
+      urgent.push(m);
+    }
+  }
+
+  return urgent;
+}
+
+function getEnemyDebuffExploitScore(
+  enemy: CombatUnit,
+  skill: SkillDefinition,
+): { bonus: number; label: string | null } {
+  let bonus = 0;
+  let label: string | null = null;
+  if (
+    skill.damageKind === 'physical' &&
+    ((enemy.status.corrodedRdTurns ?? 0) > 0 ||
+      enemy.status.provokedRdPenalty > 0 ||
+      enemy.status.shieldStrippedTurns > 0)
+  ) {
+    bonus += 18;
+    label = 'RD reduzida';
+  }
+  if (
+    enemy.status.prone ||
+    (enemy.status.evasionDebuffTurns ?? 0) > 0 ||
+    enemy.status.agiDownTurns > 0 ||
+    (enemy.status.zeroFleeTurns ?? 0) > 0
+  ) {
+    bonus += 14;
+    label = label ?? 'alvo vulnerável';
+  }
+  if (enemy.status.tauntTurns > 0) {
+    bonus += 12;
+    label = label ?? 'inimigo provocado no tanque';
+  }
+  if (
+    enemy.status.markedTurns > 0 ||
+    enemy.status.sandBlindTurns > 0 ||
+    enemy.status.blindTurns > 0
+  ) {
+    bonus += 10;
+    label = label ?? 'alvo debilitado';
+  }
+  if (skill.freezeIfTargetSlowed && enemy.status.slowedTurns > 0) {
+    label = 'combo de congelamento';
+  }
+  return { bonus, label };
+}
+
+function buildTeamTacticalContext(
+  state: GameState,
   aiUnit: CombatUnit,
   enemies: CombatUnit[],
   allies: CombatUnit[],
+  inRunMode: boolean,
+): TeamTacticalContext | undefined {
+  // Squad tactical intelligence applies strictly to player-side allied heroes (not monsters or escort NPCs)
+  if (aiUnit.team !== 'blue' || aiUnit.isMonster || aiUnit.isEscortNpc) {
+    return undefined;
+  }
+
+  const otherAllies = allies.filter((a) => a.id !== aiUnit.id);
+  const turnsUntilAct = new Map<string, number>();
+  const order = state.initiativeOrder ?? [];
+  const curIdx = Math.max(0, state.activeTurnIndex ?? 0);
+  if (order.length > 0) {
+    for (let offset = 0; offset < order.length; offset++) {
+      const uid = order[(curIdx + offset) % order.length];
+      if (!turnsUntilAct.has(uid)) {
+        turnsUntilAct.set(uid, offset);
+      }
+    }
+  }
+
+  const endangeredAllies: EndangeredAllyInfo[] = [];
+  const endangeredById = new Map<string, EndangeredAllyInfo>();
+  const threatToEndangered = new Map<
+    string,
+    { urgency: number; allyId: string; allyName: string; actsBeforeAlly: boolean }
+  >();
+
+  for (const ally of otherAllies) {
+    const allyHpRatio = ally.hp / Math.max(1, ally.maxHp);
+    const hasToxin = unitHasToxinForAntidote(ally);
+    const hasDebuff = unitHasIncapacitatingDebuff(ally);
+    const isFragile = isFragileAllyRole(ally);
+    const allyTurnOrder = turnsUntilAct.get(ally.id) ?? 99;
+
+    const threatIds: string[] = [];
+    let threatActsBeforeCount = 0;
+    for (const e of enemies) {
+      const incapacitated =
+        e.status.stunnedTurns > 0 ||
+        (e.status.asleepTurns ?? 0) > 0 ||
+        e.status.paralyzedTurns > 0 ||
+        e.status.petrifiedTurns > 0 ||
+        e.aiProfile === 'static_incubator';
+      if (incapacitated) continue;
+      const dist = gridDistance(e, ally);
+      const reach = Math.min(7, Math.max(3, getEffectiveSpeed(e) + Math.max(1, e.weaponRange)));
+      const eHpRatio = e.hp / Math.max(1, e.maxHp);
+      const fleeingFar = eHpRatio <= 0.15 && dist > Math.max(2, e.weaponRange + 1);
+      if (!fleeingFar && dist <= reach) {
+        threatIds.push(e.id);
+        const enemyTurnOrder = turnsUntilAct.get(e.id) ?? 99;
+        if (enemyTurnOrder < allyTurnOrder) {
+          threatActsBeforeCount += 1;
+        }
+      }
+    }
+
+    const isEndangered =
+      allyHpRatio <= 0.4 ||
+      (isFragile && allyHpRatio <= 0.58 && threatIds.length > 0) ||
+      (allyHpRatio <= 0.55 && hasToxin) ||
+      (hasDebuff && threatIds.length > 0 && allyHpRatio <= 0.72);
+
+    if (isEndangered) {
+      const urgency = Math.round(
+        (1 - allyHpRatio) * 65 +
+          (isFragile ? 16 : 0) +
+          (hasToxin ? 14 : 0) +
+          (hasDebuff ? 10 : 0) +
+          threatIds.length * 10 +
+          threatActsBeforeCount * 16,
+      );
+      const info: EndangeredAllyInfo = {
+        ally,
+        urgency,
+        hpRatio: allyHpRatio,
+        hasToxin,
+        hasDebuff,
+        threatIds,
+        isFragileRole: isFragile,
+      };
+      endangeredAllies.push(info);
+      endangeredById.set(ally.id, info);
+
+      for (const tid of threatIds) {
+        const enemyTurnOrder = turnsUntilAct.get(tid) ?? 99;
+        const actsBeforeAlly = enemyTurnOrder < allyTurnOrder;
+        const existing = threatToEndangered.get(tid);
+        const threatUrgency = urgency + (actsBeforeAlly ? 18 : 0);
+        if (!existing || threatUrgency > existing.urgency) {
+          threatToEndangered.set(tid, {
+            urgency: threatUrgency,
+            allyId: ally.id,
+            allyName: ally.name,
+            actsBeforeAlly,
+          });
+        }
+      }
+    }
+  }
+  endangeredAllies.sort((a, b) => b.urgency - a.urgency);
+
+  const allyTargetedEnemyIds = new Set<string>();
+  const engagedByTeammateIds = new Set<string>();
+  for (const ally of otherAllies) {
+    if (ally.lastAttackedEnemyId) {
+      allyTargetedEnemyIds.add(ally.lastAttackedEnemyId);
+    }
+    for (const e of enemies) {
+      if (gridDistance(ally, e) <= 1) {
+        engagedByTeammateIds.add(e.id);
+      }
+    }
+  }
+
+  // Collective Squad Focus Target (only activates when a genuinely high-value collective target exists)
+  let teamFocusTarget: CombatUnit | null = null;
+  let teamFocusReason: string | null = null;
+  let bestFocusScore = 27;
+  for (const e of enemies) {
+    const eHpRatio = e.hp / Math.max(1, e.maxHp);
+    const eTurn = turnsUntilAct.get(e.id) ?? 99;
+    let fScore = 0;
+    let reason = `concentrar fogo em ${e.name}`;
+
+    if (eHpRatio < 0.85) {
+      fScore += (1 - eHpRatio) * 56;
+      if (eHpRatio <= 0.45) {
+        fScore += 16;
+        reason = `finalizar ${e.name} ferido`;
+      }
+    }
+    if (allyTargetedEnemyIds.has(e.id)) {
+      fScore += 24;
+      if (eHpRatio < 0.85) reason = `foco coordenado em ${e.name}`;
+    }
+    if (engagedByTeammateIds.has(e.id)) {
+      fScore += 12;
+    }
+    const hasTeamDebuff =
+      (e.status.corrodedRdTurns ?? 0) > 0 ||
+      (e.status.evasionDebuffTurns ?? 0) > 0 ||
+      e.status.prone ||
+      e.status.tauntTurns > 0 ||
+      e.status.markedTurns > 0 ||
+      e.status.slowedTurns > 0 ||
+      e.status.sandBlindTurns > 0 ||
+      e.status.blindTurns > 0;
+    if (hasTeamDebuff) {
+      fScore += 18;
+      reason = `aproveitar debuff aliado em ${e.name}`;
+    }
+    if (eTurn <= 2) {
+      fScore += 14;
+    }
+    const threatInfo = threatToEndangered.get(e.id);
+    if (threatInfo) {
+      fScore += 28 + (threatInfo.actsBeforeAlly ? 14 : 0);
+      reason = `neutralizar ${e.name} que ameaça ${threatInfo.allyName}`;
+    }
+    if (
+      e.profession === 'mage' ||
+      e.profession === 'acolyte' ||
+      e.monsterSubclass === 'skeleton_necromante'
+    ) {
+      fScore += 12;
+    }
+
+    if (fScore > bestFocusScore) {
+      bestFocusScore = fScore;
+      teamFocusTarget = e;
+      teamFocusReason = reason;
+    }
+  }
+
+  const healerAllies = otherAllies.filter((a) => isHealerAllyUnit(a, inRunMode));
+  const tankAllies = otherAllies.filter((a) => isTankAllyUnit(a));
+  const squadCenter =
+    otherAllies.length > 0
+      ? {
+          x: otherAllies.reduce((s, a) => s + a.x, 0) / otherAllies.length,
+          z: otherAllies.reduce((s, a) => s + a.z, 0) / otherAllies.length,
+        }
+      : null;
+
+  const hasEnemyAoeThreat = enemies.some(
+    (e) =>
+      e.isBoss ||
+      getUnitSkillsForCombatUnit(e, inRunMode).some(
+        (sk) =>
+          sk.targetType === 'area_2x2' ||
+          sk.targetType === 'area_3x3' ||
+          sk.targetType === 'area_3x3_self' ||
+          sk.targetType === 'line',
+      ),
+  );
+  const hasEnemyMagicThreat = enemies.some(
+    (e) =>
+      e.profession === 'mage' ||
+      e.profession === 'acolyte' ||
+      e.monsterSubclass === 'skeleton_necromante' ||
+      getUnitSkillsForCombatUnit(e, inRunMode).some((sk) => sk.damageKind === 'magic'),
+  );
+  const physicalTeammateCount = otherAllies.filter(
+    (a) => a.profession !== 'mage' && a.profession !== 'acolyte',
+  ).length;
+
+  return {
+    turnsUntilAct,
+    endangeredAllies,
+    endangeredById,
+    threatToEndangered,
+    teamFocusTarget,
+    teamFocusReason,
+    allyTargetedEnemyIds,
+    engagedByTeammateIds,
+    healerAllies,
+    tankAllies,
+    squadCenter,
+    hasEnemyAoeThreat,
+    hasEnemyMagicThreat,
+    physicalTeammateCount,
+  };
+}
+
+function evaluateBlueTeamConsumable(
+  state: GameState,
+  aiUnit: CombatUnit,
+  enemies: CombatUnit[],
+  allies: CombatUnit[],
+  skills: SkillDefinition[],
+  pCtx: PersonaTacticalContext,
+  inRunMode: boolean,
+  phase: 'emergency_heal' | 'tactical_support',
+  hasGuaranteedKillNow: boolean,
+  options?: SkillExecutionOptions,
+): AiStep | null {
+  const team = pCtx.team;
+  if (
+    !team ||
+    aiUnit.pa < 1 ||
+    aiUnit.usedConsumableThisTurn ||
+    aiUnit.status.hiddenTurns > 0
+  ) {
+    return null;
+  }
+
+  const potionCount = getAiConsumableCount(aiUnit, 'potion', inRunMode, options);
+  const greaterPotionCount = getAiConsumableCount(aiUnit, 'greater_potion', inRunMode, options);
+  const antidoteCount = getAiConsumableCount(aiUnit, 'antidote', inRunMode, options);
+  const manaHerbCount = getAiConsumableCount(aiUnit, 'mana_herb', inRunMode, options);
+  const wardScrollCount = getAiConsumableCount(aiUnit, 'ward_scroll', inRunMode, options);
+  const oilCount = getAiConsumableCount(aiUnit, 'elemental_oil', inRunMode, options);
+
+  const pickBestHealPotion = (target: CombatUnit): ConsumableId | null => {
+    if (target.hp >= target.maxHp) return null;
+    const missing = target.maxHp - target.hp;
+    const ratio = target.hp / Math.max(1, target.maxHp);
+    if (greaterPotionCount > 0 && (missing >= 52 || ratio <= 0.25)) {
+      return 'greater_potion';
+    }
+    if (potionCount > 0) return 'potion';
+    if (greaterPotionCount > 0 && (missing >= 36 || ratio <= 0.35)) {
+      return 'greater_potion';
+    }
+    return null;
+  };
+
+  if (phase === 'emergency_heal') {
+    const persona = pCtx.persona;
+    const selfThreshold =
+      persona === 'prudent_sentinel' || persona === 'pure_medic' || persona === 'flank_predator'
+        ? 0.45
+        : AI_LOW_HP_POTION_THRESHOLD;
+    const selfRatio = aiUnit.hp / Math.max(1, aiUnit.maxHp);
+
+    // 1. Self emergency heal
+    if (selfRatio <= selfThreshold && aiUnit.hp < aiUnit.maxHp) {
+      const chosen = pickBestHealPotion(aiUnit);
+      if (chosen) {
+        return {
+          type: 'consumable',
+          item: chosen,
+          targetId: aiUnit.id,
+          tacticalReason:
+            chosen === 'greater_potion'
+              ? 'Usando Poção Superior para segurar a posição em PV crítico'
+              : undefined,
+        };
+      }
+    }
+
+    // 2. Adjacent critically endangered teammate rescue heal
+    if (potionCount > 0 || greaterPotionCount > 0) {
+      const adjacentCriticals = allies
+        .filter((a) => {
+          if (a.id === aiUnit.id || a.hp >= a.maxHp) return false;
+          if (gridDistance(aiUnit, a) > 1) return false;
+          const r = a.hp / Math.max(1, a.maxHp);
+          const info = team.endangeredById.get(a.id);
+          return r <= 0.38 || (Boolean(info?.isFragileRole) && r <= 0.48 && (info?.threatIds.length ?? 0) > 0);
+        })
+        .sort((a, b) => {
+          const ua = team.endangeredById.get(a.id)?.urgency ?? 0;
+          const ub = team.endangeredById.get(b.id)?.urgency ?? 0;
+          if (ub !== ua) return ub - ua;
+          return a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp);
+        });
+
+      for (const adj of adjacentCriticals) {
+        // Save consumable if hero already has a ready magical heal skill for this ally
+        const canHealWithSkill = skills.some(
+          (s) =>
+            Boolean(s.healBase) &&
+            (s.targetType === 'ally' ||
+              s.targetType === 'self_or_ally' ||
+              s.targetType === 'enemy_or_ally' ||
+              s.targetType === 'area_3x3_ally') &&
+            canAiAffordSkillGold(s, options) &&
+            getSkillPreview(state, aiUnit, s, adj.x, adj.z, options).valid,
+        );
+        if (canHealWithSkill) continue;
+        const chosen = pickBestHealPotion(adj);
+        if (chosen) {
+          const label = chosen === 'greater_potion' ? 'Poção Superior' : 'Poção de Cura';
+          return {
+            type: 'consumable',
+            item: chosen,
+            targetId: adj.id,
+            tacticalReason: `Administrando ${label} em ${adj.name} adjacente em risco crítico`,
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  // Phase: 'tactical_support' (evaluated after checking immediate guaranteed kills)
+  // 3. Antidote on self or adjacent teammate suffering toxin (Veneno/Sangramento/Queimadura/Podre)
+  if (antidoteCount > 0) {
+    const toxinTargets = allies
+      .filter((u) => {
+        if (gridDistance(aiUnit, u) > 1 || !unitHasToxinForAntidote(u)) return false;
+        const r = u.hp / Math.max(1, u.maxHp);
+        const severeToxin =
+          (u.status.rotTurns ?? 0) > 0 ||
+          u.status.poisonTurns >= 2 ||
+          u.status.burnTurns >= 2 ||
+          u.status.bleedTurns >= 2;
+        if (hasGuaranteedKillNow && r > 0.45) return false;
+        return r <= 0.72 || severeToxin;
+      })
+      .sort((a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp));
+
+    if (toxinTargets.length > 0) {
+      const tgt = toxinTargets[0];
+      return {
+        type: 'consumable',
+        item: 'antidote',
+        targetId: tgt.id,
+        tacticalReason:
+          tgt.id === aiUnit.id
+            ? 'Purificando toxina com Antídoto para preservar a linha'
+            : `Aplicando Antídoto em ${tgt.name} adjacente`,
+      };
+    }
+  }
+
+  // 4. Mana Herb for self or adjacent caster/healer out of PM
+  if (manaHerbCount > 0 && !hasGuaranteedKillNow) {
+    const selfNeedsPm =
+      aiUnit.maxPm >= 8 &&
+      aiUnit.pm <= 2 &&
+      aiUnit.pm < aiUnit.maxPm &&
+      (aiUnit.profession === 'mage' ||
+        aiUnit.profession === 'acolyte' ||
+        skills.some((s) => !s.isBasicAttack && getEffectiveSkillPmCost(aiUnit, s, inRunMode) > aiUnit.pm));
+
+    const adjCasterNeedsPm = allies.find(
+      (a) =>
+        a.id !== aiUnit.id &&
+        gridDistance(aiUnit, a) <= 1 &&
+        a.maxPm >= 8 &&
+        a.pm <= 2 &&
+        a.pm < a.maxPm &&
+        (a.profession === 'acolyte' || a.profession === 'mage'),
+    );
+
+    if (selfNeedsPm && (enemies.length > 0 || pCtx.hasUrgentHealAlly)) {
+      return {
+        type: 'consumable',
+        item: 'mana_herb',
+        targetId: aiUnit.id,
+        tacticalReason: 'Recuperando PM com Erva Azul para manter o suporte/magia da equipe',
+      };
+    }
+    if (adjCasterNeedsPm && (enemies.length > 0 || pCtx.hasUrgentHealAlly)) {
+      return {
+        type: 'consumable',
+        item: 'mana_herb',
+        targetId: adjCasterNeedsPm.id,
+        tacticalReason: `Entregando Erva Azul para ${adjCasterNeedsPm.name} recuperar PM`,
+      };
+    }
+  }
+
+  // 5. Ward Scroll on self or adjacent endangered/frontline ally against Boss or heavy magic/close pressure
+  if (wardScrollCount > 0 && !hasGuaranteedKillNow && (aiUnit.pa >= 2 || enemies.length > 0)) {
+    const highDangerBattle =
+      team.hasEnemyMagicThreat ||
+      enemies.some((e) => e.isBoss) ||
+      team.endangeredAllies.length > 0;
+    if (highDangerBattle) {
+      const wardTarget = allies
+        .filter((u) => {
+          if (gridDistance(aiUnit, u) > 1 || (u.status.wardBarrierTurns ?? 0) > 0) return false;
+          const isEndangered = team.endangeredById.has(u.id);
+          const nearEnemy = enemies.some((e) => gridDistance(e, u) <= 4);
+          return isEndangered || (nearEnemy && (isTankAllyUnit(u) || isFragileAllyRole(u)) && u.hp / Math.max(1, u.maxHp) < 0.8);
+        })
+        .sort((a, b) => {
+          const ua = team.endangeredById.get(a.id)?.urgency ?? 0;
+          const ub = team.endangeredById.get(b.id)?.urgency ?? 0;
+          return ub - ua;
+        })[0];
+
+      if (wardTarget) {
+        return {
+          type: 'consumable',
+          item: 'ward_scroll',
+          targetId: wardTarget.id,
+          tacticalReason:
+            wardTarget.id === aiUnit.id
+              ? 'Ativando Pergaminho de Barreira contra pressão inimiga'
+              : `Protegendo ${wardTarget.name} com Pergaminho de Barreira`,
+        };
+      }
+    }
+  }
+
+  // 6. Elemental Oil on self or adjacent physical striker when 2+ PA remain and strong elemental advantage exists
+  if (oilCount > 0 && aiUnit.pa >= 2 && !hasGuaranteedKillNow && enemies.length > 0) {
+    const nearToughEnemies = enemies.filter(
+      (e) => (e.isBoss || e.hp >= 40) && gridDistance(aiUnit, e) <= 5,
+    );
+    if (nearToughEnemies.length > 0) {
+      const oilCandidates = allies.filter(
+        (u) =>
+          gridDistance(aiUnit, u) <= 1 &&
+          u.profession !== 'mage' &&
+          u.profession !== 'acolyte' &&
+          u.status.tempImbueTurns === 0 &&
+          (u.id === aiUnit.id || (team.turnsUntilAct.get(u.id) ?? 99) <= 2),
+      );
+      if (oilCandidates.length > 0) {
+        const target = oilCandidates.find((u) => u.id === aiUnit.id) ?? oilCandidates[0];
+        const elems: ChoosableElement[] = ['Fogo', 'Água', 'Vento', 'Terra'];
+        let bestElem: ChoosableElement = 'Fogo';
+        let bestAvgMult = 0;
+        for (const el of elems) {
+          const avg =
+            nearToughEnemies.reduce(
+              (sum, e) => sum + evaluateElementMatchup(el, e, state.weather, target),
+              0,
+            ) / nearToughEnemies.length;
+          if (avg > bestAvgMult) {
+            bestAvgMult = avg;
+            bestElem = el;
+          }
+        }
+        const hasBoss = nearToughEnemies.some((e) => e.isBoss);
+        if (bestAvgMult >= 1.25 || (hasBoss && bestAvgMult >= 1.0)) {
+          return {
+            type: 'consumable',
+            item: 'elemental_oil',
+            targetId: target.id,
+            chosenElement: bestElem,
+            tacticalReason:
+              target.id === aiUnit.id
+                ? `Aplicando Óleo Elemental (${bestElem}) para explorar fraqueza inimiga`
+                : `Imbuindo arma de ${target.name} com Óleo Elemental (${bestElem})`,
+          };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+function buildPersonaContext(
+  state: GameState,
+  aiUnit: CombatUnit,
+  enemies: CombatUnit[],
+  allies: CombatUnit[],
+  inRunMode: boolean,
   persona?: AiPersonaId,
+  explicitWardAlly: CombatUnit | null = null,
+  leaderAlly: CombatUnit | null = null,
 ): PersonaTacticalContext {
   const otherAllies = allies.filter((a) => a.id !== aiUnit.id);
   const hasOtherAllies = otherAllies.length > 0;
 
-  // Most fragile ally (lowest HP + RD durability) for Baluarte Protetor
+  // Protected ally for Baluarte Protetor: explicit ward (if alive), otherwise most fragile ally
   const sortedFragile = [...otherAllies].sort(
     (a, b) => a.hp + a.physicalRd * 4 - (b.hp + b.physicalRd * 4),
   );
-  const fragileAlly = sortedFragile[0] ?? null;
+  const fragileAlly =
+    explicitWardAlly && otherAllies.some((a) => a.id === explicitWardAlly.id)
+      ? explicitWardAlly
+      : sortedFragile[0] ?? null;
 
-  // Real threat detection: enemy can genuinely strike or pressure a fragile ally next turn
+  // Real threat detection: enemy can genuinely strike or pressure the protected/fragile ally next turn
   // (excludes distant fleeing/critical-HP lone enemies so Baluarte switches to Vanguard Pursuit!)
   const threatsToFragile = new Set<string>();
-  const topFragile = sortedFragile.slice(0, 2);
+  const topFragile =
+    explicitWardAlly && fragileAlly?.id === explicitWardAlly.id
+      ? [explicitWardAlly]
+      : sortedFragile.slice(0, 2);
+  const threatDistCap = explicitWardAlly ? 7 : 6;
   for (const e of enemies) {
     const enemyHpRatio = e.hp / Math.max(1, e.maxHp);
     const enemyReach = Math.max(3, getEffectiveSpeed(e) + Math.max(1, e.weaponRange));
@@ -804,13 +1573,29 @@ function buildPersonaContext(
     for (const fa of topFragile) {
       const dist = gridDistance(e, fa);
       const isFleeingFar = enemyHpRatio <= 0.15 && dist > Math.max(2, e.weaponRange + 1);
-      if (!isIncapacitated && !isFleeingFar && dist <= Math.min(6, enemyReach)) {
+      if (!isIncapacitated && !isFleeingFar && dist <= Math.min(threatDistCap, enemyReach + (explicitWardAlly ? 1 : 0))) {
         threatsToFragile.add(e.id);
         break;
       }
     }
   }
   const hasActiveThreatToFragile = fragileAlly !== null && threatsToFragile.size > 0;
+
+  // Focus target for Seguidor: leader's last attacked living enemy, or closest enemy to leader
+  let leaderFocusTarget: CombatUnit | null = null;
+  if (leaderAlly && enemies.length > 0) {
+    if (leaderAlly.lastAttackedEnemyId) {
+      leaderFocusTarget =
+        enemies.find((e) => e.id === leaderAlly.lastAttackedEnemyId) ?? null;
+    }
+    if (!leaderFocusTarget) {
+      leaderFocusTarget = [...enemies].sort((a, b) => {
+        const dDiff = gridDistance(leaderAlly, a) - gridDistance(leaderAlly, b);
+        if (dDiff !== 0) return dDiff;
+        return a.hp - b.hp;
+      })[0];
+    }
+  }
 
   // Primary elite / boss target for Caçador de Elites
   const eliteTarget =
@@ -824,15 +1609,40 @@ function buildPersonaContext(
         })[0]
       : null;
 
-  // Geometric centroid of living allies for Socorrista Puro
+  // Majority cluster & geometric centroid of living teammates for Support personas
+  let majorityAllies: CombatUnit[] = otherAllies.length > 0 ? otherAllies : allies;
+  if (otherAllies.length >= 2) {
+    let bestCluster: CombatUnit[] = [];
+    let bestClusterEnemyDist = Infinity;
+    for (const anchor of otherAllies) {
+      const cluster = otherAllies.filter((other) => gridDistance(anchor, other) <= 4);
+      const avgEnemyDist =
+        enemies.length > 0
+          ? cluster.reduce(
+              (sum, member) =>
+                sum + enemies.reduce((m, e) => Math.min(m, gridDistance(member, e)), Infinity),
+              0,
+            ) / Math.max(1, cluster.length)
+          : 0;
+      if (
+        cluster.length > bestCluster.length ||
+        (cluster.length === bestCluster.length && avgEnemyDist < bestClusterEnemyDist)
+      ) {
+        bestCluster = cluster;
+        bestClusterEnemyDist = avgEnemyDist;
+      }
+    }
+    if (bestCluster.length > 0) {
+      majorityAllies = bestCluster;
+    }
+  }
   let allyCentroid: { x: number; z: number } | null = null;
-  const centroidPool = otherAllies.length > 0 ? otherAllies : allies;
-  if (centroidPool.length > 0) {
-    const sumX = centroidPool.reduce((s, a) => s + a.x, 0);
-    const sumZ = centroidPool.reduce((s, a) => s + a.z, 0);
+  if (majorityAllies.length > 0) {
+    const sumX = majorityAllies.reduce((s, a) => s + a.x, 0);
+    const sumZ = majorityAllies.reduce((s, a) => s + a.z, 0);
     allyCentroid = {
-      x: sumX / centroidPool.length,
-      z: sumZ / centroidPool.length,
+      x: sumX / majorityAllies.length,
+      z: sumZ / majorityAllies.length,
     };
   }
 
@@ -871,14 +1681,13 @@ function buildPersonaContext(
   const allAlliesHealthy = allies.every(
     (a) => a.hp / Math.max(1, a.maxHp) >= 0.75 && !unitHasIncapacitatingDebuff(a),
   );
-  const noEnemyNearAnyAlly = enemies.every((e) =>
-    allies.every((a) => gridDistance(e, a) > 3),
-  );
   const allEnemiesWeakened =
     enemies.length > 0 && enemies.every((e) => e.hp / Math.max(1, e.maxHp) <= 0.35);
+  // True cleanup only when enemies are nearly defeated (never merely because enemies are far away at turn 1)
   const isCleanupPhase =
-    allAlliesHealthy &&
-    (enemies.length <= 1 || allEnemiesWeakened || noEnemyNearAnyAlly);
+    allAlliesHealthy && (enemies.length <= 1 || allEnemiesWeakened);
+
+  const team = buildTeamTacticalContext(state, aiUnit, enemies, allies, inRunMode);
 
   return {
     persona,
@@ -887,6 +1696,7 @@ function buildPersonaContext(
     hasActiveThreatToFragile,
     eliteTarget,
     allyCentroid,
+    majorityAllies,
     frontlineAllies,
     denseClusterCenter,
     hasUrgentHealAlly,
@@ -897,6 +1707,10 @@ function buildPersonaContext(
     allAlliesHealthy,
     isCleanupPhase,
     hasOtherAllies,
+    explicitWardAlly,
+    leaderAlly,
+    leaderFocusTarget,
+    team,
   };
 }
 
@@ -904,7 +1718,8 @@ export function decideNextAiStep(
   state: GameState,
   aiUnit: CombatUnit,
   options?: SkillExecutionOptions,
-  persona?: AiPersonaId,
+  rawPersona?: AiPersonaId,
+  squadPersonaCtx?: AiSquadPersonaContext,
 ): AiStep {
   if (aiUnit.aiProfile === 'static_incubator') {
     return { type: 'end_turn' };
@@ -942,6 +1757,33 @@ export function decideNextAiStep(
   const allies = state.units.filter(
     (u) => u.alive && u.team === aiUnit.team && !(u.isEscortNpc && u.untargetable),
   );
+
+  // Resolve effective persona, explicit Baluarte ward, and Seguidor leader (with KO fallbacks)
+  const rawTargetAllyId = squadPersonaCtx?.unitAutoPersonaTargets?.[aiUnit.id];
+  let persona: AiPersonaId | undefined = rawPersona;
+  let explicitWardAlly: CombatUnit | null = null;
+  let leaderAlly: CombatUnit | null = null;
+
+  if (rawPersona === 'ally_follower') {
+    leaderAlly = rawTargetAllyId
+      ? allies.find((a) => a.id === rawTargetAllyId && a.id !== aiUnit.id) ?? null
+      : null;
+    if (leaderAlly) {
+      const resolved = resolveFollowerEffectivePersona(leaderAlly, allies, squadPersonaCtx);
+      persona = resolved.effectivePersona;
+      if (resolved.effectivePersona === 'protective_bulwark' && resolved.inheritedWardAllyId) {
+        explicitWardAlly =
+          allies.find((a) => a.id === resolved.inheritedWardAllyId && a.id !== aiUnit.id) ?? null;
+      }
+    } else {
+      // Leader defeated (KO) or unavailable -> fallback to follower's own class suggested persona
+      persona = getDefaultPersonaForUnit(aiUnit);
+    }
+  } else if (rawPersona === 'protective_bulwark') {
+    explicitWardAlly = rawTargetAllyId
+      ? allies.find((a) => a.id === rawTargetAllyId && a.id !== aiUnit.id) ?? null
+      : null;
+  }
 
   const skills = getUnitSkillsForCombatUnit(aiUnit, inRunMode);
 
@@ -1176,27 +2018,6 @@ export function decideNextAiStep(
           if (liberateTile) {
             return { type: 'move', x: liberateTile.x, z: liberateTile.z };
           }
-        } else if (aiUnit.pa >= 1) {
-          const sprintSkill = skills.find((s) => s.grantsFullMove);
-          if (
-            sprintSkill &&
-            getSkillPreview(state, aiUnit, sprintSkill, aiUnit.x, aiUnit.z, options).valid
-          ) {
-            const sprintReach = computeReachableTiles(
-              state.grid,
-              state.mapSize,
-              state.units,
-              aiUnit,
-              getEffectiveSpeed(aiUnit),
-              state.weather,
-            );
-            for (const key of sprintReach.keys()) {
-              const [rx, rz] = key.split(',').map(Number);
-              if (gridDistance({ x: rx, z: rz }, captive) <= 1) {
-                return { type: 'skill', skillId: sprintSkill.id, tx: aiUnit.x, tz: aiUnit.z };
-              }
-            }
-          }
         }
       }
 
@@ -1208,9 +2029,11 @@ export function decideNextAiStep(
           gridDistance(e, captive) <= myDistToCaptive + 3,
       );
       const pCtxRescue = buildPersonaContext(
+        state,
         aiUnit,
         relevantEnemies.length > 0 ? relevantEnemies : allEnemies,
         allies,
+        inRunMode,
         persona,
       );
       const immediateRescueAct =
@@ -1245,38 +2068,6 @@ export function decideNextAiStep(
         }
       }
 
-      // 6. Out of movement and no enemy in range -> Sprint toward the captive to keep advancing!
-      if (availMove <= 0 && aiUnit.pa >= 1 && gridDistance(aiUnit, captive) > 1) {
-        const sprintSkill = skills.find((s) => s.grantsFullMove);
-        if (
-          sprintSkill &&
-          getSkillPreview(state, aiUnit, sprintSkill, aiUnit.x, aiUnit.z, options).valid
-        ) {
-          const postSprint = findBestMoveTowardTargets(
-            state,
-            aiUnit,
-            rescueTargets,
-            getEffectiveSpeed(aiUnit),
-            true,
-          );
-          if (postSprint) {
-            return { type: 'skill', skillId: sprintSkill.id, tx: aiUnit.x, tz: aiUnit.z };
-          }
-        }
-      }
-
-      // 7. Defensive Dodge if threatened and nothing else to do, then end turn (never wander off!)
-      if (
-        aiUnit.pa >= 1 &&
-        aiUnit.status.dodgingTurns === 0 &&
-        allEnemies.length > 0 &&
-        canAnyEnemyThreatenUnitNextTurn(state, aiUnit, allEnemies, inRunMode)
-      ) {
-        const dodge = skills.find((s) => s.id === 'dodge');
-        if (dodge && getSkillPreview(state, aiUnit, dodge, aiUnit.x, aiUnit.z, options).valid) {
-          return { type: 'skill', skillId: dodge.id, tx: aiUnit.x, tz: aiUnit.z };
-        }
-      }
       return { type: 'end_turn' };
     }
 
@@ -1307,7 +2098,7 @@ export function decideNextAiStep(
           }
         }
         if (aiUnit.pa >= 1) {
-          const pCtxEscort = buildPersonaContext(aiUnit, allEnemies, allies, persona);
+          const pCtxEscort = buildPersonaContext(state, aiUnit, allEnemies, allies, inRunMode, persona);
           const supportAct = findBestAction(
             state,
             aiUnit,
@@ -1369,33 +2160,14 @@ export function decideNextAiStep(
           return { type: 'move', x: stepHome.x, z: stepHome.z };
         }
       }
-      // If movement spent and not yet on Safe Zone, try Sprint if available
-      if (availMove <= 0 && aiUnit.pa >= 1) {
-        const sprintSkill = getUnitSkillById(aiUnit, 'sprint', inRunMode);
-        if (
-          sprintSkill &&
-          getSkillPreview(state, aiUnit, sprintSkill, aiUnit.x, aiUnit.z, options).valid
-        ) {
-          const postSprint = findBestMoveTowardTargets(
-            state,
-            aiUnit,
-            preferredSafeTargets,
-            getEffectiveSpeed(aiUnit),
-            true,
-          );
-          if (postSprint) {
-            return { type: 'skill', skillId: sprintSkill.id, tx: aiUnit.x, tz: aiUnit.z };
-          }
-        }
-      }
       // Edge case: all Safe Zone tiles occupied by teammates & no intact cargo left & squad grouped at Safe Zone
       const allSafeNow = livingHeroes.every((h) => minDistToSafe(h) <= 2);
       if (intactCargo.length === 0 && freeSafeTiles.length === 0 && allSafeNow && cr.canRetreat) {
         return { type: 'retreat_contract' };
       }
-      // If cannot move closer right now, allow attacking an enemy in range or dodge, but NEVER wander away!
+      // If cannot move closer right now, allow attacking an enemy in range, but NEVER wander away!
       if (allEnemies.length > 0) {
-        const pCtxExtract = buildPersonaContext(aiUnit, allEnemies, allies, persona);
+        const pCtxExtract = buildPersonaContext(state, aiUnit, allEnemies, allies, inRunMode, persona);
         const defensiveAct = findBestAction(
           state,
           aiUnit,
@@ -1406,16 +2178,6 @@ export function decideNextAiStep(
           pCtxExtract,
         );
         if (defensiveAct) return defensiveAct.step;
-        if (
-          aiUnit.pa >= 1 &&
-          aiUnit.status.dodgingTurns === 0 &&
-          canAnyEnemyThreatenUnitNextTurn(state, aiUnit, allEnemies, inRunMode)
-        ) {
-          const dodge = skills.find((s) => s.id === 'dodge');
-          if (dodge && getSkillPreview(state, aiUnit, dodge, aiUnit.x, aiUnit.z, options).valid) {
-            return { type: 'skill', skillId: dodge.id, tx: aiUnit.x, tz: aiUnit.z };
-          }
-        }
       }
       return { type: 'end_turn' };
     }
@@ -1445,28 +2207,10 @@ export function decideNextAiStep(
             return { type: 'move', x: stepHome.x, z: stepHome.z };
           }
         }
-        if (availMove <= 0 && aiUnit.pa >= 1) {
-          const sprintSkill = getUnitSkillById(aiUnit, 'sprint', inRunMode);
-          if (
-            sprintSkill &&
-            getSkillPreview(state, aiUnit, sprintSkill, aiUnit.x, aiUnit.z, options).valid
-          ) {
-            const postSprint = findBestMoveTowardTargets(
-              state,
-              aiUnit,
-              preferredSafeTargets,
-              getEffectiveSpeed(aiUnit),
-              true,
-            );
-            if (postSprint) {
-              return { type: 'skill', skillId: sprintSkill.id, tx: aiUnit.x, tz: aiUnit.z };
-            }
-          }
-        }
       }
-      // Already at Safe Zone waiting for teammates: attack enemies in range or hold/dodge without leaving Safe Zone
+      // Already at Safe Zone waiting for teammates: attack enemies in range without leaving Safe Zone
       if (allEnemies.length > 0) {
-        const pCtxSafe = buildPersonaContext(aiUnit, allEnemies, allies, persona);
+        const pCtxSafe = buildPersonaContext(state, aiUnit, allEnemies, allies, inRunMode, persona);
         const guardAct = findBestAction(
           state,
           aiUnit,
@@ -1477,16 +2221,6 @@ export function decideNextAiStep(
           pCtxSafe,
         );
         if (guardAct) return guardAct.step;
-        if (
-          aiUnit.pa >= 1 &&
-          aiUnit.status.dodgingTurns === 0 &&
-          canAnyEnemyThreatenUnitNextTurn(state, aiUnit, allEnemies, inRunMode)
-        ) {
-          const dodge = skills.find((s) => s.id === 'dodge');
-          if (dodge && getSkillPreview(state, aiUnit, dodge, aiUnit.x, aiUnit.z, options).valid) {
-            return { type: 'skill', skillId: dodge.id, tx: aiUnit.x, tz: aiUnit.z };
-          }
-        }
       }
       return { type: 'end_turn' };
     }
@@ -1623,7 +2357,31 @@ export function decideNextAiStep(
         }
       }
 
-      if (!skipSabotageForUrgentHeal) {
+      const isRangedNow = isUnitPrimarilyRanged(aiUnit, inRunMode);
+      const urgentStructMonsters = findUrgentSabotagePathMonsters(
+        aiUnit,
+        intactTargets,
+        allEnemies,
+        allies,
+        isRangedNow,
+      );
+      const hasAdjacentOrAttackableUrgentMonster = urgentStructMonsters.some(
+        (m) =>
+          gridDistance(aiUnit, m) <= 1 ||
+          (aiUnit.pa >= 1 &&
+            skills.some(
+              (s) =>
+                Boolean(s.damageKind) &&
+                s.id !== 'merchant_mammonite' &&
+                (s.targetType === 'enemy' ||
+                  s.targetType === 'enemy_or_barrel' ||
+                  s.targetType === 'cleave_2') &&
+                canAiAffordSkillGold(s, options) &&
+                getSkillPreview(state, aiUnit, s, m.x, m.z, options).valid,
+            )),
+      );
+
+      if (!skipSabotageForUrgentHeal && !hasAdjacentOrAttackableUrgentMonster) {
         // 3. If an intact core is in valid attack range right now, attack it immediately!
         const sabotageAttackNow = findBestSabotageAttack(
           state,
@@ -1665,7 +2423,7 @@ export function decideNextAiStep(
           (m, e) => Math.min(m, gridDistance(aiUnit, e)),
           Infinity,
         );
-        const roundsLeft = (cr.maxRounds ?? 5) - state.round;
+        const roundsLeft = (cr.maxRounds ?? 7) - state.round;
 
         const alreadyInCoreWeaponRange = intactTargets.some(
           (t) =>
@@ -1723,46 +2481,6 @@ export function decideNextAiStep(
             return { type: 'move', x: sabotageMove.coord.x, z: sabotageMove.coord.z };
           }
         }
-
-        // 6. Out of movement and still out of core range -> use Correr (Sprint) to close distance to the core
-        if (availMove <= 0 && !alreadyInCoreWeaponRange && aiUnit.pa >= 1) {
-          const canHitAnyEnemyNow = allEnemies.some((e) =>
-            skills.some(
-              (s) =>
-                Boolean(s.damageKind) &&
-                s.id !== 'merchant_mammonite' &&
-                (s.targetType === 'enemy' ||
-                  s.targetType === 'enemy_or_barrel' ||
-                  s.targetType === 'cleave_2') &&
-                canAiAffordSkillGold(s, options) &&
-                getSkillPreview(state, aiUnit, s, e.x, e.z, options).valid,
-            ),
-          );
-          if (
-            allEnemies.length === 0 ||
-            !canHitAnyEnemyNow ||
-            (roundsLeft <= 2 && !hasImmediateCloserEnemyAttack)
-          ) {
-            const sprintSkill = skills.find((s) => s.grantsFullMove);
-            if (
-              sprintSkill &&
-              getSkillPreview(state, aiUnit, sprintSkill, aiUnit.x, aiUnit.z, options).valid
-            ) {
-              const postSprint = findBestSabotageApproachMove(
-                state,
-                aiUnit,
-                intactTargets,
-                skills,
-                getEffectiveSpeed(aiUnit),
-                allEnemies,
-                options,
-              );
-              if (postSprint) {
-                return { type: 'skill', skillId: sprintSkill.id, tx: aiUnit.x, tz: aiUnit.z };
-              }
-            }
-          }
-        }
       }
     }
   }
@@ -1771,22 +2489,76 @@ export function decideNextAiStep(
     return { type: 'end_turn' };
   }
 
-  const sabotageUnitOverride =
+  const isRanged = isUnitPrimarilyRanged(aiUnit, inRunMode);
+
+  // Sabotage focus policy: Eggs/Pupas are the objective, but monsters adjacent, in the corridor
+  // toward the target, or threatening an ally are URGENT and resolved first; distant monsters are ignored.
+  let sabotageFocusEnemies: CombatUnit[] | null = null;
+  let sabotageUrgentMonsterIds: Set<string> | undefined;
+  if (
     aiUnit.team === 'blue' &&
     !aiUnit.isMonster &&
     !aiUnit.isEscortNpc &&
     !taunter &&
-    state.contractRuntime?.kind === 'sabotage' &&
-    state.contractRuntime.sabotageUnitMode
-      ? allEnemies.filter((e) => e.isSabotageTarget)
-      : [];
+    state.contractRuntime?.kind === 'sabotage'
+  ) {
+    if (state.contractRuntime.sabotageUnitMode) {
+      const sabotageTargets = allEnemies.filter((e) => e.isSabotageTarget);
+      if (sabotageTargets.length > 0) {
+        const nonTargetMonsters = allEnemies.filter((e) => !e.isSabotageTarget);
+        const urgentPathMonsters = findUrgentSabotagePathMonsters(
+          aiUnit,
+          sabotageTargets,
+          nonTargetMonsters,
+          allies,
+          isRanged,
+        );
+        if (urgentPathMonsters.length > 0) {
+          sabotageUrgentMonsterIds = new Set(urgentPathMonsters.map((m) => m.id));
+          sabotageFocusEnemies = [...urgentPathMonsters, ...sabotageTargets];
+        } else {
+          sabotageFocusEnemies = sabotageTargets;
+        }
+      }
+    } else if (state.contractRuntime.sabotageTargets) {
+      const intactCores = state.contractRuntime.sabotageTargets.filter(
+        (t) => !t.destroyed && t.hp > 0,
+      );
+      if (intactCores.length > 0) {
+        const urgentPathMonsters = findUrgentSabotagePathMonsters(
+          aiUnit,
+          intactCores,
+          allEnemies,
+          allies,
+          isRanged,
+        );
+        if (urgentPathMonsters.length > 0) {
+          sabotageUrgentMonsterIds = new Set(urgentPathMonsters.map((m) => m.id));
+          sabotageFocusEnemies = urgentPathMonsters;
+        }
+      }
+    }
+  }
+
   const focusEnemies = taunter
     ? [taunter]
-    : rescueOverrideEnemies ?? (sabotageUnitOverride.length > 0 ? sabotageUnitOverride : allEnemies);
-  const pCtx = buildPersonaContext(aiUnit, focusEnemies, allies, persona);
+    : rescueOverrideEnemies ?? sabotageFocusEnemies ?? allEnemies;
+
+  const pCtx = buildPersonaContext(
+    state,
+    aiUnit,
+    focusEnemies,
+    allies,
+    inRunMode,
+    persona,
+    explicitWardAlly,
+    leaderAlly,
+  );
+  if (sabotageUrgentMonsterIds && sabotageUrgentMonsterIds.size > 0) {
+    pCtx.sabotageUrgentMonsterIds = sabotageUrgentMonsterIds;
+  }
   const personaDef = persona ? AI_PERSONAS[persona] : undefined;
 
-  const isRanged = isUnitPrimarilyRanged(aiUnit, inRunMode);
   const minEnemyDist = focusEnemies.reduce(
     (m, e) => Math.min(m, gridDistance(aiUnit, e)),
     Infinity,
@@ -1796,10 +2568,15 @@ export function decideNextAiStep(
   const isLastStandMonster =
     aiUnit.isMonster && (allies.length <= 1 || aiUnit.isBoss || rescueLockNoFlee);
 
-  // STRICT MONSTER 1-ACTION-PER-TURN RULE:
-  // Once a monster has performed ANY action (attack, skill, or maneuver such as Sprint/Dodge),
-  // it can NEVER perform a second action/maneuver this turn — only finish remaining movement if any!
-  if (aiUnit.isMonster && aiUnit.usedMonsterActionThisTurn) {
+  // STRICT MONSTER 1-ACTION-PER-TURN RULE (Regular monsters):
+  // Once a regular monster has performed ANY action, it only finishes remaining movement.
+  // MVPs (isBoss) can perform up to 1 Basic Attack + 1 Skill per turn (as long as they have PA).
+  const monsterExhaustedActions =
+    aiUnit.isMonster &&
+    (aiUnit.isBoss
+      ? (aiUnit.usedBasicAttackThisTurn && aiUnit.usedMonsterSpecialSkillThisTurn) || aiUnit.pa <= 0
+      : aiUnit.usedMonsterActionThisTurn);
+  if (monsterExhaustedActions) {
     if (availMove > 0) {
       if (
         !taunter &&
@@ -1840,38 +2617,52 @@ export function decideNextAiStep(
     aiUnit.isMonster &&
     aiUnit.aiProfile === 'territorial' &&
     !aiUnit.territorialEngaged &&
+    state.contractRuntime?.kind !== 'extraction' &&
     !isLastStandMonster &&
     !taunter &&
     minEnemyDist > 6
   ) {
-    if (aiUnit.pa >= 1 && aiUnit.status.dodgingTurns === 0) {
-      const dodgeSkill = getUnitSkillById(aiUnit, 'dodge', inRunMode);
-      if (dodgeSkill && getSkillPreview(state, aiUnit, dodgeSkill, aiUnit.x, aiUnit.z, options).valid) {
-        return { type: 'skill', skillId: dodgeSkill.id, tx: aiUnit.x, tz: aiUnit.z };
-      }
-    }
     return { type: 'end_turn' };
   }
 
-  // UNIVERSAL AI RULE 1: Low HP (<= 30%, or persona threshold) -> Drink Potion if available (blocked while Provoked)
-  const potionThreshold =
-    persona === 'prudent_sentinel' || persona === 'pure_medic' || persona === 'flank_predator'
-      ? 0.45
-      : AI_LOW_HP_POTION_THRESHOLD;
-  const hasPotionAvailable =
-    inRunMode && aiUnit.team === 'blue'
-      ? (options?.availablePotions ?? 0) > 0
-      : (aiUnit.potionsLeft ?? 0) > 0;
-  if (
-    !taunter &&
-    hpRatio <= potionThreshold &&
-    hasPotionAvailable &&
-    aiUnit.pa >= 1 &&
-    !aiUnit.usedConsumableThisTurn &&
-    aiUnit.status.hiddenTurns === 0 &&
-    aiUnit.hp < aiUnit.maxHp
-  ) {
-    return { type: 'consumable', item: 'potion', targetId: aiUnit.id };
+  // UNIVERSAL AI RULE 1: Low HP (self or adjacent critically endangered ally for Blue heroes) -> Drink/Administer Potion (blocked while Provoked)
+  if (!taunter) {
+    if (pCtx.team) {
+      const emergencyCons = evaluateBlueTeamConsumable(
+        state,
+        aiUnit,
+        focusEnemies,
+        allies,
+        skills,
+        pCtx,
+        inRunMode,
+        'emergency_heal',
+        false,
+        options,
+      );
+      if (emergencyCons) {
+        return emergencyCons;
+      }
+    } else {
+      const potionThreshold =
+        persona === 'prudent_sentinel' || persona === 'pure_medic' || persona === 'flank_predator'
+          ? 0.45
+          : AI_LOW_HP_POTION_THRESHOLD;
+      const hasPotionAvailable =
+        inRunMode && aiUnit.team === 'blue'
+          ? (options?.availablePotions ?? 0) > 0
+          : (aiUnit.potionsLeft ?? 0) > 0;
+      if (
+        hpRatio <= potionThreshold &&
+        hasPotionAvailable &&
+        aiUnit.pa >= 1 &&
+        !aiUnit.usedConsumableThisTurn &&
+        aiUnit.status.hiddenTurns === 0 &&
+        aiUnit.hp < aiUnit.maxHp
+      ) {
+        return { type: 'consumable', item: 'potion', targetId: aiUnit.id };
+      }
+    }
   }
 
   // Pre-evaluate immediate best action so personas can recognize guaranteed kills before retreating!
@@ -1885,6 +2676,25 @@ export function decideNextAiStep(
     pCtx,
   );
   const hasGuaranteedKillNow = Boolean(earlyImmediateAct && earlyImmediateAct.score >= 108);
+
+  // TEAM CONSUMABLE SUPPORT (Antidote, Mana Herb, Ward Scroll, Elemental Oil) for Blue heroes
+  if (!taunter && pCtx.team) {
+    const supportCons = evaluateBlueTeamConsumable(
+      state,
+      aiUnit,
+      focusEnemies,
+      allies,
+      skills,
+      pCtx,
+      inRunMode,
+      'tactical_support',
+      hasGuaranteedKillNow,
+      options,
+    );
+    if (supportCons) {
+      return supportCons;
+    }
+  }
 
   // PERSONA EMERGENCY DISENGAGE (before normal combat):
   // 1) A Sentinela Prudente (ranged) engaged in melee -> finish guaranteed kill if available, else escape/push/shove
@@ -2027,25 +2837,6 @@ export function decideNextAiStep(
       }
     }
 
-    if (availMove <= 0 && aiUnit.pa >= 1) {
-      const sprintSkill = getUnitSkillById(aiUnit, 'sprint', inRunMode);
-      if (
-        sprintSkill &&
-        getSkillPreview(state, aiUnit, sprintSkill, aiUnit.x, aiUnit.z, options).valid
-      ) {
-        const postSprintFlee = findRetreatDestination(
-          state,
-          aiUnit,
-          allEnemies,
-          getEffectiveSpeed(aiUnit),
-          true,
-        );
-        if (postSprintFlee) {
-          return { type: 'skill', skillId: sprintSkill.id, tx: aiUnit.x, tz: aiUnit.z };
-        }
-      }
-    }
-
     // 2d. Self-heal skill if available
     for (const s of skills) {
       if (
@@ -2066,13 +2857,12 @@ export function decideNextAiStep(
       return earlyImmediateAct.step;
     }
 
-    // 2f. Defensive survival buff / Dodge instead of marching toward danger
-    const defenseSelfIds = ['mage_magic_shield', 'swordsman_endure', 'orc_unyielding_stance', 'dodge'];
+    // 2f. Defensive survival buff instead of marching toward danger
+    const defenseSelfIds = ['mage_energy_coat', 'mage_magic_shield', 'swordsman_endure', 'orc_unyielding_stance'];
     for (const defId of defenseSelfIds) {
       const defSkill = getUnitSkillById(aiUnit, defId, inRunMode);
       if (
         defSkill &&
-        aiUnit.status.dodgingTurns === 0 &&
         getSkillPreview(state, aiUnit, defSkill, aiUnit.x, aiUnit.z, options).valid
       ) {
         return { type: 'skill', skillId: defSkill.id, tx: aiUnit.x, tz: aiUnit.z };
@@ -2083,75 +2873,10 @@ export function decideNextAiStep(
   }
 
   // UNIVERSAL CONTRACT OBJECTIVE AI (Red team when not provoked):
-  // - Extraction ("Carga Pesada"): actively pursue and loot/destroy uncollected cargo nodes.
   // - Defense ("Última Barricada"): prioritize attacking and advancing toward standing supply crates.
+  // - Extraction: monsters do NOT collect or destroy packages; all monsters are aggressive and hunt heroes.
   if (aiUnit.team === 'red' && !taunter && state.contractRuntime) {
     const basicSkill = getUnitSkillById(aiUnit, 'basic_attack', inRunMode);
-
-    const isExtractionLooter =
-      aiUnit.monsterSubclass === 'metaling' || aiUnit.monsterSubclass === 'besouro_ladrao';
-    if (
-      state.contractRuntime.kind === 'extraction' &&
-      state.contractRuntime.cargoNodes &&
-      (isExtractionLooter || minEnemyDist > 1)
-    ) {
-      const intactCargo = state.contractRuntime.cargoNodes.filter(
-        (n) => !n.collected && !n.destroyed,
-      );
-      if (intactCargo.length > 0) {
-        intactCargo.sort(
-          (a, b) =>
-            gridDistance(aiUnit, { x: a.x, z: a.z }) -
-            gridDistance(aiUnit, { x: b.x, z: b.z }),
-        );
-        const targetCargo = intactCargo[0];
-        if (basicSkill && aiUnit.pa >= basicSkill.paCost) {
-          const prev = getSkillPreview(
-            state,
-            aiUnit,
-            basicSkill,
-            targetCargo.x,
-            targetCargo.z,
-            options,
-          );
-          if (prev.valid) {
-            return {
-              type: 'skill',
-              skillId: basicSkill.id,
-              tx: targetCargo.x,
-              tz: targetCargo.z,
-            };
-          }
-        }
-        if (availMove > 0) {
-          const reachable = computeReachableTiles(
-            state.grid,
-            state.mapSize,
-            state.units,
-            aiUnit,
-            availMove,
-          );
-          const curDist = gridDistance(aiUnit, { x: targetCargo.x, z: targetCargo.z });
-          if (reachable.has(`${targetCargo.x},${targetCargo.z}`)) {
-            return { type: 'move', x: targetCargo.x, z: targetCargo.z };
-          }
-          let bestTile: { x: number; z: number } | null = null;
-          let bestDist = curDist;
-          for (const key of reachable.keys()) {
-            const [tx, tz] = key.split(',').map(Number);
-            if (tx === aiUnit.x && tz === aiUnit.z) continue;
-            const d = gridDistance({ x: tx, z: tz }, { x: targetCargo.x, z: targetCargo.z });
-            if (d < bestDist) {
-              bestDist = d;
-              bestTile = { x: tx, z: tz };
-            }
-          }
-          if (bestTile) {
-            return { type: 'move', x: bestTile.x, z: bestTile.z };
-          }
-        }
-      }
-    }
 
     if (
       state.contractRuntime.kind === 'defense' &&
@@ -2534,7 +3259,7 @@ export function decideNextAiStep(
           gridDistance(aiUnit, pCtx.urgentHealTarget!) > getEffectiveSkillRange(aiUnit, s),
       );
 
-    // Acolyte moves into buff range of an unbuffed teammate before acting on lower-priority actions
+    // Support & Acolyte move into buff range of unbuffed teammates (both same-turn cast AND multi-turn BFS march!)
     if (
       !healerNeedsToReachPatient &&
       availMove > 0 &&
@@ -2547,10 +3272,13 @@ export function decideNextAiStep(
       const teammates = allies.filter((a) => a.id !== aiUnit.id);
       const buffSkills = skills.filter(
         (s) =>
-          (Boolean(s.blessingStatBonus) || Boolean(s.agiUpBonus)) &&
+          (Boolean(s.blessingStatBonus) ||
+            Boolean(s.agiUpBonus) ||
+            Boolean(s.warcryDmgBonus)) &&
           (s.targetType === 'ally' ||
             s.targetType === 'self_or_ally' ||
-            s.targetType === 'enemy_or_ally') &&
+            s.targetType === 'enemy_or_ally' ||
+            (Boolean(s.warcryDmgBonus) && s.targetType === 'self')) &&
           s.paCost <= aiUnit.pa &&
           getEffectiveSkillPmCost(aiUnit, s, inRunMode) <= aiUnit.pm &&
           (aiUnit.cooldowns[s.id] ?? 0) === 0 &&
@@ -2567,36 +3295,54 @@ export function decideNextAiStep(
           availMove,
           state.weather,
         );
+        const unbuffedApproachCoords: GridCoord[] = [];
+        const seenApproachKey = new Set<string>();
+
         for (const buffSkill of buffSkills) {
           const needingTeammates = teammates.filter((a) =>
             buffSkill.blessingStatBonus
               ? a.status.blessingTurns === 0
-              : a.status.agiUpTurns === 0 || a.status.slowedTurns > 0,
+              : buffSkill.agiUpBonus
+                ? a.status.agiUpTurns === 0 || a.status.slowedTurns > 0
+                : a.status.warcryTurns === 0,
           );
           if (needingTeammates.length === 0) continue;
-          const anyAlreadyInRange = needingTeammates.some(
-            (a) => getSkillPreview(state, aiUnit, buffSkill, a.x, a.z, options).valid,
-          );
+          const isWarcry = Boolean(buffSkill.warcryDmgBonus);
+          const anyAlreadyInRange = isWarcry
+            ? needingTeammates.some((a) => gridDistance(aiUnit, a) <= buffSkill.range)
+            : needingTeammates.some(
+                (a) => getSkillPreview(state, aiUnit, buffSkill, a.x, a.z, options).valid,
+              );
           if (anyAlreadyInRange) continue;
+
+          for (const needy of needingTeammates) {
+            const nk = `${needy.x},${needy.z}`;
+            if (!seenApproachKey.has(nk)) {
+              seenApproachKey.add(nk);
+              unbuffedApproachCoords.push({ x: needy.x, z: needy.z });
+            }
+          }
 
           for (const [key, entry] of reachMap.entries()) {
             const [rx, rz] = key.split(',').map(Number);
             if (rx === aiUnit.x && rz === aiUnit.z) continue;
             const simUnit: CombatUnit = { ...aiUnit, x: rx, z: rz };
-            const inRangeCount = needingTeammates.filter(
-              (a) => getSkillPreview(state, simUnit, buffSkill, a.x, a.z, options).valid,
-            ).length;
+            const inRangeCount = isWarcry
+              ? needingTeammates.filter((a) => gridDistance(simUnit, a) <= buffSkill.range).length
+              : needingTeammates.filter(
+                  (a) => getSkillPreview(state, simUnit, buffSkill, a.x, a.z, options).valid,
+                ).length;
             if (inRangeCount === 0) continue;
             const tileMinEnemy = allEnemies.reduce(
               (m, e) => Math.min(m, gridDistance({ x: rx, z: rz }, e)),
               Infinity,
             );
-            let score = inRangeCount * 22 - entry.cost * 1.5;
+            let score = inRangeCount * 24 - entry.cost * 1.5;
             if ((state.grid[rz][rx].fireTurns ?? 0) > 0 && !aiUnit.canFly) score -= 45;
             if (tileMinEnemy <= 1) score -= 42;
-            else if (tileMinEnemy === 2) score -= 12;
+            else if (tileMinEnemy === 2) score -= 14;
             else score += 14;
-            if (isAdjacentToCover(state.grid, state.mapSize, rx, rz)) score += 10;
+            if (isAdjacentToCover(state.grid, state.mapSize, rx, rz)) score += 8;
             if (score > bestBuffTileScore) {
               bestBuffTileScore = score;
               reachableBuffTile = { x: rx, z: rz };
@@ -2605,6 +3351,41 @@ export function decideNextAiStep(
         }
         if (reachableBuffTile) {
           return { type: 'move', x: reachableBuffTile.x, z: reachableBuffTile.z };
+        }
+
+        // Multi-turn approach: unbuffed allies are beyond this turn's move+range -> advance safely via BFS!
+        if (
+          unbuffedApproachCoords.length > 0 &&
+          (!immediateAct || immediateAct.score < (persona === 'pure_medic' ? 70 : 62))
+        ) {
+          const buffBfsMap = buildBfsDistanceFromCoords(state, aiUnit, unbuffedApproachCoords);
+          const curDist = buffBfsMap[aiUnit.z]?.[aiUnit.x] ?? Infinity;
+          let bestApproachTile: GridCoord | null = null;
+          let bestApproachScore = -Infinity;
+          for (const [key] of reachMap.entries()) {
+            const [rx, rz] = key.split(',').map(Number);
+            if (rx === aiUnit.x && rz === aiUnit.z) continue;
+            if ((state.grid[rz][rx].fireTurns ?? 0) > 0 && !aiUnit.canFly) continue;
+            const dBfs = buffBfsMap[rz]?.[rx] ?? Infinity;
+            if (dBfs >= curDist) continue;
+            const tileMinEnemy = allEnemies.reduce(
+              (m, e) => Math.min(m, gridDistance({ x: rx, z: rz }, e)),
+              Infinity,
+            );
+            if (tileMinEnemy <= 1 && persona === 'pure_medic') continue;
+            let score = (curDist - dBfs) * 24 - dBfs * 4;
+            if (tileMinEnemy <= 1) score -= 70;
+            else if (tileMinEnemy === 2) score -= 24;
+            else score += 12;
+            if (isAdjacentToCover(state.grid, state.mapSize, rx, rz)) score += 4;
+            if (score > bestApproachScore) {
+              bestApproachScore = score;
+              bestApproachTile = { x: rx, z: rz };
+            }
+          }
+          if (bestApproachTile) {
+            return { type: 'move', x: bestApproachTile.x, z: bestApproachTile.z };
+          }
         }
       }
     }
@@ -2625,8 +3406,28 @@ export function decideNextAiStep(
       sentinelNeedsReposition ||
       bombardierNeedsReposition;
 
+    const followerNeedsRegroup =
+      pCtx.leaderAlly !== null &&
+      gridDistance(aiUnit, pCtx.leaderAlly) > 3 &&
+      !hasGuaranteedKillNow &&
+      (!immediateAct || immediateAct.score < 84);
+
+    const supportNeedsRegroup =
+      (persona === 'pure_medic' || persona === 'combat_supporter') &&
+      pCtx.hasOtherAllies &&
+      !pCtx.isCleanupPhase &&
+      pCtx.majorityAllies.length > 0 &&
+      pCtx.majorityAllies.every((a) => gridDistance(aiUnit, a) > 4) &&
+      !hasGuaranteedKillNow &&
+      (!immediateAct || immediateAct.score < 70);
+
     if (
-      (rangedEndangered || bulwarkNeedsEscort || flankerWantsAngle || healerNeedsToReachPatient) &&
+      (rangedEndangered ||
+        bulwarkNeedsEscort ||
+        followerNeedsRegroup ||
+        supportNeedsRegroup ||
+        flankerWantsAngle ||
+        healerNeedsToReachPatient) &&
       availMove > 0 &&
       aiUnit.pa >= 1 &&
       (!immediateAct || immediateAct.score < (persona === 'prudent_sentinel' ? 92 : 88))
@@ -2642,7 +3443,12 @@ export function decideNextAiStep(
         pCtx,
       );
       if (bestKite) {
-        return { type: 'move', x: bestKite.x, z: bestKite.z };
+        return {
+          type: 'move',
+          x: bestKite.x,
+          z: bestKite.z,
+          tacticalReason: bestKite.tacticalReason,
+        };
       }
       if (rangedEndangered && minEnemyDist <= 1) {
         const retreatTile = findRetreatDestination(state, aiUnit, allEnemies, availMove, false);
@@ -2742,7 +3548,12 @@ export function decideNextAiStep(
       pCtx,
     );
     if (bestMove) {
-      return { type: 'move', x: bestMove.x, z: bestMove.z };
+      return {
+        type: 'move',
+        x: bestMove.x,
+        z: bestMove.z,
+        tacticalReason: bestMove.tacticalReason,
+      };
     }
   }
 
@@ -2792,83 +3603,7 @@ export function decideNextAiStep(
     }
   }
 
-  // 4c. Activate Correr (1 PA) if free walk was spent and unit needs to close distance (or escort/heal/cleanup)
-  // Note: For monsters, Correr consumes their single allowed action for the turn (no sprint + attack/skill/dodge).
-  if (availMove <= 0 && !immediateAct && aiUnit.pa >= 1) {
-    const sprintSkill = getUnitSkillById(aiUnit, 'sprint', inRunMode);
-    if (
-      sprintSkill &&
-      getSkillPreview(state, aiUnit, sprintSkill, aiUnit.x, aiUnit.z, options).valid
-    ) {
-      const hasSpecialFollowUp =
-        !aiUnit.isMonster &&
-        aiUnit.pa >= 2 &&
-        skills.some(
-          (s) =>
-            !s.isBasicAttack &&
-            Boolean(s.damageKind) &&
-            s.paCost <= aiUnit.pa - 1 &&
-            (aiUnit.cooldowns[s.id] ?? 0) === 0 &&
-            getEffectiveSkillPmCost(aiUnit, s, inRunMode) <= aiUnit.pm,
-        );
-      const meleeClosingGap =
-        !isRanged &&
-        minEnemyDist > 1 &&
-        (persona !== 'protective_bulwark' || bulwarkFreeToPursue) &&
-        (persona !== 'pure_medic' || pCtx.isCleanupPhase || !pCtx.hasOtherAllies);
-      const rangedHasClearShot =
-        isRanged &&
-        focusEnemies.some(
-          (e) =>
-            gridDistance(aiUnit, e) <= Math.max(2, aiUnit.weaponRange) &&
-            evaluateLineOfSightAndCover(
-              state.grid,
-              state.mapSize,
-              state.units,
-              aiUnit.x,
-              aiUnit.z,
-              e.x,
-              e.z,
-            ).hasLoS,
-        );
-      const rangedClosingGap =
-        isRanged &&
-        !rangedHasClearShot &&
-        (persona !== 'pure_medic' || pCtx.isCleanupPhase || !pCtx.hasOtherAllies);
-      const bulwarkCatchingUp =
-        persona === 'protective_bulwark' &&
-        pCtx.hasActiveThreatToFragile &&
-        pCtx.fragileAlly !== null &&
-        gridDistance(aiUnit, pCtx.fragileAlly) > 2;
-      const medicRushingToHeal =
-        (persona === 'pure_medic' || persona === 'combat_supporter') &&
-        pCtx.urgentHealTarget !== null &&
-        gridDistance(aiUnit, pCtx.urgentHealTarget) > 3;
-      if (
-        meleeClosingGap ||
-        rangedClosingGap ||
-        hasSpecialFollowUp ||
-        bulwarkCatchingUp ||
-        medicRushingToHeal
-      ) {
-        const postSprintMove = findBestMoveDestination(
-          state,
-          aiUnit,
-          focusEnemies,
-          allies,
-          getEffectiveSpeed(aiUnit),
-          null,
-          options,
-          pCtx,
-        );
-        if (postSprintMove) {
-          return { type: 'skill', skillId: sprintSkill.id, tx: aiUnit.x, tz: aiUnit.z };
-        }
-      }
-    }
-  }
-
-  // 5. Any remaining offensive/heal action
+  // 5. Any remaining offensive/heal/assist action
   if (immediateAct) {
     return immediateAct.step;
   }
@@ -2913,6 +3648,8 @@ export function decideNextAiStep(
     if (
       (!aiUnit.isMonster || isRanged) &&
       persona !== 'pure_medic' &&
+      !aiUnit.usedBasicAttackThisTurn &&
+      !aiUnit.usedSkillThisTurn &&
       !aiUnit.status.preparedReaction &&
       !(aiUnit.needsReload && aiUnit.isRangedWeapon) &&
       canPreparePossiblyTrigger(state, aiUnit, allEnemies, inRunMode)
@@ -2922,19 +3659,19 @@ export function decideNextAiStep(
         prepareSkill &&
         getSkillPreview(state, aiUnit, prepareSkill, aiUnit.x, aiUnit.z, options).valid
       ) {
-        return { type: 'skill', skillId: prepareSkill.id, tx: aiUnit.x, tz: aiUnit.z };
-      }
-    }
-
-    // Only spend leftover PA on Dodge if an enemy can genuinely threaten this unit next turn (otherwise preserve PA)
-    if (
-      aiUnit.status.dodgingTurns === 0 &&
-      (persona === 'protective_bulwark' ||
-        canAnyEnemyThreatenUnitNextTurn(state, aiUnit, allEnemies, inRunMode))
-    ) {
-      const dodge = skills.find((s) => s.id === 'dodge');
-      if (dodge && getSkillPreview(state, aiUnit, dodge, aiUnit.x, aiUnit.z).valid) {
-        return { type: 'skill', skillId: dodge.id, tx: aiUnit.x, tz: aiUnit.z };
+        const team = pCtx.team;
+        const prepReason = team
+          ? team.endangeredAllies.length > 0
+            ? `Armando Preparar para cobrir avanço contra ${team.endangeredAllies[0].ally.name}`
+            : 'Armando Preparar para interceptar o avanço inimigo'
+          : undefined;
+        return {
+          type: 'skill',
+          skillId: prepareSkill.id,
+          tx: aiUnit.x,
+          tz: aiUnit.z,
+          tacticalReason: prepReason,
+        };
       }
     }
   }
@@ -2990,7 +3727,11 @@ function findBestAction(
             a.status.burnTurns > 0),
       );
       if (injured.length === 0) continue;
-      let score = injured.reduce((s, a) => s + (a.maxHp - a.hp) * 3.0 + 18, 0);
+      let score = injured.reduce((s, a) => {
+        const endInfo = pCtx?.team?.endangeredById.get(a.id);
+        const triageBonus = endInfo ? Math.min(32, endInfo.urgency * 0.45) : 0;
+        return s + (a.maxHp - a.hp) * 3.0 + 18 + triageBonus;
+      }, 0);
       if (persona === 'pure_medic') {
         const hasSubHalf = injured.some((a) => a.hp / Math.max(1, a.maxHp) < 0.5);
         score += hasSubHalf ? 150 : 65;
@@ -3000,7 +3741,19 @@ function findBestAction(
       }
       if (score > bestScore) {
         bestScore = score;
-        bestStep = { type: 'skill', skillId: skill.id, tx: anchor.x, tz: anchor.z };
+        const endangeredHit = injured.find((a) => pCtx?.team?.endangeredById.has(a.id));
+        bestStep = {
+          type: 'skill',
+          skillId: skill.id,
+          tx: anchor.x,
+          tz: anchor.z,
+          tacticalReason:
+            pCtx?.team && (endangeredHit || injured.length >= 2)
+              ? endangeredHit
+                ? `Cura em área priorizando ${endangeredHit.name} em risco`
+                : `Cura em área cobrindo ${injured.length} aliados feridos`
+              : undefined,
+        };
       }
     }
   }
@@ -3028,10 +3781,15 @@ function findBestAction(
       if (skill.isAssistManeuver) {
         if (ally.id === aiUnit.id) continue;
         const allyHpRatio = ally.hp / Math.max(1, ally.maxHp);
-        const allyNearEnemy = enemies.some((e) => gridDistance(e, ally) <= 3);
+        const allyNearEnemy = enemies.some((e) => gridDistance(e, ally) <= 4);
+        const allyApproachingEnemy = enemies.some((e) => gridDistance(e, ally) <= 6);
         const isFragileTarget = pCtx?.fragileAlly?.id === ally.id;
+        const team = pCtx?.team;
+        const allyEndangered = team?.endangeredById.get(ally.id);
+        const allyTurns = team?.turnsUntilAct.get(ally.id) ?? 99;
         let chosenAssistMode: AssistMode | null = null;
         let assistScore = 0;
+        let assistReason: string | undefined;
 
         if (
           (persona === 'protective_bulwark' &&
@@ -3042,13 +3800,40 @@ function findBestAction(
         ) {
           chosenAssistMode = 'flee';
           assistScore = persona === 'protective_bulwark' ? 88 : 56;
+          if (team) assistReason = `Cobertura com Ajudar (+ESQ) para proteger ${ally.name}`;
+        } else if (
+          team &&
+          ally.status.assistedFleeTurns === 0 &&
+          (allyEndangered || (allyHpRatio < 0.55 && allyNearEnemy))
+        ) {
+          chosenAssistMode = 'flee';
+          assistScore = 48 + Math.min(20, (allyEndangered?.urgency ?? 10) * 0.25);
+          assistReason = `Cobertura com Ajudar (+ESQ) para proteger ${ally.name} em risco`;
         } else if (
           (persona === 'combat_supporter' || persona === 'pure_medic') &&
           !ally.status.assistedDcBonus &&
-          allyNearEnemy
+          allyApproachingEnemy
         ) {
           chosenAssistMode = 'dc';
-          assistScore = persona === 'combat_supporter' ? 52 : 42;
+          assistScore = persona === 'combat_supporter' ? 52 : 44;
+          if (team) assistReason = `Cobertura com Ajudar (+DC) para potencializar ataque de ${ally.name}`;
+        } else if (
+          team &&
+          !ally.status.assistedDcBonus &&
+          allyApproachingEnemy &&
+          allyTurns <= 2 &&
+          ally.profession !== 'acolyte'
+        ) {
+          chosenAssistMode = 'dc';
+          assistScore = 40;
+          assistReason = `Cobertura com Ajudar (+DC) para ${ally.name} que age logo na iniciativa`;
+        } else if (
+          persona === 'pure_medic' &&
+          allyApproachingEnemy &&
+          ally.status.assistedFleeTurns === 0
+        ) {
+          chosenAssistMode = 'flee';
+          assistScore = 40;
         }
         if (!chosenAssistMode) continue;
         const prevAssist = getSkillPreview(state, aiUnit, skill, ally.x, ally.z, {
@@ -3064,6 +3849,7 @@ function findBestAction(
             tx: ally.x,
             tz: ally.z,
             assistMode: chosenAssistMode,
+            tacticalReason: assistReason,
           };
         }
         continue;
@@ -3106,7 +3892,12 @@ function findBestAction(
       const missing = ally.maxHp - ally.hp;
       const bossPriority = ally.isBoss ? 48 : 0;
       const isFrontlineTarget = Boolean(pCtx?.frontlineAllies.some((fa) => fa.id === ally.id));
+      const endInfo = pCtx?.team?.endangeredById.get(ally.id);
+      const threatBeforeAlly =
+        endInfo !== undefined &&
+        endInfo.threatIds.some((tid) => pCtx?.team?.threatToEndangered.get(tid)?.actsBeforeAlly);
       let score = 26;
+      let supportReason: string | undefined;
       if (skill.healBase) {
         score = missing * 3.1 + (hpRatio < 0.45 ? 42 : 16) + (hasDebuff ? 12 : 0) + bossPriority;
         if (skill.aiHealSelfBelowPct !== undefined || skill.aiHealAllyBelowPct !== undefined) {
@@ -3117,17 +3908,31 @@ function findBestAction(
         } else if (persona === 'combat_supporter') {
           score += hpRatio < 0.35 ? 125 : -20;
         }
+        if (endInfo && !isSelf) {
+          score += Math.min(44, endInfo.urgency * 0.55) + (threatBeforeAlly ? 20 : 0);
+          if (threatBeforeAlly) {
+            supportReason = `Triagem de iniciativa: curando ${ally.name} antes do turno inimigo`;
+          } else if (endInfo.hpRatio <= 0.42) {
+            supportReason = `Resgatando ${ally.name} em estado crítico com cura`;
+          }
+        }
       } else if (skill.cleanseNegativeCount) {
         score = hasDebuff ? 48 : 0;
         if (persona === 'pure_medic' && hasDebuff) score += 130;
         else if (persona === 'combat_supporter' && hasDebuff) score += 45;
+        if (endInfo && hasDebuff && !isSelf) {
+          score += 26 + (threatBeforeAlly ? 16 : 0);
+          supportReason = `Purificando debuff em ${ally.name} para mantê-lo em combate`;
+        }
       } else if (skill.blessingStatBonus || skill.agiUpBonus) {
+        const allyTurnsSoon = pCtx?.team ? (pCtx.team.turnsUntilAct.get(ally.id) ?? 99) <= 2 : false;
         const teammateBonus = !isSelf
           ? 28 +
             (aiUnit.profession === 'acolyte' ? 34 : 0) +
             (isFrontlineTarget ? 16 : 0) +
             (ally.profession !== 'acolyte' ? 10 : 0) +
-            (skill.agiUpBonus && ally.status.slowedTurns > 0 ? 18 : 0)
+            (skill.agiUpBonus && ally.status.slowedTurns > 0 ? 18 : 0) +
+            (allyTurnsSoon ? 12 : 0)
           : 0;
         score = (skill.paCost <= 1 ? 54 : 34) + teammateBonus;
         if (persona === 'pure_medic') score += 92;
@@ -3141,7 +3946,13 @@ function findBestAction(
 
       if (score > bestScore) {
         bestScore = score;
-        bestStep = { type: 'skill', skillId: skill.id, tx: ally.x, tz: ally.z };
+        bestStep = {
+          type: 'skill',
+          skillId: skill.id,
+          tx: ally.x,
+          tz: ally.z,
+          tacticalReason: supportReason,
+        };
       }
     }
   }
@@ -3250,12 +4061,42 @@ function findBestAction(
           const baseEstDmg = prev.expectedDamageAvg ?? 22;
           const sampleMult = Math.max(0.25, prev.elementMultiplier || 1);
           const hasCc = Boolean(skill.appliesStatus || skill.freezeOrSlowSplit || skill.stunChancePct);
+          const team = pCtx?.team;
           let score = 0;
+          let aoeTeamBonus = 0;
+          let aoeReason: string | undefined;
           for (const he of hitEnemies) {
             const m = evaluateElementMatchup(atkElem, he, state.weather, aiUnit);
             const scaledDmg = (baseEstDmg / sampleMult) * m;
             score += scaledDmg * 2.6 + 16 + getElementalScoreAdjustment(m, hasCc) * 0.7;
+            if (team) {
+              const threat = team.threatToEndangered.get(he.id);
+              if (threat) {
+                aoeTeamBonus += hasCc ? 24 : 16;
+                if (!aoeReason) {
+                  aoeReason = `Área tática contendo ${he.name} que ameaça ${threat.allyName}`;
+                }
+              }
+              if (team.teamFocusTarget?.id === he.id) {
+                aoeTeamBonus += 18;
+              } else if (team.allyTargetedEnemyIds.has(he.id)) {
+                aoeTeamBonus += 10;
+              }
+              if (he.hp <= scaledDmg && (team.turnsUntilAct.get(he.id) ?? 99) <= 2) {
+                aoeTeamBonus += 16;
+                if (!aoeReason) {
+                  aoeReason = `Abatendo ${he.name} em área antes do turno dele`;
+                }
+              }
+            }
+            if (pCtx?.sabotageUrgentMonsterIds?.has(he.id)) {
+              aoeTeamBonus += 46;
+              if (!aoeReason) {
+                aoeReason = `Limpando ${he.name} no caminho antes dos Ovos/Pupas`;
+              }
+            }
           }
+          score += aoeTeamBonus;
           if (skill.leavesFireHazard) {
             score += (persona === 'tactical_controller' ? 42 : 10) * hitEnemies.length;
           }
@@ -3278,6 +4119,12 @@ function findBestAction(
           ) {
             score -= 40;
           }
+          if (
+            pCtx?.leaderFocusTarget &&
+            hitEnemies.some((e) => e.id === pCtx.leaderFocusTarget!.id)
+          ) {
+            score += 36;
+          }
           score *= offenseScale;
           if (score > bestScore) {
             bestScore = score;
@@ -3287,6 +4134,7 @@ function findBestAction(
               tx: x,
               tz: z,
               chosenElement: candElem,
+              tacticalReason: aoeTeamBonus >= 24 ? aoeReason : undefined,
             };
           }
         }
@@ -3346,15 +4194,24 @@ function findBestAction(
       const midZ = Math.round((aiUnit.z + enemy.z) / 2);
       const prev = getSkillPreview(state, aiUnit, skill, midX, midZ, options);
       if (!prev.valid) continue;
+      const threat = pCtx?.team?.threatToEndangered.get(enemy.id);
       const score =
-        persona === 'tactical_controller'
+        (persona === 'tactical_controller'
           ? 112
           : persona === 'protective_bulwark' && pCtx?.threatsToFragile.has(enemy.id)
             ? 88
-            : 40;
+            : 40) + (threat ? 32 : 0);
       if (score > bestScore) {
         bestScore = score;
-        bestStep = { type: 'skill', skillId: skill.id, tx: midX, tz: midZ };
+        bestStep = {
+          type: 'skill',
+          skillId: skill.id,
+          tx: midX,
+          tz: midZ,
+          tacticalReason: threat
+            ? `Bloqueando avanço de ${enemy.name} contra ${threat.allyName}`
+            : undefined,
+        };
       }
     }
   }
@@ -3367,6 +4224,9 @@ function findBestAction(
     const teammatesOrdered = allies
       .filter((a) => a.id !== aiUnit.id)
       .sort((a, b) => {
+        const aEnd = pCtx?.team?.endangeredById.get(a.id)?.urgency ?? 0;
+        const bEnd = pCtx?.team?.endangeredById.get(b.id)?.urgency ?? 0;
+        if (aEnd !== bEnd) return bEnd - aEnd;
         const aFragile = pCtx?.fragileAlly?.id === a.id ? -1 : 0;
         const bFragile = pCtx?.fragileAlly?.id === b.id ? -1 : 0;
         if (aFragile !== bFragile) return aFragile - bFragile;
@@ -3379,6 +4239,7 @@ function findBestAction(
       const prev = getSkillPreview(state, aiUnit, skill, candidate.x, candidate.z, options);
       if (!prev.valid) continue;
       const isSelfCandidate = candidate.id === aiUnit.id;
+      const endInfo = pCtx?.team?.endangeredById.get(candidate.id);
       const baseScore =
         persona === 'pure_medic'
           ? 98
@@ -3387,10 +4248,19 @@ function findBestAction(
             : persona === 'combat_supporter'
               ? 56
               : 36;
-      const score = baseScore + (!isSelfCandidate ? 20 : 0);
+      const score = baseScore + (!isSelfCandidate ? 20 : 0) + (endInfo ? 28 : 0);
       if (score > bestScore) {
         bestScore = score;
-        bestStep = { type: 'skill', skillId: skill.id, tx: candidate.x, tz: candidate.z };
+        bestStep = {
+          type: 'skill',
+          skillId: skill.id,
+          tx: candidate.x,
+          tz: candidate.z,
+          tacticalReason:
+            endInfo && !isSelfCandidate
+              ? `Erguendo Escudo Sagrado para proteger ${candidate.name}`
+              : undefined,
+        };
       }
       break;
     }
@@ -3464,8 +4334,12 @@ function findBestAction(
       (t) => !t.destroyed && t.hp > 0,
     );
     const sabAtk = findBestSabotageAttack(state, aiUnit, intactTargets, skills, options);
-    if (sabAtk && sabAtk.score > bestScore) {
-      bestScore = sabAtk.score;
+    const sabAdjScore =
+      sabAtk && pCtx?.sabotageUrgentMonsterIds && pCtx.sabotageUrgentMonsterIds.size > 0
+        ? sabAtk.score - 65
+        : sabAtk?.score ?? -Infinity;
+    if (sabAtk && sabAdjScore > bestScore) {
+      bestScore = sabAdjScore;
       bestStep = sabAtk.step;
     }
   }
@@ -3511,6 +4385,14 @@ function findBestAction(
               (destTile.fireTurns ?? 0) > 0 ||
               destTile.terrainEffect === 'ice';
             const peelsFragile = Boolean(pCtx?.threatsToFragile.has(enemy.id));
+            const teamThreat = pCtx?.team?.threatToEndangered.get(enemy.id);
+            const threatenedAlly = teamThreat
+              ? allies.find((a) => a.id === teamThreat.allyId)
+              : undefined;
+            const pushesAwayFromAlly =
+              Boolean(threatenedAlly) &&
+              gridDistance({ x: enemy.x + dx, z: enemy.z + dz }, threatenedAlly!) >
+                gridDistance(enemy, threatenedAlly!);
             let shoveScore = intoHazardOrWall ? 52 : 14;
             if (persona === 'tactical_controller') {
               shoveScore += intoHazardOrWall ? 54 : 26;
@@ -3518,32 +4400,23 @@ function findBestAction(
               shoveScore += 62;
             } else if (persona === 'prudent_sentinel') {
               shoveScore += 48;
+            } else if (teamThreat && pushesAwayFromAlly) {
+              shoveScore += 48 + (teamThreat.actsBeforeAlly ? 16 : 0);
             } else if (!intoHazardOrWall) {
               continue;
             }
             if (shoveScore > bestScore) {
               bestScore = shoveScore;
-              bestStep = { type: 'skill', skillId: skill.id, tx: tgt.x, tz: tgt.z };
-            }
-            continue;
-          }
-
-          if (skill.isTripManeuver) {
-            if (enemy.status.prone || enemy.status.stunnedTurns > 0) continue;
-            if (enemy.hp <= 14) continue; // Don't trip an enemy that can be killed directly
-            let tripScore = 24;
-            if (persona === 'relentless_fighter') {
-              tripScore += 52 + (enemy.isBoss || enemy.maxHp >= 55 ? 16 : 0);
-            } else if (persona === 'tactical_controller') {
-              tripScore += 44 + (getEffectiveSpeed(enemy) >= 4 ? 18 : 0);
-            } else if (persona === 'protective_bulwark' && pCtx?.threatsToFragile.has(enemy.id)) {
-              tripScore += 56;
-            } else {
-              continue;
-            }
-            if (tripScore > bestScore) {
-              bestScore = tripScore;
-              bestStep = { type: 'skill', skillId: skill.id, tx: tgt.x, tz: tgt.z };
+              bestStep = {
+                type: 'skill',
+                skillId: skill.id,
+                tx: tgt.x,
+                tz: tgt.z,
+                tacticalReason:
+                  teamThreat && pushesAwayFromAlly
+                    ? `Empurrando ${enemy.name} para afastar ameaça de ${teamThreat.allyName}`
+                    : undefined,
+              };
             }
             continue;
           }
@@ -3579,9 +4452,46 @@ function findBestAction(
           } else if (persona === 'pure_medic') {
             debuffScore *= pCtx?.isCleanupPhase ? 0.65 : 0.3;
           }
+          const team = pCtx?.team;
+          let debuffReason: string | undefined;
+          if (team) {
+            const teamThreat = team.threatToEndangered.get(enemy.id);
+            if (teamThreat) {
+              const healthyTankProvoke =
+                Boolean(skill.provokeRdPenalty) && aiUnit.hp / Math.max(1, aiUnit.maxHp) >= 0.45;
+              debuffScore += healthyTankProvoke ? 56 : 30;
+              debuffReason = healthyTankProvoke
+                ? `Provocando ${enemy.name} para tirar pressão de ${teamThreat.allyName}`
+                : `Debilitando ${enemy.name} que ameaça ${teamThreat.allyName}`;
+            } else if (
+              (team.teamFocusTarget?.id === enemy.id || team.engagedByTeammateIds.has(enemy.id)) &&
+              (skill.provokeRdPenalty || skill.fleeDebuffAmount || skill.sandDcPenalty || skill.agiDownMovePenalty)
+            ) {
+              debuffScore += 20;
+              debuffReason = `Preparando debuff em ${enemy.name} para os golpes da equipe`;
+            }
+          }
+          if (pCtx?.sabotageUrgentMonsterIds?.has(enemy.id)) {
+            debuffScore += 36;
+            if (!debuffReason) {
+              debuffReason = `Neutralizando ${enemy.name} no caminho antes dos Ovos/Pupas`;
+            }
+          } else if (
+            enemy.isSabotageTarget &&
+            pCtx?.sabotageUrgentMonsterIds &&
+            pCtx.sabotageUrgentMonsterIds.size > 0
+          ) {
+            debuffScore -= 45;
+          }
           if (debuffScore > bestScore) {
             bestScore = debuffScore;
-            bestStep = { type: 'skill', skillId: skill.id, tx: tgt.x, tz: tgt.z };
+            bestStep = {
+              type: 'skill',
+              skillId: skill.id,
+              tx: tgt.x,
+              tz: tgt.z,
+              tacticalReason: debuffReason,
+            };
           }
           continue;
         }
@@ -3803,6 +4713,112 @@ function findBestAction(
           if (hasCc || skill.tempPhysicalRdDebuff) personaBonus += 18;
         }
 
+        // Seguidor: strong focus-fire priority on the Leader's current target (or enemies engaging the Leader)
+        if (pCtx?.leaderFocusTarget) {
+          if (enemy.id === pCtx.leaderFocusTarget.id) {
+            personaBonus += 62;
+          } else if (pCtx.leaderAlly && gridDistance(enemy, pCtx.leaderAlly) <= 2) {
+            personaBonus += 16;
+          }
+        }
+
+        // Balanced Squad Tactical Layer (Blue allied heroes ONLY — complements archetype on emergencies & opportunities)
+        let teamBonus = 0;
+        let teamActionReason: string | undefined;
+        const team = pCtx?.team;
+        if (team) {
+          const enemyTurns = team.turnsUntilAct.get(enemy.id) ?? 99;
+          const threatInfo = team.threatToEndangered.get(enemy.id);
+          const willKill = enemy.hp <= avgDmg;
+
+          // Pillar 1: Protect & Rescue endangered allies
+          if (threatInfo) {
+            const rescueScale = persona === 'elite_hunter' && pCtx?.eliteTarget?.id !== enemy.id && !willKill && !hasCc ? 0.55 : 1;
+            const rescueVal =
+              (20 +
+                (threatInfo.actsBeforeAlly ? 14 : 0) +
+                (willKill ? 20 : 0) +
+                (hasCc || (skill.pushDistance ?? 0) > 0 ? 18 : 0)) *
+              rescueScale;
+            teamBonus += rescueVal;
+            if (rescueVal >= 26) {
+              teamActionReason = willKill
+                ? `Abatendo ${enemy.name} para salvar ${threatInfo.allyName}`
+                : hasCc || (skill.pushDistance ?? 0) > 0
+                  ? `Contendo ${enemy.name} que ameaça ${threatInfo.allyName}`
+                  : `Interceptando ${enemy.name} para aliviar pressão em ${threatInfo.allyName}`;
+            }
+          }
+
+          // Pillar 2: Collective Focus Fire, Initiative Kill Urgency & Anti-Overkill PM Economy
+          if (willKill && enemyTurns <= 2) {
+            teamBonus += 18;
+            if (!teamActionReason) {
+              teamActionReason = `Foco coordenado para abater ${enemy.name} antes do turno dele`;
+            }
+          } else if (willKill && enemyTurns <= 4) {
+            teamBonus += 10;
+          }
+
+          if (team.teamFocusTarget?.id === enemy.id) {
+            teamBonus += 22;
+            if (!teamActionReason && enemy.hp < enemy.maxHp * 0.85) {
+              teamActionReason = `Foco conjunto em ${enemy.name} ferido`;
+            }
+          } else if (team.allyTargetedEnemyIds.has(enemy.id) && enemy.hp < enemy.maxHp * 0.85) {
+            teamBonus += 12;
+          }
+
+          // Anti-Overkill: avoid burning expensive PM nukes on almost-dead regular enemies when a cheap hit kills
+          if (
+            willKill &&
+            !enemy.isBoss &&
+            skillPmCost >= 2 &&
+            enemy.hp <= Math.max(14, avgDmg * 0.45)
+          ) {
+            teamBonus -= 24;
+          }
+
+          // Pillar 3: Debuff Exploitation, Co-Flanking & RD-Shred Setup Synergy
+          const exploit = getEnemyDebuffExploitScore(enemy, skill);
+          if (exploit.bonus > 0) {
+            teamBonus += exploit.bonus;
+            if (!teamActionReason && exploit.label) {
+              teamActionReason = `Aproveitando sinergia (${exploit.label}) contra ${enemy.name}`;
+            }
+          }
+          if (prev.isFlanking && persona !== 'flank_predator') {
+            teamBonus += 12;
+            if (!teamActionReason) {
+              teamActionReason = `Flanqueio coordenado com aliado contra ${enemy.name}`;
+            }
+          }
+          if (
+            skill.tempPhysicalRdDebuff &&
+            (enemy.status.corrodedRdTurns ?? 0) === 0 &&
+            enemy.physicalRd >= 6 &&
+            team.physicalTeammateCount >= 1 &&
+            !willKill
+          ) {
+            teamBonus += 16;
+            if (!teamActionReason) {
+              teamActionReason = `Reduzindo RD de ${enemy.name} para amplificar dano da equipe`;
+            }
+          }
+        }
+
+        // Sabotage Urgency Override: clear adjacent / in-corridor / ally-threatening monsters BEFORE hitting Eggs & Pupas
+        if (pCtx?.sabotageUrgentMonsterIds && pCtx.sabotageUrgentMonsterIds.size > 0) {
+          if (pCtx.sabotageUrgentMonsterIds.has(enemy.id)) {
+            teamBonus += 75;
+            if (!teamActionReason) {
+              teamActionReason = `Resolvendo ${enemy.name} no caminho antes dos Ovos/Pupas`;
+            }
+          } else if (enemy.isSabotageTarget) {
+            teamBonus -= 55;
+          }
+        }
+
         const score =
           (avgDmg * hitFactor * 3.2 +
             killBonus +
@@ -3816,7 +4832,8 @@ function findBestAction(
             prev.synergies.length * 7 +
             priorityTargetBonus +
             elemAdjust +
-            personaBonus) *
+            personaBonus +
+            teamBonus) *
           offenseScale;
 
         if (score > bestScore) {
@@ -3827,6 +4844,7 @@ function findBestAction(
             tx: tgt.x,
             tz: tgt.z,
             chosenElement: candElem,
+            tacticalReason: teamBonus >= 22 ? teamActionReason : undefined,
           };
         }
       }
@@ -3854,11 +4872,31 @@ function findBestAction(
                 !pCtx.threatsToFragile.has(enemy.id)
               ? -45
               : 0;
+      const dashLeaderBonus =
+        pCtx?.leaderFocusTarget?.id === enemy.id ? 28 : 0;
+      const dashThreat = pCtx?.team?.threatToEndangered.get(enemy.id);
+      const dashTeamBonus =
+        (dashThreat ? 26 : 0) + (pCtx?.team?.teamFocusTarget?.id === enemy.id ? 16 : 0);
       const score =
-        (avgDmg * hitFactor * 3.0 + killBonus + freePaBonus + 10 + dashPersonaAdj) * offenseScale;
+        (avgDmg * hitFactor * 3.0 +
+          killBonus +
+          freePaBonus +
+          10 +
+          dashPersonaAdj +
+          dashLeaderBonus +
+          dashTeamBonus) *
+        offenseScale;
       if (score > bestScore) {
         bestScore = score;
-        bestStep = { type: 'skill', skillId: skill.id, tx: tgt.x, tz: tgt.z };
+        bestStep = {
+          type: 'skill',
+          skillId: skill.id,
+          tx: tgt.x,
+          tz: tgt.z,
+          tacticalReason: dashThreat
+            ? `Avançando contra ${enemy.name} para proteger ${dashThreat.allyName}`
+            : undefined,
+        };
       }
     }
   }
@@ -4081,6 +5119,50 @@ function findRetreatDestination(
   return bestCoord;
 }
 
+function buildBfsDistanceFromCoords(
+  state: GameState,
+  aiUnit: CombatUnit,
+  targets: GridCoord[],
+): number[][] {
+  const width = state.mapWidth ?? state.grid[0]?.length ?? state.mapSize;
+  const height = state.mapHeight ?? state.grid.length ?? state.mapSize;
+  const distGrid: number[][] = Array.from({ length: height }, () =>
+    Array(width).fill(Infinity),
+  );
+  const queue: GridCoord[] = [];
+  for (const t of targets) {
+    if (t.x >= 0 && t.x < width && t.z >= 0 && t.z < height && distGrid[t.z][t.x] > 0) {
+      distGrid[t.z][t.x] = 0;
+      queue.push({ x: t.x, z: t.z });
+    }
+  }
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const curD = distGrid[cur.z][cur.x];
+    for (const [dx, dz] of dirs) {
+      const nx = cur.x + dx;
+      const nz = cur.z + dz;
+      if (nx < 0 || nx >= width || nz < 0 || nz >= height) continue;
+      if (distGrid[nz][nx] <= curD + 1) continue;
+      const tile = state.grid[nz][nx];
+      const passable =
+        aiUnit.incorporeal ||
+        (aiUnit.canFly ? isTileFlyableOver(tile) : isTilePassable(tile));
+      if (!passable) continue;
+      distGrid[nz][nx] = curD + 1;
+      queue.push({ x: nx, z: nz });
+    }
+  }
+  return distGrid;
+}
+
 function findBestMoveDestination(
   state: GameState,
   aiUnit: CombatUnit,
@@ -4090,7 +5172,7 @@ function findBestMoveDestination(
   immediateAct: { step: AiStep; score: number } | null,
   options?: SkillExecutionOptions,
   pCtx?: PersonaTacticalContext,
-): GridCoord | null {
+): (GridCoord & { tacticalReason?: string }) | null {
   const rawReachable = computeReachableTiles(
     state.grid,
     state.mapSize,
@@ -4123,6 +5205,47 @@ function findBestMoveDestination(
     aiUnit.weaponRange,
     ...offensiveRangeSkills.map((s) => getEffectiveSkillRange(aiUnit, s)),
   );
+  const supportReachRange = Math.max(
+    3,
+    ...skills
+      .filter((s) =>
+        Boolean(s.healBase || s.blessingStatBonus || s.agiUpBonus || s.warcryDmgBonus),
+      )
+      .map((s) => getEffectiveSkillRange(aiUnit, s)),
+  );
+  const isSupportPersona = persona === 'pure_medic' || persona === 'combat_supporter';
+  const otherAlliesList = allies.filter((a) => a.id !== aiUnit.id);
+  const majoritySupportGroup =
+    pCtx?.majorityAllies && pCtx.majorityAllies.length > 0
+      ? pCtx.majorityAllies.filter((a) => a.id !== aiUnit.id)
+      : otherAlliesList;
+  const supportGroupBfsMap =
+    isSupportPersona && majoritySupportGroup.length > 0
+      ? buildBfsDistanceFromCoords(
+          state,
+          aiUnit,
+          majoritySupportGroup.map((a) => ({ x: a.x, z: a.z })),
+        )
+      : null;
+  const urgentPatientBfsMap =
+    isSupportPersona && pCtx?.urgentHealTarget && pCtx.urgentHealTarget.id !== aiUnit.id
+      ? buildBfsDistanceFromCoords(state, aiUnit, [
+          { x: pCtx.urgentHealTarget.x, z: pCtx.urgentHealTarget.z },
+        ])
+      : null;
+  const curGroupBfsDist = supportGroupBfsMap
+    ? (supportGroupBfsMap[aiUnit.z]?.[aiUnit.x] ?? Infinity)
+    : 0;
+  const curAlliesInSupportReach = majoritySupportGroup.filter(
+    (a) => gridDistance(aiUnit, a) <= supportReachRange,
+  ).length;
+  const supportNeedsToCatchUp =
+    isSupportPersona &&
+    majoritySupportGroup.length > 0 &&
+    !pCtx?.isCleanupPhase &&
+    (curAlliesInSupportReach < Math.ceil(majoritySupportGroup.length / 2) ||
+      curGroupBfsDist > Math.min(4, supportReachRange));
+
   const idealDist =
     persona === 'prudent_sentinel'
       ? Math.max(4, maxSkillRange)
@@ -4259,6 +5382,12 @@ function findBestMoveDestination(
         } else {
           score -= Math.abs(minEnemyDist - Math.max(3, maxSkillRange - 1)) * 10;
         }
+        // When guarding a specifically chosen ward, maintain close formation while advancing
+        if (pCtx?.explicitWardAlly) {
+          const dWard = gridDistance({ x: tx, z: tz }, pCtx.explicitWardAlly);
+          if (dWard >= 1 && dWard <= 2) score += 24;
+          else if (dWard > 2) score -= (dWard - 2) * 8;
+        }
       }
     } else if (persona === 'relentless_fighter') {
       // March to vanguard & lock down multiple enemies on the grid
@@ -4337,17 +5466,18 @@ function findBestMoveDestination(
       score -= nearMinions * 20;
     } else if (persona === 'pure_medic') {
       if (pCtx?.urgentHealTarget && pCtx.urgentHealTarget.id !== aiUnit.id) {
-        // Walk into heal range of the wounded ally!
+        // Walk into heal range of the wounded ally using real BFS pathing around obstacles!
         const dPatient = gridDistance({ x: tx, z: tz }, pCtx.urgentHealTarget);
+        const patientBfs = urgentPatientBfsMap?.[tz]?.[tx] ?? dPatient;
         const healRange = Math.max(
           2,
           ...skills.filter((s) => Boolean(s.healBase)).map((s) => getEffectiveSkillRange(aiUnit, s)),
         );
-        if (dPatient <= healRange) score += 62;
-        else score -= dPatient * 18;
+        if (dPatient <= healRange) score += 68;
+        else score -= patientBfs * 22;
         if (minEnemyDist <= 1) score -= 55;
       } else if (pCtx?.isCleanupPhase || !pCtx?.hasOtherAllies) {
-        // Anti-stalemate cleanup: team is healthy & safe, advance into safe attack range to help finish battle!
+        // Anti-stalemate cleanup: team is healthy & enemies are nearly defeated, help finish safely!
         if (isMelee) {
           score -= Math.abs(effectivePathDist - 1) * 16;
           if (minEnemyDist <= 1) score += 32;
@@ -4358,42 +5488,59 @@ function findBestMoveDestination(
           if (minEnemyDist <= 1) score -= 48;
         }
       } else {
-        // Normal support phase: geometric center of living allies, safely away from enemies
+        // Normal & opening support phase: stay close to the majority of living allies at a safe distance!
+        const groupBfs = supportGroupBfsMap?.[tz]?.[tx] ?? 0;
+        if (Number.isFinite(groupBfs)) {
+          if (groupBfs > 2) {
+            score -= (groupBfs - 2) * 22;
+          } else if (groupBfs >= 1 && groupBfs <= 2) {
+            score += 24;
+          }
+        }
         if (pCtx?.allyCentroid) {
           const dCenter =
             Math.abs(tx - pCtx.allyCentroid.x) + Math.abs(tz - pCtx.allyCentroid.z);
-          score -= dCenter * 12;
+          score -= dCenter * 6;
         }
-        const alliesInReach = allies.filter(
-          (a) => a.id !== aiUnit.id && gridDistance({ x: tx, z: tz }, a) <= Math.max(3, maxSkillRange),
+        const alliesInReach = otherAlliesList.filter(
+          (a) => gridDistance({ x: tx, z: tz }, a) <= supportReachRange,
         ).length;
-        score += alliesInReach * 16;
+        score += alliesInReach * 24;
         if (minEnemyDist <= 1) score -= 95;
-        else if (minEnemyDist === 2) score -= 58;
-        else if (minEnemyDist >= 4) score += 24;
+        else if (minEnemyDist === 2) score -= 48;
+        else if (minEnemyDist >= 3) score += 20;
       }
     } else if (persona === 'combat_supporter') {
       if (pCtx?.hasCriticalAlly && pCtx.urgentHealTarget && pCtx.urgentHealTarget.id !== aiUnit.id) {
-        // Interrupt midline pressure to reach critically injured ally (< 35% HP)!
+        // Interrupt midline pressure to reach critically injured ally (< 35% HP) via BFS!
         const dPatient = gridDistance({ x: tx, z: tz }, pCtx.urgentHealTarget);
+        const patientBfs = urgentPatientBfsMap?.[tz]?.[tx] ?? dPatient;
         const healRange = Math.max(
           2,
           ...skills.filter((s) => Boolean(s.healBase)).map((s) => getEffectiveSkillRange(aiUnit, s)),
         );
-        if (dPatient <= healRange) score += 64;
-        else score -= dPatient * 16;
+        if (dPatient <= healRange) score += 68;
+        else score -= patientBfs * 20;
       } else {
-        // Midline: 1-2 tiles behind frontline allies, within range to strike & assist
+        // Midline support: stay close to the majority/frontline allies so buffs & heals are always ready
+        const groupBfs = supportGroupBfsMap?.[tz]?.[tx] ?? 0;
+        if (Number.isFinite(groupBfs) && groupBfs > 3) {
+          score -= (groupBfs - 3) * 18;
+        }
+        const alliesInReach = otherAlliesList.filter(
+          (a) => gridDistance({ x: tx, z: tz }, a) <= supportReachRange,
+        ).length;
+        score += alliesInReach * 16;
         if (pCtx && pCtx.frontlineAllies.length > 0 && !pCtx.isCleanupPhase) {
           const dFront = pCtx.frontlineAllies.reduce(
             (m, a) => Math.min(m, gridDistance({ x: tx, z: tz }, a)),
             Infinity,
           );
           if (dFront >= 1 && dFront <= 2) score += 28;
-          else if (dFront > 3) score -= dFront * 7;
+          else if (dFront > 3) score -= dFront * 8;
         }
         if (isRanged && minEnemyDist <= 1) score -= 36;
-        else score -= Math.abs(effectivePathDist - (isMelee ? 1 : Math.min(4, maxSkillRange))) * 9;
+        else score -= Math.abs(effectivePathDist - (isMelee ? 1 : Math.min(4, maxSkillRange))) * 8;
       }
     } else if (isMelee) {
       score -= Math.abs(effectivePathDist - 1) * 16;
@@ -4420,6 +5567,28 @@ function findBestMoveDestination(
       score -= Math.max(0, effectivePathDist - minEnemyDist) * 2;
     }
 
+    // Seguidor proximity cohesion: strongly prefer staying close to the chosen Leader (1-3 tiles)
+    // while aligning attack range on the Leader's focus target.
+    if (pCtx?.leaderAlly) {
+      const dLeader = gridDistance({ x: tx, z: tz }, pCtx.leaderAlly);
+      if (dLeader >= 1 && dLeader <= 2) {
+        score += 54;
+      } else if (dLeader === 3) {
+        score += 24;
+      } else {
+        score -= (dLeader - 3) * 18;
+      }
+      if (pCtx.leaderFocusTarget) {
+        const dFocus = gridDistance({ x: tx, z: tz }, pCtx.leaderFocusTarget);
+        const desiredFocusDist = isMelee ? 1 : Math.min(5, Math.max(2, maxSkillRange));
+        if (dFocus <= maxSkillRange && (!isRanged || dFocus >= 2)) {
+          score += 26;
+        } else {
+          score -= Math.abs(dFocus - desiredFocusDist) * 7;
+        }
+      }
+    }
+
     const tileHere = state.grid[tz][tx];
     if (tileHere.elevation > 0) {
       const elevMult =
@@ -4430,7 +5599,7 @@ function findBestMoveDestination(
             : isRanged
               ? 14
               : 10;
-      score += tileHere.elevation * elevMult;
+      score += tileHere.elevation * elevMult * (supportNeedsToCatchUp ? 0.25 : 1);
     }
     if (tileHere.terrainEffect === 'profane_throne' && aiUnit.element === 'Sombrio') {
       score += aiUnit.isBoss ? 22 : 10;
@@ -4494,12 +5663,15 @@ function findBestMoveDestination(
           if (d <= 1 && isMelee) {
             const simUnit = { ...aiUnit, x: tx, z: tz };
             if (isFlankingTarget(simUnit, e, state.units)) {
+              const coFlankWithAlly = Boolean(pCtx?.team?.engagedByTeammateIds.has(e.id));
               bonus +=
                 persona === 'flank_predator'
                   ? 44
-                  : aiUnit.aiProfile === 'flanker'
-                    ? 18
-                    : 10;
+                  : coFlankWithAlly
+                    ? 24
+                    : aiUnit.aiProfile === 'flanker'
+                      ? 18
+                      : 10;
             }
           }
           if (
@@ -4555,7 +5727,7 @@ function findBestMoveDestination(
             : isMelee
               ? 4
               : 18;
-      score += coverBonus;
+      score += coverBonus * (supportNeedsToCatchUp ? 0.25 : 1);
     }
 
     const nearTank = allies.find(
@@ -4568,6 +5740,115 @@ function findBestMoveDestination(
     );
     if (nearTank && persona !== 'bold_assaulter') {
       score += isRanged ? 10 : 5;
+    }
+
+    // Balanced Squad Formation & Tactical Positioning (Blue allied heroes ONLY)
+    const team = pCtx?.team;
+    if (team && !taunter) {
+      const selfHpRatio = aiUnit.hp / Math.max(1, aiUnit.maxHp);
+
+      // 0. Sabotage In-Path Monster Engagement: step into range of urgent blockers before rushing past to Eggs/Pupas
+      if (pCtx?.sabotageUrgentMonsterIds && pCtx.sabotageUrgentMonsterIds.size > 0) {
+        const urgentMonsters = enemies.filter((e) => pCtx.sabotageUrgentMonsterIds!.has(e.id));
+        if (urgentMonsters.length > 0) {
+          const minUrgentDist = urgentMonsters.reduce(
+            (m, e) => Math.min(m, gridDistance({ x: tx, z: tz }, e)),
+            Infinity,
+          );
+          const desiredUrgentRange = isMelee ? 1 : Math.max(2, maxSkillRange);
+          if (minUrgentDist <= desiredUrgentRange && (!isRanged || minUrgentDist >= 2)) {
+            score += 36;
+          } else {
+            score -= Math.abs(minUrgentDist - desiredUrgentRange) * 9;
+          }
+        }
+      }
+
+      // 1. Interpose / Peel for critically endangered ally (frontliners / melee)
+      if (
+        isMelee &&
+        selfHpRatio >= 0.42 &&
+        persona !== 'protective_bulwark' &&
+        team.endangeredAllies.length > 0
+      ) {
+        const topEndangered = team.endangeredAllies[0];
+        if (topEndangered.urgency >= 34 && topEndangered.threatIds.length > 0) {
+          const primaryThreat = enemies
+            .filter((e) => topEndangered.threatIds.includes(e.id))
+            .sort(
+              (a, b) =>
+                gridDistance(a, topEndangered.ally) - gridDistance(b, topEndangered.ally),
+            )[0];
+          if (primaryThreat) {
+            const dAlly = gridDistance({ x: tx, z: tz }, topEndangered.ally);
+            const dThreat = gridDistance({ x: tx, z: tz }, primaryThreat);
+            const allyToThreat = gridDistance(topEndangered.ally, primaryThreat);
+            if (dAlly <= 2 && dThreat < allyToThreat) {
+              score += 24;
+            }
+            if (dThreat <= 1) {
+              score += 14;
+            }
+          }
+        }
+      }
+
+      // 2. Wounded hero drifts toward living allied healer reach when safe
+      if (selfHpRatio <= 0.55 && team.healerAllies.length > 0) {
+        const curHealerDist = team.healerAllies.reduce(
+          (m, h) => Math.min(m, gridDistance(aiUnit, h)),
+          Infinity,
+        );
+        const nextHealerDist = team.healerAllies.reduce(
+          (m, h) => Math.min(m, gridDistance({ x: tx, z: tz }, h)),
+          Infinity,
+        );
+        if (nextHealerDist <= 4 && minEnemyDist >= (isRanged ? 2 : 1)) {
+          score += 16;
+        }
+        if (nextHealerDist < curHealerDist) {
+          score += 8;
+        }
+      }
+
+      // 3. Backline screening behind allied tanks
+      if (isRanged && team.tankAllies.length > 0 && bestTarget) {
+        const dSelfTarget = gridDistance({ x: tx, z: tz }, bestTarget);
+        const tankScreens = team.tankAllies.some((tk) => {
+          const dTankTarget = gridDistance(tk, bestTarget);
+          const dSelfTank = gridDistance({ x: tx, z: tz }, tk);
+          return dTankTarget < dSelfTarget && dSelfTank >= 1 && dSelfTank <= 4;
+        });
+        if (tankScreens && minEnemyDist >= 2) {
+          score += 14;
+        }
+      }
+
+      // 4. Anti-isolation guard: avoid reckless solo dives far ahead of the squad into multiple enemies
+      if (team.squadCenter && otherAlliesList.length >= 1) {
+        const dSquad =
+          Math.abs(tx - team.squadCenter.x) + Math.abs(tz - team.squadCenter.z);
+        if (dSquad >= 6 && adjEnemyCount >= 3 && selfHpRatio < 0.78) {
+          score -= 42;
+        } else if (dSquad >= 6 && adjEnemyCount >= 2 && persona !== 'relentless_fighter') {
+          score -= 26;
+        } else if (dSquad >= 8 && adjEnemyCount >= 1 && persona !== 'flank_predator') {
+          score -= 16;
+        }
+      }
+
+      // 5. Mild anti-AoE clumping nudge next to fragile allies when an AoE boss/caster is alive
+      if (team.hasEnemyAoeThreat && !isSupportPersona && persona !== 'protective_bulwark') {
+        const clumpedOnFragile = otherAlliesList.some(
+          (a) =>
+            isFragileAllyRole(a) &&
+            !team.endangeredById.has(a.id) &&
+            chebyshevDistance({ x: tx, z: tz }, a) <= 1,
+        );
+        if (clumpedOnFragile) {
+          score -= 9;
+        }
+      }
     }
 
     for (let dz = -1; dz <= 1; dz++) {
@@ -4588,7 +5869,7 @@ function findBestMoveDestination(
   const currentTileScore = scoreTile(aiUnit.x, aiUnit.z, 0);
   const inertiaThreshold = currentTileScore + (immediateAct ? 2.5 : 1.2);
 
-  let bestCoord: GridCoord | null = null;
+  let bestCoord: (GridCoord & { tacticalReason?: string }) | null = null;
   let bestScore = inertiaThreshold;
 
   for (const [key, info] of reachable.entries()) {
@@ -4597,6 +5878,45 @@ function findBestMoveDestination(
     if (s > bestScore) {
       bestScore = s;
       bestCoord = { x: xs, z: zs };
+    }
+  }
+
+  // Attach concise squad tactical reason on notable team-coordinated maneuvers (Blue heroes only)
+  if (bestCoord && pCtx?.team && !taunter) {
+    const team = pCtx.team;
+    const bx = bestCoord.x;
+    const bz = bestCoord.z;
+    const simAtBest = { ...aiUnit, x: bx, z: bz };
+
+    const coFlankedEnemy = isMelee
+      ? enemies.find(
+          (e) =>
+            gridDistance(simAtBest, e) <= 1 &&
+            team.engagedByTeammateIds.has(e.id) &&
+            isFlankingTarget(simAtBest, e, state.units) &&
+            !(gridDistance(aiUnit, e) <= 1 && isFlankingTarget(aiUnit, e, state.units)),
+        )
+      : undefined;
+
+    if (coFlankedEnemy) {
+      bestCoord.tacticalReason = `Posicionando para flanqueio conjunto contra ${coFlankedEnemy.name}`;
+    } else if (
+      isMelee &&
+      team.endangeredAllies.length > 0 &&
+      team.endangeredAllies[0].urgency >= 34 &&
+      gridDistance(simAtBest, team.endangeredAllies[0].ally) <= 2 &&
+      gridDistance(aiUnit, team.endangeredAllies[0].ally) > 2
+    ) {
+      bestCoord.tacticalReason = `Interpondo-se para proteger ${team.endangeredAllies[0].ally.name} em risco`;
+    } else if (
+      aiUnit.hp / Math.max(1, aiUnit.maxHp) <= 0.55 &&
+      team.healerAllies.length > 0
+    ) {
+      const curH = team.healerAllies.reduce((m, h) => Math.min(m, gridDistance(aiUnit, h)), Infinity);
+      const nextH = team.healerAllies.reduce((m, h) => Math.min(m, gridDistance(simAtBest, h)), Infinity);
+      if (nextH <= 4 && curH > 4) {
+        bestCoord.tacticalReason = 'Reagrupando ao alcance do suporte aliado';
+      }
     }
   }
 

@@ -3,6 +3,7 @@ import { BarChart3, Shield, Skull, Swords } from 'lucide-react';
 import { PROFESSION_DEFINITIONS } from '../game/professions';
 import { RACE_DEFINITIONS } from '../game/races';
 import { MatchStats, UnitCombatSummary } from '../game/types';
+import { UnitAvatarFrame } from './SpriteVisuals';
 
 interface PartySummaryPanelProps {
   stats?: MatchStats | null;
@@ -50,11 +51,11 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
   );
 
   return (
-    <div className="rounded-xl border border-[#3a2b1d] bg-[#16110d] p-4 space-y-3">
+    <div className="ro-subpanel rounded-xl p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <BarChart3 className="w-4 h-4 text-amber-300 shrink-0" />
-          <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300/95">
+          <BarChart3 className="w-4 h-4 text-[#f4cc6c] shrink-0" />
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#f4cc6c]">
             {showEnemies ? 'Resumo dos Adversários' : 'Resumo de Combate da Party'}
           </h3>
         </div>
@@ -66,8 +67,8 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
               onClick={() => setShowEnemies(false)}
               className={`rounded border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                 !showEnemies
-                  ? 'border-sky-400/70 bg-sky-950/50 text-sky-200'
-                  : 'border-[#3a2b1d] bg-[#120e0b] text-[#9f917c] hover:text-[#e7ded0]'
+                  ? 'border-sky-400/80 bg-[#1a3461] text-sky-200'
+                  : 'border-[#2b446e] bg-[#112038] text-[#90abd1] hover:text-[#eef4ff]'
               }`}
             >
               Party ({blueSummaries.length})
@@ -77,8 +78,8 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
               onClick={() => setShowEnemies(true)}
               className={`rounded border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                 showEnemies
-                  ? 'border-rose-400/70 bg-rose-950/50 text-rose-200'
-                  : 'border-[#3a2b1d] bg-[#120e0b] text-[#9f917c] hover:text-[#e7ded0]'
+                  ? 'border-rose-400/80 bg-[#3a1829] text-rose-200'
+                  : 'border-[#2b446e] bg-[#112038] text-[#90abd1] hover:text-[#eef4ff]'
               }`}
             >
               Inimigos ({redSummaries.length})
@@ -90,11 +91,11 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
       <div className="overflow-x-auto tactical-scroll">
         <table className="w-full text-left border-collapse text-xs">
           <thead>
-            <tr className="border-b border-[#34261a] text-[10px] uppercase tracking-wider text-[#9f917c]">
+            <tr className="border-b border-[#2b446e] text-[10px] uppercase tracking-wider text-[#8ca6cf]">
               <th className="py-2 pr-3 font-semibold">Unidade</th>
               <th className="py-2 px-2 text-right font-semibold whitespace-nowrap">
                 <span className="inline-flex items-center gap-1">
-                  <Swords className="w-3 h-3 text-amber-300" />
+                  <Swords className="w-3 h-3 text-[#f4cc6c]" />
                   Dano
                 </span>
               </th>
@@ -111,7 +112,7 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
               <th className="py-2 pl-2 text-right font-semibold whitespace-nowrap">Abates / Esq</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#291e14]">
+          <tbody className="divide-y divide-[#1e3254]">
             {visibleRows.map((row) => {
               const prof = row.profession;
               const roleText = prof && PROFESSION_DEFINITIONS[prof]
@@ -120,24 +121,32 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
               return (
                 <tr
                   key={row.unitId}
-                  className={row.alive ? 'hover:bg-[#1e1712]' : 'bg-rose-950/15 text-[#b7ab98]'}
+                  className={row.alive ? 'hover:bg-[#192c4e]' : 'bg-rose-950/20 text-[#9eb6db]'}
                 >
                   <td className="py-2 pr-3">
-                    <div className="flex items-center gap-2 min-w-[140px]">
+                    <div className="flex items-center gap-2 min-w-[155px]">
+                      <UnitAvatarFrame
+                        isMonster={Boolean(row.monsterSubclass)}
+                        profession={row.profession}
+                        monsterSubclass={row.monsterSubclass}
+                        team={row.team}
+                        size="xs"
+                        name={row.name}
+                      />
                       {!row.alive && (
                         <Skull className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                       )}
                       <div className="min-w-0">
-                        <div className="font-bold text-[#f4efe6] truncate">
+                        <div className="font-bold text-[#f4f7ff] truncate">
                           {row.name}
                         </div>
-                        <div className="text-[10px] text-[#9f917c] truncate">
+                        <div className="text-[10px] text-[#8ca6cf] truncate">
                           {roleText} · {row.alive ? 'Em pé' : 'Abatido'}
                         </div>
                       </div>
                     </div>
                   </td>
-                  <td className="py-2 px-2 text-right font-mono font-bold text-amber-300 tabular-nums whitespace-nowrap">
+                  <td className="py-2 px-2 text-right font-mono font-bold text-[#f4cc6c] tabular-nums whitespace-nowrap">
                     {row.damageDealt}
                   </td>
                   <td className="py-2 px-2 text-right font-mono font-semibold text-rose-300 tabular-nums whitespace-nowrap">
@@ -145,25 +154,25 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                     <span className="text-emerald-400 font-semibold">{row.healingDone}</span>
-                    <span className="text-[#6f614e]"> / </span>
+                    <span className="text-[#4a6a9b]"> / </span>
                     <span className="text-emerald-200">{row.healingReceived}</span>
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
                     <span className="text-sky-300 font-semibold">{row.physicalMitigated}</span>
-                    <span className="text-[#6f614e]"> / </span>
+                    <span className="text-[#4a6a9b]"> / </span>
                     <span className="text-violet-300 font-semibold">{row.magicMitigated}</span>
                   </td>
                   <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                    <span className="text-amber-300 font-semibold">{row.buffsApplied ?? 0}</span>
-                    <span className="text-[#6f614e]"> / </span>
+                    <span className="text-[#f4cc6c] font-semibold">{row.buffsApplied ?? 0}</span>
+                    <span className="text-[#4a6a9b]"> / </span>
                     <span className="text-fuchsia-300 font-semibold">{row.debuffsApplied ?? 0}</span>
                   </td>
-                  <td className="py-2 px-2 text-right font-mono text-indigo-300 tabular-nums whitespace-nowrap">
+                  <td className="py-2 px-2 text-right font-mono text-sky-300 tabular-nums whitespace-nowrap">
                     {row.pmSpent}
                   </td>
                   <td className="py-2 pl-2 text-right font-mono tabular-nums whitespace-nowrap">
                     <span className="text-amber-200 font-semibold">{row.kills}</span>
-                    <span className="text-[#6f614e]"> / </span>
+                    <span className="text-[#4a6a9b]"> / </span>
                     <span className="text-teal-300">{row.dodges}</span>
                   </td>
                 </tr>
@@ -172,8 +181,8 @@ export const PartySummaryPanel: React.FC<PartySummaryPanelProps> = ({ stats }) =
           </tbody>
           {visibleRows.length > 1 && (
             <tfoot>
-              <tr className="border-t border-[#3f2f20] bg-[#1b1510] font-mono text-[11px] font-bold tabular-nums">
-                <td className="py-2 pr-3 font-sans text-[#d6cbb8]">Total</td>
+              <tr className="border-t border-[#2b446e] bg-[#142542] font-mono text-[11px] font-bold tabular-nums">
+                <td className="py-2 pr-3 font-sans text-[#cfe0f8]">Total</td>
                 <td className="py-2 px-2 text-right text-amber-300">{totals.damageDealt}</td>
                 <td className="py-2 px-2 text-right text-rose-300">{totals.hpLost}</td>
                 <td className="py-2 px-2 text-right">

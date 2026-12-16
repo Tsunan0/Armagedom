@@ -57,8 +57,8 @@ export const QUICK_BATTLE_BIOME_OPTIONS: QuickBattleBiomeOption[] = [
     id: 'prontera_sewers',
     name: 'Esgotos de Prontera',
     group: 'Ato 0 — Prontera',
-    shortDesc: 'Corredor úmido com valas d’água e pontes',
-    densityLabel: '~20%',
+    shortDesc: 'Galerias ramificadas, saletas, canais d’água e pontes',
+    densityLabel: 'Salas & Canais',
     accentHex: '#0d9488',
   },
   {
@@ -105,8 +105,8 @@ export const QUICK_BATTLE_BIOME_OPTIONS: QuickBattleBiomeOption[] = [
     id: 'payon_temple',
     name: 'Templo de Payon',
     group: 'Ato 1 — Payon',
-    shortDesc: 'Salão esculpido, sarcófagos, urnas e altar',
-    densityLabel: '20–25%',
+    shortDesc: 'Nave, capelas laterais, claustros entalhados e altar',
+    densityLabel: 'Salas & Alas',
     accentHex: '#dc2626',
   },
 ];
@@ -314,6 +314,199 @@ export function generateThematicArenaGrid(
     return placed;
   };
 
+  const placeStructuralWall = (
+    x: number,
+    z: number,
+    variant: 'sewer_wall' | 'temple_wall',
+    allowMargins = false,
+  ): boolean => {
+    if (!isFree(x, z, allowMargins)) return false;
+    const tile = grid[z][x];
+    tile.obstacle = 'wall';
+    tile.propVariant = variant;
+    tile.rotation = 0;
+    return true;
+  };
+
+  const placeWallLine = (
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    variant: 'sewer_wall' | 'temple_wall',
+    openings?: Set<string>,
+  ): void => {
+    const dx = Math.sign(x1 - x0);
+    const dz = Math.sign(z1 - z0);
+    const steps = Math.max(Math.abs(x1 - x0), Math.abs(z1 - z0));
+    for (let i = 0; i <= steps; i++) {
+      const tx = x0 + dx * i;
+      const tz = z0 + dz * i;
+      if (openings?.has(`${tx},${tz}`)) continue;
+      placeStructuralWall(tx, tz, variant, false);
+    }
+  };
+
+  const markFlankRegion = (
+    xMin: number,
+    xMax: number,
+    zMin: number,
+    zMax: number,
+  ): void => {
+    const safeMinX = Math.max(3, Math.floor(width * 0.34), xMin);
+    const safeMaxX = Math.min(width - 2, xMax);
+    const safeMinZ = Math.max(0, zMin);
+    const safeMaxZ = Math.min(height - 1, zMax);
+    for (let z = safeMinZ; z <= safeMaxZ; z++) {
+      for (let x = safeMinX; x <= safeMaxX; x++) {
+        const t = grid[z]?.[x];
+        if (t && t.obstacle === 'floor' && !t.isBridge && !reserved.has(`${x},${z}`)) {
+          t.isFlankSpawn = true;
+        }
+      }
+    }
+  };
+
+  const isAdjacentToArchitectureOrEdge = (x: number, z: number): boolean => {
+    if (z === 0 || z === height - 1) return true;
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (const [dx, dz] of dirs) {
+      const nx = x + dx;
+      const nz = z + dz;
+      if (!inBounds(nx, nz)) return true;
+      const obs = grid[nz][nx].obstacle;
+      if (obs === 'wall' || obs === 'pillar' || obs === 'water_canal') return true;
+    }
+    return false;
+  };
+
+  const ensureAllWalkableRoomsConnected = (): void => {
+    // Find a walkable anchor on the player spawn edge
+    let start: GridCoord | null = null;
+    for (let x = 0; x <= 2 && !start; x++) {
+      for (let z = 0; z < height; z++) {
+        if (grid[z][x].obstacle === 'floor') {
+          start = { x, z };
+          break;
+        }
+      }
+    }
+    if (!start) return;
+
+    const orthDirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+
+    for (let pass = 0; pass < 24; pass++) {
+      const visited = new Set<string>();
+      const queue: GridCoord[] = [start];
+      visited.add(`${start.x},${start.z}`);
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const [dx, dz] of orthDirs) {
+          const nx = cur.x + dx;
+          const nz = cur.z + dz;
+          if (!inBounds(nx, nz)) continue;
+          const key = `${nx},${nz}`;
+          if (visited.has(key)) continue;
+          if (grid[nz][nx].obstacle !== 'floor') continue;
+          visited.add(key);
+          queue.push({ x: nx, z: nz });
+        }
+      }
+
+      // Check if any walkable floor tile is disconnected from the main reachable component
+      let isolated: GridCoord | null = null;
+      for (let z = 0; z < height && !isolated; z++) {
+        for (let x = 0; x < width; x++) {
+          if (grid[z][x].obstacle === 'floor' && !visited.has(`${x},${z}`)) {
+            isolated = { x, z };
+            break;
+          }
+        }
+      }
+      if (!isolated) break;
+
+      // Carve a breach in a wall tile bordering both the reachable set and the isolated component
+      const isoVisited = new Set<string>();
+      const isoQ: GridCoord[] = [isolated];
+      isoVisited.add(`${isolated.x},${isolated.z}`);
+      while (isoQ.length > 0) {
+        const cur = isoQ.shift()!;
+        for (const [dx, dz] of orthDirs) {
+          const nx = cur.x + dx;
+          const nz = cur.z + dz;
+          if (!inBounds(nx, nz)) continue;
+          const key = `${nx},${nz}`;
+          if (isoVisited.has(key) || grid[nz][nx].obstacle !== 'floor') continue;
+          isoVisited.add(key);
+          isoQ.push({ x: nx, z: nz });
+        }
+      }
+
+      let carved = false;
+      for (let z = 0; z < height && !carved; z++) {
+        for (let x = 1; x < width - 1 && !carved; x++) {
+          const t = grid[z][x];
+          if (t.obstacle !== 'wall' && t.obstacle !== 'pillar') continue;
+          let touchesMain = false;
+          let touchesIso = false;
+          for (const [dx, dz] of orthDirs) {
+            const k = `${x + dx},${z + dz}`;
+            if (visited.has(k)) touchesMain = true;
+            if (isoVisited.has(k)) touchesIso = true;
+          }
+          if (touchesMain && touchesIso) {
+            t.obstacle = 'floor';
+            t.propVariant = undefined;
+            t.obstacleHp = undefined;
+            t.maxObstacleHp = undefined;
+            carved = true;
+          }
+        }
+      }
+
+      // Fallback: if separated by a water canal without bridge, convert one canal tile into a bridge
+      if (!carved) {
+        for (let z = 0; z < height && !carved; z++) {
+          for (let x = 1; x < width - 1 && !carved; x++) {
+            const t = grid[z][x];
+            if (t.obstacle !== 'water_canal') continue;
+            let touchesMain = false;
+            let touchesIso = false;
+            for (const [dx, dz] of orthDirs) {
+              const k = `${x + dx},${z + dz}`;
+              if (visited.has(k)) touchesMain = true;
+              if (isoVisited.has(k)) touchesIso = true;
+            }
+            if (touchesMain && touchesIso) {
+              const horizontalBridge =
+                inBounds(x, z - 1) &&
+                inBounds(x, z + 1) &&
+                (visited.has(`${x},${z - 1}`) || isoVisited.has(`${x},${z - 1}`)) &&
+                (visited.has(`${x},${z + 1}`) || isoVisited.has(`${x},${z + 1}`));
+              t.obstacle = 'floor';
+              t.isBridge = true;
+              t.propVariant = undefined;
+              t.rotation = horizontalBridge ? Math.PI / 2 : 0;
+              carved = true;
+            }
+          }
+        }
+      }
+
+      if (!carved) break;
+    }
+  };
+
   const midX = Math.floor(width / 2);
   const midZ = Math.floor(height / 2);
 
@@ -413,14 +606,17 @@ export function generateThematicArenaGrid(
   // 2. MATA FECHADA E ENCOSTAS (20%–25% density, thick 1x1 & 2x2 trees, logs, rocky outcrops)
   // ───────────────────────────────────────────────────────────────────────────
   else if (biome === 'prontera_woods') {
+    const isSabotageMap = options?.contractTheme === 'sabotage';
     // Rocky outcrop elevated platforms (corners or off-center)
     placeElevPatch(Math.max(2, Math.floor(width * 0.25)), 1, 3, 2, 1);
     placeElevPatch(Math.min(width - 5, Math.floor(width * 0.62)), Math.max(2, height - 3), 3, 2, 1);
 
-    const targetObs = Math.max(14, Math.round(totalTiles * (0.205 + rng() * 0.045)));
+    const targetObs = isSabotageMap
+      ? Math.max(7, Math.round(totalTiles * (0.105 + rng() * 0.025)))
+      : Math.max(14, Math.round(totalTiles * (0.205 + rng() * 0.045)));
 
-    // 1 to 2 massive 2x2 thick ancient trees (blocks LoS completely)
-    const bigTrees = totalTiles >= 110 ? 2 : 1;
+    // 1 to 2 massive 2x2 thick ancient trees (capped at 1 on Sabotage for fluid movement)
+    const bigTrees = isSabotageMap ? 1 : totalTiles >= 110 ? 2 : 1;
     let bigPlaced = 0;
     for (let attempt = 0; attempt < 30 && bigPlaced < bigTrees; attempt++) {
       const tx = 3 + Math.floor(rng() * Math.max(1, width - 7));
@@ -439,13 +635,15 @@ export function generateThematicArenaGrid(
       }
     }
 
-    // Fallen logs & exposed roots in lines of 2–3 tiles
-    const logLines = Math.max(2, Math.floor(targetObs / 7));
+    // Fallen logs & exposed roots in lines of 2–3 tiles (sparser on Sabotage)
+    const logLines = isSabotageMap
+      ? Math.max(1, Math.floor(targetObs / 9))
+      : Math.max(2, Math.floor(targetObs / 7));
     for (let l = 0; l < logLines && obstacleCount < targetObs; l++) {
       const lx = 2 + Math.floor(rng() * Math.max(1, width - 5));
       const lz = 1 + Math.floor(rng() * Math.max(1, height - 2));
       const horiz = rng() < 0.55;
-      const len = rng() < 0.5 ? 2 : 3;
+      const len = isSabotageMap ? 2 : rng() < 0.5 ? 2 : 3;
       placeLineHalfCover(lx, lz, len, horiz, 'crate', 'fallen_log', 24);
     }
 
@@ -468,90 +666,311 @@ export function generateThematicArenaGrid(
   }
 
   // ───────────────────────────────────────────────────────────────────────────
-  // 3. ESGOTOS DE PRONTERA (~20% density, elongated corridor, water canals + 2-3 tile bridges)
+  // 3. ESGOTOS DE PRONTERA — 3 Architectural Blueprints (Alas Laterais, Galeria em T,
+  //    Câmara Dupla) + Water Canals & Bridges + Cut-Away Masonry Walls + -30% Clutter Props
   // ───────────────────────────────────────────────────────────────────────────
   else if (biome === 'prontera_sewers') {
-    // Carve a continuous sewer water canal across the central band (vertical cut splitting left/right)
-    // linked by 2 narrow stone/wood bridges (2–3 tiles wide) so ground units funnel across bridges
-    // while flying & amphibious units (Sapo de Rodda / Sapo de Thara) cross freely!
-    const canalX1 = midX;
-    const canalCols = width >= 14 ? [canalX1 - 1, canalX1] : [canalX1];
+    // Pick one of the 3 distinct sewer layouts deterministically from the room seed
+    const layoutRoll = Math.floor(rng() * 3) as 0 | 1 | 2;
+    const bridgeAccessCoords = new Set<string>();
 
-    // Choose 2 bridge spans (each 2 tiles wide; 1 bridge of 3 tiles if height is very tight)
-    const bridgeRows = new Set<number>();
-    if (height <= 8) {
-      const bStart = Math.max(1, midZ - 1);
-      bridgeRows.add(bStart);
-      bridgeRows.add(bStart + 1);
-      bridgeRows.add(Math.min(height - 2, bStart + 2));
-    } else {
-      const topB = Math.max(1, Math.floor(height * 0.25));
-      const botB = Math.min(height - 3, Math.floor(height * 0.68));
-      bridgeRows.add(topB);
-      bridgeRows.add(topB + 1);
-      bridgeRows.add(botB);
-      bridgeRows.add(botB + 1);
-    }
+    const placeCanal = (x: number, z: number, rot = 0): void => {
+      if (!inBounds(x, z) || isSpawnMargin(x) || reserved.has(`${x},${z}`)) return;
+      grid[z][x].obstacle = 'water_canal';
+      grid[z][x].propVariant = undefined;
+      grid[z][x].isBridge = false;
+      grid[z][x].rotation = rot;
+    };
 
-    for (let z = 0; z < height; z++) {
-      for (const cx of canalCols) {
-        if (!inBounds(cx, z) || reserved.has(`${cx},${z}`)) continue;
-        if (bridgeRows.has(z)) {
-          grid[z][cx].obstacle = 'floor';
-          grid[z][cx].isBridge = true;
-        } else {
-          grid[z][cx].obstacle = 'water_canal';
-          grid[z][cx].rotation = 0;
+    const placeBridge = (x: number, z: number, rot = 0): void => {
+      if (!inBounds(x, z) || reserved.has(`${x},${z}`)) return;
+      grid[z][x].obstacle = 'floor';
+      grid[z][x].propVariant = undefined;
+      grid[z][x].isBridge = true;
+      grid[z][x].rotation = rot;
+      // Protect immediate bridge entrances from being blocked by walls or crates
+      if (rot === 0) {
+        bridgeAccessCoords.add(`${x - 1},${z}`);
+        bridgeAccessCoords.add(`${x + 1},${z}`);
+      } else {
+        bridgeAccessCoords.add(`${x},${z - 1}`);
+        bridgeAccessCoords.add(`${x},${z + 1}`);
+      }
+    };
+
+    if (layoutRoll === 0) {
+      // ── PLANTA 1: ALAS LATERAIS (Central Corridor + North/South Flanking Chambers) ──
+      const canalCols = width >= 15 ? [midX - 1, midX] : [midX];
+      const mainBridgeRows = new Set<number>([Math.max(1, midZ - 1), midZ]);
+      const flankBridgeNorth = rng() < 0.5;
+      const flankBridgeRow = flankBridgeNorth ? 0 : height - 1;
+      const flankBridgeRows = new Set<number>([
+        flankBridgeRow,
+        flankBridgeNorth ? 1 : height - 2,
+      ]);
+
+      for (let z = 0; z < height; z++) {
+        for (const cx of canalCols) {
+          if (mainBridgeRows.has(z) || (height >= 9 && flankBridgeRows.has(z))) {
+            placeBridge(cx, z, 0);
+          } else {
+            placeCanal(cx, z, 0);
+          }
         }
       }
-    }
 
-    const targetObs = Math.max(10, Math.round(totalTiles * 0.19));
+      // Build horizontal cut-away walls defining North & South side rooms (saletas)
+      const northWallZ = height >= 11 ? 3 : 2;
+      const southWallZ = height >= 11 ? height - 4 : height - 3;
+      const leftEnd = canalCols[0] - 1;
+      const rightStart = canalCols[canalCols.length - 1] + 1;
 
-    // Damp masonry pillars lined up symmetrically along the gallery banks
-    const leftBankX = Math.max(2, canalCols[0] - 2);
-    const rightBankX = Math.min(width - 3, canalCols[canalCols.length - 1] + 2);
-    const pillarZSpots = [1, height - 2];
-    if (height >= 10) pillarZSpots.push(midZ);
+      if (southWallZ - northWallZ >= 3) {
+        const openings = new Set<string>(bridgeAccessCoords);
+        // 2-tile doorway into West-North & West-South wings
+        const westDoorX = Math.max(2, Math.floor((2 + leftEnd) / 2));
+        openings.add(`${westDoorX},${northWallZ}`);
+        openings.add(`${Math.min(leftEnd, westDoorX + 1)},${northWallZ}`);
+        openings.add(`${westDoorX},${southWallZ}`);
+        openings.add(`${Math.min(leftEnd, westDoorX + 1)},${southWallZ}`);
 
-    for (const pz of pillarZSpots) {
-      if (obstacleCount < targetObs && rng() < 0.78) {
-        placeFullCover(leftBankX, pz, 'sewer_pillar', 0);
+        // 2-tile doorway into East-North & East-South wings
+        const eastDoorX = Math.min(width - 3, Math.max(rightStart, Math.floor((rightStart + width - 3) / 2)));
+        openings.add(`${eastDoorX},${northWallZ}`);
+        openings.add(`${Math.min(width - 3, eastDoorX + 1)},${northWallZ}`);
+        openings.add(`${eastDoorX},${southWallZ}`);
+        openings.add(`${Math.min(width - 3, eastDoorX + 1)},${southWallZ}`);
+
+        placeWallLine(2, northWallZ, leftEnd, northWallZ, 'sewer_wall', openings);
+        placeWallLine(rightStart, northWallZ, width - 3, northWallZ, 'sewer_wall', openings);
+        placeWallLine(2, southWallZ, leftEnd, southWallZ, 'sewer_wall', openings);
+        placeWallLine(rightStart, southWallZ, width - 3, southWallZ, 'sewer_wall', openings);
+
+        // Short side corner pilasters anchoring the chamber entries
+        if (leftEnd - 2 >= 4) {
+          placeStructuralWall(2, northWallZ - 1, 'sewer_wall');
+          placeStructuralWall(2, southWallZ + 1, 'sewer_wall');
+        }
+
+        // Tag East-side North & South side chambers for enemy flankers
+        markFlankRegion(rightStart, width - 2, 0, northWallZ - 1);
+        markFlankRegion(rightStart, width - 2, southWallZ + 1, height - 1);
+      } else {
+        // Compact sewer height (7–8): staggered L-alcoves on North & South
+        const alcW = Math.max(2, Math.floor((leftEnd - 2) * 0.6));
+        placeWallLine(3, 1, Math.min(leftEnd - 1, 3 + alcW), 1, 'sewer_wall', bridgeAccessCoords);
+        placeWallLine(rightStart + 1, height - 2, Math.min(width - 3, rightStart + 1 + alcW), height - 2, 'sewer_wall', bridgeAccessCoords);
+        markFlankRegion(rightStart, width - 2, 0, 1);
+        markFlankRegion(rightStart, width - 2, height - 2, height - 1);
       }
-      if (obstacleCount < targetObs && rng() < 0.78) {
-        placeFullCover(rightBankX, pz, 'sewer_pillar', 0);
+
+      // Framing masonry pillars near the main bridge banks
+      const leftBankX = Math.max(2, canalCols[0] - 2);
+      const rightBankX = Math.min(width - 3, canalCols[canalCols.length - 1] + 2);
+      if (height >= 9) {
+        placeFullCover(leftBankX, Math.max(1, midZ - 2), 'sewer_pillar', 0);
+        placeFullCover(rightBankX, Math.min(height - 2, midZ + 1), 'sewer_pillar', 0);
+      }
+    } else if (layoutRoll === 1) {
+      // ── PLANTA 2: GALERIA EM T (Branching T-Canal + Side Wing & Sluice Passage) ──
+      const canalX = midX;
+      const branchEast = rng() < 0.55;
+      const branchZ = midZ;
+      const topMainBridge = Math.max(1, Math.floor(height * 0.22));
+      const botMainBridge = Math.min(height - 3, Math.floor(height * 0.72));
+
+      // Vertical canal trunk with 2 bridges (2 tiles wide each)
+      for (let z = 0; z < height; z++) {
+        const isTopB = z === topMainBridge || z === topMainBridge + 1;
+        const isBotB = z === botMainBridge || z === botMainBridge + 1;
+        if (isTopB || isBotB) {
+          placeBridge(canalX, z, 0);
+        } else {
+          placeCanal(canalX, z, 0);
+        }
+      }
+
+      // Horizontal T-branch water channel with a 2-tile N-S bridge crossing it
+      const branchStartX = branchEast ? canalX + 1 : 3;
+      const branchEndX = branchEast ? width - 4 : canalX - 1;
+      const branchBridgeX = Math.floor((branchStartX + branchEndX) / 2);
+      for (let x = branchStartX; x <= branchEndX; x++) {
+        if (x === branchBridgeX || x === branchBridgeX + 1) {
+          placeBridge(x, branchZ, Math.PI / 2);
+        } else {
+          placeCanal(x, branchZ, Math.PI / 2);
+        }
+      }
+
+      // Structural cut-away masonry walls guiding the T-gallery corridors & side chamber
+      const openings = new Set<string>(bridgeAccessCoords);
+      // Create a walled flanking room on the side opposite the branch or flanking the T-arms
+      if (height >= 8) {
+        const guideWallZ = topMainBridge + 2;
+        if (guideWallZ < branchZ - 1) {
+          const wStart = branchEast ? 2 : canalX + 1;
+          const wEnd = branchEast ? canalX - 1 : width - 3;
+          const doorX = Math.floor((wStart + wEnd) / 2);
+          openings.add(`${doorX},${guideWallZ}`);
+          openings.add(`${Math.min(wEnd, doorX + 1)},${guideWallZ}`);
+          placeWallLine(wStart, guideWallZ, wEnd, guideWallZ, 'sewer_wall', openings);
+        }
+
+        // Partition wall creating a flanking sluice chamber on the East side
+        const chamberWallX = Math.min(width - 4, canalX + 3);
+        if (chamberWallX > canalX + 1 && chamberWallX < width - 2) {
+          const doorTopZ = Math.max(1, topMainBridge);
+          const doorBotZ = Math.min(height - 2, botMainBridge);
+          openings.add(`${chamberWallX},${doorTopZ}`);
+          openings.add(`${chamberWallX},${Math.min(height - 1, doorTopZ + 1)}`);
+          openings.add(`${chamberWallX},${doorBotZ}`);
+          openings.add(`${chamberWallX},${Math.min(height - 1, doorBotZ + 1)}`);
+          openings.add(`${chamberWallX},${branchZ}`);
+          placeWallLine(chamberWallX, 1, chamberWallX, height - 2, 'sewer_wall', openings);
+          markFlankRegion(chamberWallX + 1, width - 2, 0, branchZ - 1);
+          markFlankRegion(chamberWallX + 1, width - 2, branchZ + 1, height - 1);
+        } else {
+          markFlankRegion(canalX + 1, width - 2, 0, Math.max(1, branchZ - 1));
+          markFlankRegion(canalX + 1, width - 2, Math.min(height - 2, branchZ + 1), height - 1);
+        }
+      }
+
+      // Single guiding pillar near the T-junction elbow
+      placeFullCover(
+        branchEast ? Math.max(2, canalX - 2) : Math.min(width - 3, canalX + 2),
+        branchZ,
+        'sewer_pillar',
+        0,
+      );
+    } else {
+      // ── PLANTA 3: CÂMARA DUPLA (Two Interconnected Chambers Divided by Partition Walls & Canal) ──
+      const canalCols = width >= 15 ? [midX - 1, midX] : [midX];
+      const topB = Math.max(1, Math.floor(height * 0.24));
+      const botB = Math.min(height - 3, Math.floor(height * 0.68));
+      const bridgeRows = new Set<number>(
+        height <= 8
+          ? [Math.max(1, midZ - 1), midZ, Math.min(height - 2, midZ + 1)]
+          : [topB, topB + 1, botB, botB + 1],
+      );
+
+      for (let z = 0; z < height; z++) {
+        for (const cx of canalCols) {
+          if (bridgeRows.has(z)) {
+            placeBridge(cx, z, 0);
+          } else {
+            placeCanal(cx, z, 0);
+          }
+        }
+      }
+
+      // Twin vertical masonry chamber walls flanking the central canal gallery
+      const westWallX = Math.max(3, canalCols[0] - 2);
+      const eastWallX = Math.min(width - 4, canalCols[canalCols.length - 1] + 2);
+      const openings = new Set<string>(bridgeAccessCoords);
+
+      // Carve wide 2-tile vaulted breaches aligned with the bridges & central hall
+      for (const bz of bridgeRows) {
+        openings.add(`${westWallX},${bz}`);
+        openings.add(`${eastWallX},${bz}`);
+      }
+      if (height >= 10) {
+        // Also open the very center so heroes can duel across the central gallery
+        openings.add(`${westWallX},${midZ}`);
+        openings.add(`${eastWallX},${midZ}`);
+      }
+
+      if (westWallX < canalCols[0] - 1) {
+        placeWallLine(westWallX, 0, westWallX, height - 1, 'sewer_wall', openings);
+      }
+      if (eastWallX > canalCols[canalCols.length - 1] + 1) {
+        placeWallLine(eastWallX, 0, eastWallX, height - 1, 'sewer_wall', openings);
+      }
+
+      // Corner alcove stubs inside the East chamber for ambush flankers
+      if (height >= 9 && width - 2 - eastWallX >= 3) {
+        const alcX = Math.min(width - 3, eastWallX + 2);
+        placeStructuralWall(alcX, 2, 'sewer_wall');
+        placeStructuralWall(alcX, height - 3, 'sewer_wall');
+      }
+
+      // Mark the East chamber's North & South wings + central bank alcoves for flankers
+      markFlankRegion(eastWallX + 1, width - 2, 0, Math.max(1, topB + 1));
+      markFlankRegion(eastWallX + 1, width - 2, Math.min(height - 2, botB), height - 1);
+      if (eastWallX - 1 > canalCols[canalCols.length - 1]) {
+        markFlankRegion(eastWallX - 1, eastWallX - 1, 0, height - 1);
       }
     }
 
-    // Iron grates / rubble along top and bottom tunnel walls
-    for (let x = 2; x < width - 2 && obstacleCount < targetObs; x += 3) {
-      if (canalCols.includes(x)) continue;
-      if (rng() < 0.55) placeHalfCover(x, 0, 'hay_bale', 'iron_grate', 22, 0);
-      if (rng() < 0.55) placeHalfCover(x, height - 1, 'hay_bale', 'iron_grate', 22, Math.PI);
+    // Ensure every single chamber and flanking branch is 100% reachable
+    ensureAllWalkableRoomsConnected();
+
+    // Non-structural clutter props reduced by 30% vs previous open-hall density (~10.5% of grid max),
+    // and further halved (~5.2%) on Sabotage missions to guarantee smooth, unobstructed movement.
+    const isSabotageMap = options?.contractTheme === 'sabotage';
+    const clutterBudget = isSabotageMap
+      ? Math.max(2, Math.round(totalTiles * 0.052))
+      : Math.max(4, Math.round(totalTiles * 0.105));
+    let clutterPlaced = 0;
+
+    // Sparse iron grates tucked along top/bottom perimeter walls (max 2–3, or 1 on Sabotage)
+    const maxGrates = isSabotageMap ? 1 : Math.max(2, Math.floor(clutterBudget * 0.25));
+    let gratesPlaced = 0;
+    for (let x = 2; x < width - 2 && gratesPlaced < maxGrates && clutterPlaced < clutterBudget; x += 4) {
+      if (rng() < 0.45 && !bridgeAccessCoords.has(`${x},0`) && placeHalfCover(x, 0, 'hay_bale', 'iron_grate', 22, 0)) {
+        gratesPlaced++;
+        clutterPlaced++;
+      }
+      if (
+        gratesPlaced < maxGrates &&
+        clutterPlaced < clutterBudget &&
+        rng() < 0.45 &&
+        !bridgeAccessCoords.has(`${x},${height - 1}`) &&
+        placeHalfCover(x, height - 1, 'hay_bale', 'iron_grate', 22, Math.PI)
+      ) {
+        gratesPlaced++;
+        clutterPlaced++;
+      }
     }
 
-    // Rotten crates & rusted non-explosive barrels in lanes
+    // Curated rotten crates & rusted barrels placed along wall corners/sides (never blocking doorways/bridges)
     let tries = 0;
-    while (obstacleCount < targetObs && tries < targetObs * 12) {
+    while (clutterPlaced < clutterBudget && tries < clutterBudget * 18) {
       tries++;
       const x = 2 + Math.floor(rng() * Math.max(1, width - 4));
       const z = 1 + Math.floor(rng() * Math.max(1, height - 2));
       if (!isFree(x, z)) continue;
-      // Avoid blocking bridge entrances directly
-      if (
-        (x === canalCols[0] - 1 || x === canalCols[canalCols.length - 1] + 1) &&
-        bridgeRows.has(z)
-      ) {
-        continue;
-      }
+      if (bridgeAccessCoords.has(`${x},${z}`)) continue;
+      // Strongly prefer wall-hugging placement so walkways remain clear and architectural
+      if (tries < clutterBudget * 12 && !isAdjacentToArchitectureOrEdge(x, z)) continue;
+      // Avoid clogging 2-tile doorways between walls
+      const wallHoriz =
+        inBounds(x - 1, z) &&
+        inBounds(x + 1, z) &&
+        (grid[z][x - 1].obstacle === 'wall' || grid[z][x + 1].obstacle === 'wall') &&
+        inBounds(x, z - 1) &&
+        inBounds(x, z + 1) &&
+        grid[z - 1][x].obstacle === 'floor' &&
+        grid[z + 1][x].obstacle === 'floor';
+      const wallVert =
+        inBounds(x, z - 1) &&
+        inBounds(x, z + 1) &&
+        (grid[z - 1][x].obstacle === 'wall' || grid[z + 1][x].obstacle === 'wall') &&
+        inBounds(x - 1, z) &&
+        inBounds(x + 1, z) &&
+        grid[z][x - 1].obstacle === 'floor' &&
+        grid[z][x + 1].obstacle === 'floor';
+      if (wallHoriz || wallVert) continue;
+
       const roll = rng();
-      if (roll < 0.45) {
-        placeHalfCover(x, z, 'crate', 'rotten_crate', 16, Math.floor(rng() * 4) * (Math.PI / 2));
-      } else if (roll < 0.8) {
-        placeHalfCover(x, z, 'barrel', 'rusted_barrel', 18, rng() * Math.PI * 2);
+      let placed = false;
+      if (roll < 0.48) {
+        placed = placeHalfCover(x, z, 'crate', 'rotten_crate', 16, Math.floor(rng() * 4) * (Math.PI / 2));
+      } else if (roll < 0.85) {
+        placed = placeHalfCover(x, z, 'barrel', 'rusted_barrel', 18, rng() * Math.PI * 2);
       } else {
-        placeHalfCover(x, z, 'hay_bale', 'iron_grate', 22, Math.floor(rng() * 2) * (Math.PI / 2));
+        placed = placeHalfCover(x, z, 'hay_bale', 'iron_grate', 22, Math.floor(rng() * 2) * (Math.PI / 2));
       }
+      if (placed) clutterPlaced++;
     }
   }
 
@@ -704,12 +1123,13 @@ export function generateThematicArenaGrid(
     const targetObs = Math.max(12, Math.round(totalTiles * (isBossChamber ? 0.19 : 0.22)));
 
     if (isTemple) {
-      // Carved temple pillars symmetrically lining the grand crypt hall
+      // ── TEMPLO / CRIPTA DE PAYON — Architectural Nave, Side Chapels & Cloisters + -30% Clutter ──
       const colLeft = Math.max(3, Math.floor(width * 0.3));
       const colRight = Math.min(width - 4, Math.floor(width * 0.68));
       const rowTop = Math.max(1, Math.floor(height * 0.22));
       const rowBot = Math.min(height - 2, Math.floor(height * 0.78));
 
+      // Signature carved temple pillars anchoring the grand hall
       placeFullCover(colLeft, rowTop, 'temple_pillar', 0);
       placeFullCover(colLeft, rowBot, 'temple_pillar', 0);
       placeFullCover(colRight, rowTop, 'temple_pillar', 0);
@@ -718,27 +1138,129 @@ export function generateThematicArenaGrid(
       // Spectral blue & crimson braziers flanking the sanctuary approach
       placeHalfCover(colLeft - 1, Math.max(1, midZ - 2), 'barrel', 'brazier_blue', 22, 0);
       placeHalfCover(colLeft - 1, Math.min(height - 2, midZ + 2), 'barrel', 'brazier_red', 22, 0);
-      placeHalfCover(colRight + 1, Math.max(1, midZ - 2), 'barrel', 'brazier_red', 22, 0);
-      placeHalfCover(colRight + 1, Math.min(height - 2, midZ + 2), 'barrel', 'brazier_blue', 22, 0);
+      if (isBossChamber) {
+        placeHalfCover(colRight + 1, Math.max(1, midZ - 2), 'barrel', 'brazier_red', 22, 0);
+        placeHalfCover(colRight + 1, Math.min(height - 2, midZ + 2), 'barrel', 'brazier_blue', 22, 0);
+      }
 
-      // Broken sarcophagi, large ceramic urns & carved low walls
+      if (isBossChamber) {
+        // Boss Sanctuary (Flor do Luar): wide central nave & altar kept clear, framed by North/South cloister chapels
+        if (height >= 9) {
+          const chapelNorthZ = 2;
+          const chapelSouthZ = height - 3;
+          const openings = new Set<string>();
+          const doorWest = Math.max(3, Math.floor(width * 0.32));
+          const doorEast = Math.min(width - 4, Math.floor(width * 0.68));
+          for (const dx of [doorWest, doorWest + 1, doorEast, doorEast + 1]) {
+            openings.add(`${dx},${chapelNorthZ}`);
+            openings.add(`${dx},${chapelSouthZ}`);
+          }
+          placeWallLine(3, chapelNorthZ, width - 4, chapelNorthZ, 'temple_wall', openings);
+          placeWallLine(3, chapelSouthZ, width - 4, chapelSouthZ, 'temple_wall', openings);
+          markFlankRegion(midX, width - 2, 0, chapelNorthZ - 1);
+          markFlankRegion(midX, width - 2, chapelSouthZ + 1, height - 1);
+        }
+      } else {
+        const templeLayout = Math.floor(rng() * 3) as 0 | 1 | 2;
+        if (templeLayout === 0) {
+          // Layout 0: Nave Central & Capelas Laterais
+          const northZ = height >= 11 ? 3 : 2;
+          const southZ = height >= 11 ? height - 4 : height - 3;
+          if (southZ - northZ >= 3) {
+            const openings = new Set<string>();
+            const door1 = Math.max(3, Math.floor(width * 0.34));
+            const door2 = Math.min(width - 4, Math.floor(width * 0.68));
+            for (const dx of [door1, door1 + 1, door2, door2 + 1]) {
+              openings.add(`${dx},${northZ}`);
+              openings.add(`${dx},${southZ}`);
+            }
+            placeWallLine(3, northZ, width - 4, northZ, 'temple_wall', openings);
+            placeWallLine(3, southZ, width - 4, southZ, 'temple_wall', openings);
+            // Inner chapel cross-dividers creating distinct funerary rooms
+            if (width >= 13) {
+              placeStructuralWall(midX, 0, 'temple_wall');
+              placeStructuralWall(midX, height - 1, 'temple_wall');
+            }
+            markFlankRegion(midX, width - 2, 0, northZ - 1);
+            markFlankRegion(midX, width - 2, southZ + 1, height - 1);
+          }
+        } else if (templeLayout === 1) {
+          // Layout 1: Claustro em Galerias (Central Sanctum Box + Perimeter Flanking Corridors)
+          const boxL = Math.max(3, midX - 2);
+          const boxR = Math.min(width - 4, midX + 2);
+          const boxT = Math.max(2, midZ - 2);
+          const boxB = Math.min(height - 3, midZ + 2);
+          if (boxR - boxL >= 3 && boxB - boxT >= 3) {
+            const openings = new Set<string>();
+            // 2-tile portals on all 4 sides of the inner sanctum
+            for (const dz of [midZ - 1, midZ]) {
+              openings.add(`${boxL},${dz}`);
+              openings.add(`${boxR},${dz}`);
+            }
+            for (const dx of [midX - 1, midX]) {
+              openings.add(`${dx},${boxT}`);
+              openings.add(`${dx},${boxB}`);
+            }
+            placeWallLine(boxL, boxT, boxR, boxT, 'temple_wall', openings);
+            placeWallLine(boxL, boxB, boxR, boxB, 'temple_wall', openings);
+            placeWallLine(boxL, boxT, boxL, boxB, 'temple_wall', openings);
+            placeWallLine(boxR, boxT, boxR, boxB, 'temple_wall', openings);
+            markFlankRegion(boxL, width - 2, 0, boxT - 1);
+            markFlankRegion(boxL, width - 2, boxB + 1, height - 1);
+          }
+        } else {
+          // Layout 2: Cripta Compartimentada (Staggered Transverse Funerary Partitions)
+          const partWestX = Math.max(3, Math.floor(width * 0.36));
+          const partEastX = Math.min(width - 4, Math.floor(width * 0.64));
+          const openings = new Set<string>();
+          // West partition open at center + bottom; East partition open at center + top
+          for (const dz of [midZ - 1, midZ, height - 2, height - 1]) {
+            openings.add(`${partWestX},${dz}`);
+          }
+          for (const dz of [0, 1, midZ, Math.min(height - 1, midZ + 1)]) {
+            openings.add(`${partEastX},${dz}`);
+          }
+          placeWallLine(partWestX, 0, partWestX, height - 1, 'temple_wall', openings);
+          if (partEastX - partWestX >= 3) {
+            placeWallLine(partEastX, 0, partEastX, height - 1, 'temple_wall', openings);
+          }
+          markFlankRegion(partWestX + 1, partEastX - 1, 0, Math.max(1, midZ - 2));
+          markFlankRegion(partEastX + 1, width - 2, Math.min(height - 2, midZ + 2), height - 1);
+        }
+      }
+
+      ensureAllWalkableRoomsConnected();
+
+      // -30% non-structural loose props (sarcophagi, ceramic urns, moss low-walls), tucked along walls & chapels
+      const templeClutterBudget = Math.max(
+        4,
+        Math.round(totalTiles * (isBossChamber ? 0.085 : 0.105)),
+      );
+      let templeClutter = 0;
       let tries = 0;
-      while (obstacleCount < targetObs && tries < targetObs * 14) {
+      while (templeClutter < templeClutterBudget && tries < templeClutterBudget * 18) {
         tries++;
         const x = 2 + Math.floor(rng() * Math.max(1, width - 4));
         const z = 1 + Math.floor(rng() * Math.max(1, height - 2));
-        if (isBossChamber && Math.hypot(x - midX, z - midZ) < 2.2) continue;
+        if (isBossChamber && Math.hypot(x - midX, z - midZ) < 2.6) continue;
         if (!isFree(x, z)) continue;
+        if (tries < templeClutterBudget * 12 && !isAdjacentToArchitectureOrEdge(x, z)) continue;
+        // Never block a doorway gap between walls
+        const inDoorway =
+          (inBounds(x - 1, z) && grid[z][x - 1].obstacle === 'wall' && inBounds(x + 1, z) && grid[z][x + 1].obstacle === 'wall') ||
+          (inBounds(x, z - 1) && grid[z - 1][x].obstacle === 'wall' && inBounds(x, z + 1) && grid[z + 1][x].obstacle === 'wall');
+        if (inDoorway) continue;
+
         const roll = rng();
-        if (roll < 0.32) {
-          placeHalfCover(x, z, 'crate', 'sarcophagus', 26, Math.floor(rng() * 2) * (Math.PI / 2));
-        } else if (roll < 0.62) {
-          placeHalfCover(x, z, 'barrel', 'ceramic_urn', 16, rng() * Math.PI * 2);
-        } else if (roll < 0.82) {
-          placeHalfCover(x, z, 'crate', 'moss_wall', 24, Math.floor(rng() * 2) * (Math.PI / 2));
+        let placed = false;
+        if (roll < 0.36) {
+          placed = placeHalfCover(x, z, 'crate', 'sarcophagus', 26, Math.floor(rng() * 2) * (Math.PI / 2));
+        } else if (roll < 0.72) {
+          placed = placeHalfCover(x, z, 'barrel', 'ceramic_urn', 16, rng() * Math.PI * 2);
         } else {
-          placeFullCover(x, z, 'temple_pillar', 0);
+          placed = placeHalfCover(x, z, 'crate', 'moss_wall', 24, Math.floor(rng() * 2) * (Math.PI / 2));
         }
+        if (placed) templeClutter++;
       }
     } else {
       // Natural cold rock cave (A1): stalagmites (full cover), rocky low cover & blue braziers
@@ -786,24 +1308,73 @@ export function generateThematicArenaGrid(
       }
     }
   } else if (options?.contractTheme === 'sabotage') {
-    // Place cobweb/low-fence partial cover rings around opposite sabotage objective points
+    // Keep movement lanes fluid on Sabotage: thin out nearly half of loose clutter on non-adjusted biomes,
+    // clear immediate approach around the 3 objective zones, and add at most 1 light cobweb cover piece per zone.
+    if (biome !== 'prontera_woods' && biome !== 'prontera_sewers') {
+      const looseObstacles: GridCoord[] = [];
+      for (let z = 0; z < height; z++) {
+        for (let x = 0; x < width; x++) {
+          const t = grid[z][x];
+          if (
+            t.obstacle !== 'floor' &&
+            t.obstacle !== 'water_canal' &&
+            t.obstacle !== 'pit' &&
+            t.propVariant !== 'sewer_wall' &&
+            t.propVariant !== 'temple_wall' &&
+            t.propVariant !== 'sewer_pillar' &&
+            t.propVariant !== 'temple_pillar' &&
+            t.propVariant !== 'tree_2x2_origin' &&
+            t.propVariant !== 'tree_2x2_part'
+          ) {
+            looseObstacles.push({ x, z });
+          }
+        }
+      }
+      for (const pos of looseObstacles) {
+        if (rng() < 0.48) {
+          grid[pos.z][pos.x].obstacle = 'floor';
+          grid[pos.z][pos.x].propVariant = undefined;
+          grid[pos.z][pos.x].obstacleHp = undefined;
+          grid[pos.z][pos.x].maxObstacleHp = undefined;
+        }
+      }
+    }
+
     const anchors: GridCoord[] = [
       { x: Math.min(width - 3, Math.max(4, Math.floor(width * 0.72))), z: Math.max(1, Math.floor(height * 0.22)) },
       { x: Math.min(width - 3, Math.max(4, Math.floor(width * 0.8))), z: midZ },
       { x: Math.min(width - 3, Math.max(4, Math.floor(width * 0.72))), z: Math.min(height - 2, Math.floor(height * 0.78)) },
     ];
     for (const a of anchors) {
-      const ringOffsets = [
+      // Clear frontal approach & adjacent flanking tiles so melee heroes aren't bottlenecked around Eggs/Pupas
+      for (const [dx, dz] of [
+        [0, 0],
         [-1, 0],
         [0, -1],
         [0, 1],
-      ];
-      for (const [dx, dz] of ringOffsets) {
-        const tx = a.x + dx;
-        const tz = a.z + dz;
-        if (isFree(tx, tz) && rng() < 0.72) {
-          placeHalfCover(tx, tz, 'hay_bale', 'cobweb_fence', 16, rng() * Math.PI * 2);
+      ]) {
+        const cx = a.x + dx;
+        const cz = a.z + dz;
+        if (
+          inBounds(cx, cz) &&
+          grid[cz][cx].obstacle !== 'water_canal' &&
+          grid[cz][cx].propVariant !== 'sewer_wall' &&
+          grid[cz][cx].propVariant !== 'temple_wall' &&
+          grid[cz][cx].propVariant !== 'tree_2x2_origin' &&
+          grid[cz][cx].propVariant !== 'tree_2x2_part'
+        ) {
+          grid[cz][cx].obstacle = 'floor';
+          grid[cz][cx].propVariant = undefined;
+          grid[cz][cx].obstacleHp = undefined;
+          grid[cz][cx].maxObstacleHp = undefined;
         }
+      }
+      // At most 1 light thematic cobweb fence offset diagonally/behind the anchor (never choking the approach)
+      const sideOffset: [number, number] = a.z <= midZ ? [1, -1] : [1, 1];
+      const tx = a.x + sideOffset[0];
+      const tz = a.z + sideOffset[1];
+      if (isFree(tx, tz) && rng() < 0.65) {
+        placeHalfCover(tx, tz, 'hay_bale', 'cobweb_fence', 16, rng() * Math.PI * 2);
       }
     }
   } else if (options?.contractTheme === 'defense') {

@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Archive,
+  ArrowRightLeft,
   Backpack,
   BookOpen,
   CheckCircle2,
@@ -12,6 +14,7 @@ import {
   Heart,
   Layers,
   Lock,
+  RotateCcw,
   Settings2,
   Shield,
   ShoppingBag,
@@ -22,7 +25,19 @@ import {
   Users,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
+import {
+  EquipmentSlotTile,
+  HeroPaperdoll,
+  UnitAvatarFrame,
+} from './SpriteVisuals';
+import { AiPersonaId, getDefaultPersonaForUnit } from '../game/aiPersonas';
+import {
+  CONSUMABLE_CATALOG,
+  getHeroBackpackCapacity,
+  getHeroBackpackUsage,
+} from '../game/backpack';
 import { computeDerivedUnitStats } from '../game/classes';
 import { ELEMENT_META, WEATHER_META } from '../game/elements';
 import {
@@ -32,10 +47,12 @@ import {
   canProfessionUseOffHand,
   checkHeroMeetsItemRequirements,
   formatEquipmentRequirements,
+  getHeroBaseAttributesForRequirements,
   HELMETS,
   MAIN_HAND_WEAPONS,
   OFF_HAND_ITEMS,
   RARITY_BORDER_CLASSES,
+  RARITY_LABELS,
   RARITY_TEXT_CLASSES,
   RINGS,
 } from '../game/equipment';
@@ -44,6 +61,8 @@ import {
   findEquippedHeroForInstance,
   formatItemInstanceLabel,
   formatRefinedName,
+  getGeometricWeaponRefineBonus,
+  getHeroUidForSlot,
   getRarityBonusSummary,
   getRefineBonusSummary,
   getRefineCost,
@@ -53,9 +72,16 @@ import {
   MAX_REFINE_LEVEL,
 } from '../game/itemInstances';
 import { ARENA_DENSITY_META } from '../game/mapGenerator';
+import { getUnitSkills } from '../game/monsters';
 import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions';
-import { getMerchantEconomyPctFromSquad, RESPEC_GOLD_COST } from '../game/skillTree';
+import { RACE_DEFINITIONS } from '../game/races';
 import {
+  applyDexCooldownReduction,
+  getMerchantEconomyPctFromSquad,
+  RESPEC_GOLD_COST,
+} from '../game/skillTree';
+import {
+  canAnyTowerHeroCarryConsumable,
   getTowerEffectiveMarketPrice,
   getTowerEffectiveSellValue,
   getTowerHealerPrices,
@@ -67,16 +93,24 @@ import {
   getOfferOrRewardSetDef,
 } from './EquipmentSetPanel';
 import {
+  AmuletId,
   ArenaBiome,
   ArmorId,
   AttributeKey,
+  ConsumableId,
   ElementType,
+  EpicTriggerBonus,
   EquipmentSlotKey,
+  HelmetId,
+  ItemRarity,
   MainHandId,
   OffHandId,
+  RarePassiveBonus,
+  RingId,
   TowerRecord,
   TowerState,
 } from '../game/types';
+import { AutoPersonaDropdown } from './AutoPersonaDropdown';
 import { AptitudeIcon } from './SetupOverlay';
 import { SkillTreePanel } from './SkillTreePanel';
 
@@ -86,6 +120,15 @@ const BIOME_LABELS: Record<ArenaBiome, { name: string; accent: string }> = {
   cavern: { name: 'Cripta Subterrânea', accent: 'text-violet-300' },
   snow: { name: 'Pináculo Gelado', accent: 'text-cyan-300' },
   volcanic: { name: 'Forja Vulcânica', accent: 'text-orange-300' },
+  prontera_meadow: { name: 'Prado de Prontera', accent: 'text-lime-300' },
+  prontera_woods: { name: 'Mata Fechada', accent: 'text-emerald-300' },
+  prontera_sewers: { name: 'Esgotos de Prontera', accent: 'text-teal-300' },
+  climax_sanctuary: { name: 'Santuário em Ruínas', accent: 'text-amber-200' },
+  climax_profane: { name: 'Ruínas Profanadas', accent: 'text-purple-300' },
+  payon_fields: { name: 'Campos de Payon', accent: 'text-amber-300' },
+  payon_clearing: { name: 'Clareira Ancestral', accent: 'text-orange-300' },
+  payon_cave: { name: 'Caverna de Payon', accent: 'text-sky-300' },
+  payon_temple: { name: 'Salão do Templo', accent: 'text-violet-300' },
 };
 
 const IMBUE_ELEMENTS: ElementType[] = ['Fogo', 'Água', 'Vento', 'Terra', 'Sagrado', 'Sombrio', 'Neutro'];
@@ -99,11 +142,198 @@ const TOWER_SLOT_LABELS: Record<EquipmentSlotKey, string> = {
   amulet: 'Amuleto',
 };
 
+function getTowerGearStatMetrics(
+  slot: EquipmentSlotKey,
+  itemId: string,
+  imbuedElem?: ElementType,
+  refineLevel = 0,
+  uid?: number,
+  rarity: ItemRarity = 'normal',
+  rarePassive?: RarePassiveBonus,
+  epicTrigger?: EpicTriggerBonus,
+): {
+  name: string;
+  sublabel: string;
+  rarity: ItemRarity;
+  raritySummary: string;
+  stats: string[];
+  note: string;
+} {
+  const ref = Math.max(0, Math.min(MAX_REFINE_LEVEL, refineLevel));
+  const raritySummary = getRarityBonusSummary(slot, itemId, rarity, rarePassive, epicTrigger);
+  const rarityNumBonus = rarity === 'epic' ? 4 : rarity === 'rare' ? 2 : 0;
+
+  if (slot === 'mainHand') {
+    const w = MAIN_HAND_WEAPONS[itemId as MainHandId];
+    const refineDmg = getGeometricWeaponRefineBonus(ref);
+    const dmgBonus = w.isMagic ? 0 : refineDmg + rarityNumBonus;
+    const magBonus = w.isMagic ? refineDmg + rarityNumBonus : 0;
+    const elemLabel = w.innateElement ?? imbuedElem;
+    const stats = [
+      w.isMagic
+        ? `Dano ${w.damage}`
+        : `Dano ${w.damage + dmgBonus}${dmgBonus > 0 ? ` (+${dmgBonus})` : ''}`,
+      w.isMagic && w.magicDamageBonus + magBonus > 0
+        ? `+${w.magicDamageBonus + magBonus} Mág${magBonus > 0 ? ` (+${magBonus})` : ''}`
+        : w.magicDamageBonus > 0
+          ? `+${w.magicDamageBonus} Mág`
+          : '',
+      `Alcance ${w.range}`,
+      `DC ${w.dcBonus >= 0 ? `+${w.dcBonus}` : w.dcBonus}`,
+      w.fleeMod !== 0 ? `ESQ ${w.fleeMod > 0 ? `+${w.fleeMod}` : w.fleeMod}` : '',
+      w.maxPmBonus > 0 ? `+${w.maxPmBonus} PM` : '',
+      elemLabel ? `Elem: ${elemLabel}` : '',
+    ].filter(Boolean);
+    return {
+      name: formatRefinedName(w.name, ref, uid),
+      sublabel: `${w.hands}M · ${w.damageTypeLabel}`,
+      rarity,
+      raritySummary,
+      stats,
+      note: w.effectText,
+    };
+  }
+  if (slot === 'offHand') {
+    const o = OFF_HAND_ITEMS[itemId as OffHandId];
+    const shieldRdBonus = o.isShield ? ref + rarityNumBonus : 0;
+    const offRefineDmg = getGeometricWeaponRefineBonus(ref);
+    const offDmgBonus = o.isWeapon && itemId !== 'offhand_wand' ? offRefineDmg + rarityNumBonus : 0;
+    const offMagBonus = o.isWeapon && itemId === 'offhand_wand' ? offRefineDmg + rarityNumBonus : 0;
+    const stats = [
+      o.physicalRd + shieldRdBonus > 0
+        ? `RD Fís +${o.physicalRd + shieldRdBonus}${shieldRdBonus > 0 ? ` (+${shieldRdBonus})` : ''}`
+        : '',
+      (o.magicRd ?? 0) + shieldRdBonus > 0
+        ? `RD Mág +${(o.magicRd ?? 0) + shieldRdBonus}`
+        : '',
+      o.meleeDamageBonus + offDmgBonus > 0
+        ? `+${o.meleeDamageBonus + offDmgBonus} Dano${offDmgBonus > 0 ? ` (+${offDmgBonus})` : ''}`
+        : '',
+      o.magicDamageBonus + offMagBonus > 0
+        ? `+${o.magicDamageBonus + offMagBonus} Mág${offMagBonus > 0 ? ` (+${offMagBonus})` : ''}`
+        : '',
+      o.dcBonus !== 0 ? `DC +${o.dcBonus}` : '',
+      o.fleeMod !== 0 ? `ESQ ${o.fleeMod > 0 ? `+${o.fleeMod}` : o.fleeMod}` : '',
+      o.fleeVsMeleeBonus > 0 ? `+${o.fleeVsMeleeBonus} ESQ Melee` : '',
+      o.maxPmBonus > 0 ? `+${o.maxPmBonus} PM` : '',
+    ].filter(Boolean);
+    return {
+      name: itemId === 'none' ? o.name : formatRefinedName(o.name, ref, uid),
+      sublabel: o.category,
+      rarity: itemId === 'none' ? 'normal' : rarity,
+      raritySummary,
+      stats,
+      note: o.effectText,
+    };
+  }
+  if (slot === 'armor') {
+    const a = ARMORS[itemId as ArmorId];
+    const totalPhysRd = a.physicalRd + ref + rarityNumBonus;
+    const totalMagRd = a.magicRd + ref + rarityNumBonus;
+    const extraRd = ref + rarityNumBonus;
+    const stats = [
+      totalPhysRd > 0 ? `RD Fís +${totalPhysRd}${extraRd > 0 ? ` (+${extraRd})` : ''}` : 'RD Fís 0',
+      totalMagRd > 0 ? `RD Mág +${totalMagRd}${extraRd > 0 ? ` (+${extraRd})` : ''}` : '',
+      a.fleeMod !== 0 ? `ESQ ${a.fleeMod > 0 ? `+${a.fleeMod}` : a.fleeMod}` : '',
+      a.maxPmBonus > 0 ? `+${a.maxPmBonus} PM` : '',
+      a.speedMod !== 0 ? `Desloc ${a.speedMod}` : '',
+      `Defesa: ${imbuedElem ?? 'Neutro'}`,
+    ].filter(Boolean);
+    return {
+      name: formatRefinedName(a.name, ref, uid),
+      sublabel: a.category,
+      rarity,
+      raritySummary,
+      stats,
+      note: a.effectText,
+    };
+  }
+  if (slot === 'helmet') {
+    const h = HELMETS[(itemId as HelmetId) || 'none'] ?? HELMETS.none;
+    const totalPhysRd = h.physicalRd + (itemId === 'none' ? 0 : ref + rarityNumBonus);
+    const totalMagRd = h.magicRd + (itemId === 'none' ? 0 : ref + rarityNumBonus);
+    const attrParts = h.attrBonus
+      ? Object.entries(h.attrBonus).map(([k, v]) => `+${v} ${k}`)
+      : [];
+    const resParts = h.statusResistances
+      ? Object.entries(h.statusResistances).map(([k, v]) => `Res ${k} +${v}%`)
+      : [];
+    const stats = [
+      totalPhysRd > 0 ? `RD Fís +${totalPhysRd}` : '',
+      totalMagRd > 0 ? `RD Mág +${totalMagRd}` : '',
+      h.fleeMod !== 0 ? `ESQ ${h.fleeMod > 0 ? '+' : ''}${h.fleeMod}` : '',
+      h.maxPmBonus > 0 ? `+${h.maxPmBonus} PM` : '',
+      (h.rangedRangeBonus ?? 0) > 0 ? `+${h.rangedRangeBonus} Alc` : '',
+      (h.supportPmDiscount ?? 0) > 0 ? `-${h.supportPmDiscount} PM Suporte` : '',
+      ...attrParts,
+      ...resParts,
+    ].filter(Boolean);
+    return {
+      name: itemId === 'none' ? h.name : formatRefinedName(h.name, ref, uid),
+      sublabel: h.category,
+      rarity: itemId === 'none' ? 'normal' : rarity,
+      raritySummary,
+      stats,
+      note: h.effectText,
+    };
+  }
+  if (slot === 'ring') {
+    const r = RINGS[itemId as RingId];
+    const attrBonusParts = r.attrBonus
+      ? Object.entries(r.attrBonus).map(([k, v]) => `+${v} ${k}`)
+      : [];
+    const stats = [
+      ...attrBonusParts,
+      r.maxHpBonus > 0 ? `+${r.maxHpBonus} PV` : '',
+      r.maxPmBonus > 0 ? `+${r.maxPmBonus} PM` : '',
+      r.fleeBonus > 0 ? `+${r.fleeBonus} ESQ` : '',
+      r.dcBonus > 0 ? `+${r.dcBonus} DC` : '',
+      r.meleeDamageBonus > 0 ? `+${r.meleeDamageBonus} Dano` : '',
+      r.bluntDamageBonus ? `+${r.bluntDamageBonus} Contusão` : '',
+      r.rangedDcBonus ? `+${r.rangedDcBonus} DC Dist` : '',
+    ].filter(Boolean);
+    return {
+      name: itemId === 'none' ? r.name : formatRefinedName(r.name, 0, uid),
+      sublabel: 'Anel',
+      rarity: itemId === 'none' ? 'normal' : rarity,
+      raritySummary,
+      stats,
+      note: r.effectText,
+    };
+  }
+  const am = AMULETS[itemId as AmuletId];
+  const attrBonusParts = am.attrBonus
+    ? Object.entries(am.attrBonus).map(([k, v]) => `+${v} ${k}`)
+    : [];
+  const stats = [
+    ...attrBonusParts,
+    am.maxPmBonus ? `+${am.maxPmBonus} PM` : '',
+    am.rangedRangeBonus ? `+${am.rangedRangeBonus} Alc Dist` : '',
+    am.magicRdBonus > 0 ? `RD Mág +${am.magicRdBonus}` : '',
+    am.initBonus > 0 ? `+${am.initBonus} Inic` : '',
+    am.statusPenaltyReduction > 0 ? `-${am.statusPenaltyReduction} Pen. Status` : '',
+    am.elementalAffinity ? `${am.elementalAffinity} (+${am.elementalDamageBonus} Dano)` : '',
+  ].filter(Boolean);
+  return {
+    name: itemId === 'none' ? am.name : formatRefinedName(am.name, 0, uid),
+    sublabel: 'Amuleto',
+    rarity: itemId === 'none' ? 'normal' : rarity,
+    raritySummary,
+    stats,
+    note: am.effectText,
+  };
+}
+
 interface TowerHubScreenProps {
   tower: TowerState;
   record: TowerRecord;
   muted: boolean;
   onToggleDeploy: (draftId: string) => void;
+  onSetHeroAutoPersona?: (
+    draftId: string,
+    personaId: AiPersonaId | null,
+    targetDraftId?: string | null,
+  ) => void;
   onInvestSkill: (draftId: string, skillId: string) => void;
   onInvestAttribute: (draftId: string, attr: AttributeKey) => void;
   onRespecHero: (draftId: string) => void;
@@ -113,8 +343,18 @@ interface TowerHubScreenProps {
     slot: EquipmentSlotKey,
     targetUidOrNone: number | 'none' | 'unarmed_fists',
   ) => void;
+  onTransferBackpackEntry?: (
+    fromDraftId: string,
+    toDraftId: string,
+    entryId: string,
+  ) => void;
   onUsePotion: (draftId: string) => void;
+  onUseConsumableOutside?: (
+    draftId: string,
+    consumableId: 'potion' | 'greater_potion' | 'mana_herb',
+  ) => void;
   onBuyMarketOffer: (offerId: string) => void;
+  onResetMarketOffers: () => void;
   onSellItem: (uid: number) => void;
   onImbueItem: (uid: number, element: ElementType) => void;
   onRefineItem: (uid: number) => void;
@@ -131,13 +371,17 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
   record,
   muted,
   onToggleDeploy,
+  onSetHeroAutoPersona,
   onInvestSkill,
   onInvestAttribute,
   onRespecHero,
   onUseSkillManual,
   onEquipItem,
+  onTransferBackpackEntry,
   onUsePotion,
+  onUseConsumableOutside,
   onBuyMarketOffer,
+  onResetMarketOffers,
   onSellItem,
   onImbueItem,
   onRefineItem,
@@ -154,6 +398,8 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
   const [selectedHeroId, setSelectedHeroId] = useState<string>(
     tower.roster[0]?.draftId ?? '',
   );
+  const [chestFilter, setChestFilter] = useState<'all' | EquipmentSlotKey>('all');
+  const [transferTargetId, setTransferTargetId] = useState<string>('');
   const [selectedImbueElem, setSelectedImbueElem] = useState<ElementType>('Fogo');
 
   useEffect(() => {
@@ -169,6 +415,12 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
     (sum, h) => sum + (h.skillPoints ?? 0),
     0,
   );
+  const totalUnspentAttributePoints = tower.roster.reduce(
+    (sum, h) => sum + (h.attributePoints ?? 0),
+    0,
+  );
+  const totalUnspentProgressPoints =
+    totalUnspentSkillPoints + totalUnspentAttributePoints;
   const economyPct = getMerchantEconomyPctFromSquad(tower.roster);
   const respecCost = getTowerEffectiveMarketPrice(tower, RESPEC_GOLD_COST);
   const healerPrices = getTowerHealerPrices(tower);
@@ -195,16 +447,16 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
   );
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-20 flex flex-col bg-[#0d0a09] text-[#f4efe6] overflow-hidden">
+    <div className="pointer-events-auto fixed inset-0 z-20 flex flex-col bg-[#0b1220] text-[#f2f6fc] overflow-hidden">
       {/* Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#34261a] bg-[#161210] px-4 sm:px-6 py-3 shrink-0">
+      <header className="ro-header flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3 shrink-0 shadow-lg">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-400/50 bg-indigo-500/15 text-indigo-300 shrink-0">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border-2 border-[#f4cc6c]/75 bg-[#152d5c] text-[#f4cc6c] shrink-0 shadow">
             <Layers className="w-5 h-5" />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-display text-base sm:text-lg font-bold tracking-wide text-[#f7f1e3]">
+              <h1 className="font-display text-base sm:text-lg font-bold tracking-wide text-[#f8f4e8] drop-shadow-sm">
                 TORRE INFINITA · ANDAR {tower.floor}
               </h1>
               {spec.isBossFloor && (
@@ -240,13 +492,33 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
               <Gem className="w-3.5 h-3.5 text-cyan-400" />
               Elu: {tower.elunium ?? 0}
             </span>
-            <span className="flex items-center gap-1 font-bold text-emerald-300" title="Poções de Cura (+36 PV)">
+            <span className="flex items-center gap-1 font-bold text-emerald-300" title="Poções de Cura nas Mochilas (+36 PV)">
               <FlaskConical className="w-3.5 h-3.5" />
               {tower.potions}
             </span>
-            <span className="text-teal-300 font-semibold" title="Antídotos Purificadores">
+            {(tower.greaterPotions ?? 0) > 0 && (
+              <span className="text-emerald-200 font-semibold" title="Poções Superiores nas Mochilas (+72 PV)">
+                Sup: {tower.greaterPotions}
+              </span>
+            )}
+            {(tower.manaHerbs ?? 0) > 0 && (
+              <span className="text-sky-300 font-semibold" title="Ervas Azuis nas Mochilas (+8 PM)">
+                Erva: {tower.manaHerbs}
+              </span>
+            )}
+            <span className="text-teal-300 font-semibold" title="Antídotos Purificadores nas Mochilas">
               Ant: {tower.antidotes}
             </span>
+            {(tower.elementalOils ?? 0) > 0 && (
+              <span className="text-orange-300 font-semibold" title="Óleos Elementais nas Mochilas">
+                Óleo: {tower.elementalOils}
+              </span>
+            )}
+            {(tower.wardScrolls ?? 0) > 0 && (
+              <span className="text-violet-300 font-semibold" title="Pergaminhos de Barreira nas Mochilas">
+                Perg: {tower.wardScrolls}
+              </span>
+            )}
             {tower.skillManuals > 0 && (
               <span className="text-indigo-300 font-bold flex items-center gap-1" title="Manuais de Técnica (+1 pt hab)">
                 <BookOpen className="w-3.5 h-3.5" />
@@ -283,14 +555,14 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
       </header>
 
       {/* Tab Bar */}
-      <nav className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2e2217] bg-[#120e0c] px-4 sm:px-6 py-2 shrink-0">
+      <nav className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b426a] bg-[#0f1a2f] px-4 sm:px-6 py-2 shrink-0">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             onClick={() => setTab('floor')}
             className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
               tab === 'floor'
-                ? 'border-indigo-400 bg-indigo-500 text-[#0e0c18]'
-                : 'border-[#3a2b1d] bg-[#1a1511] text-[#d6cbb8] hover:border-indigo-400/60'
+                ? 'ro-btn-gold'
+                : 'border-[#2f4975] bg-[#13223d] text-[#d9e5f7] hover:border-[#f4cc6c]/60'
             }`}
           >
             <Swords className="w-3.5 h-3.5" />
@@ -301,16 +573,20 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
             onClick={() => setTab('skills')}
             className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
               tab === 'skills'
-                ? 'border-amber-500 bg-amber-600 text-[#140e09]'
-                : totalUnspentSkillPoints > 0
-                  ? 'border-amber-500/70 bg-amber-950/30 text-amber-200 hover:border-amber-400'
-                  : 'border-[#3a2b1d] bg-[#1a1511] text-[#d6cbb8] hover:border-amber-500/60'
+                ? 'ro-btn-gold'
+                : totalUnspentProgressPoints > 0
+                  ? 'border-amber-400/75 bg-amber-950/40 text-amber-200 hover:border-amber-400'
+                  : 'border-[#2f4975] bg-[#13223d] text-[#d9e5f7] hover:border-[#f4cc6c]/60'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            Habilidades
-            {totalUnspentSkillPoints > 0 && (
-              <span className="font-mono tabular-nums">({totalUnspentSkillPoints} pt)</span>
+            Habilidades &amp; Atributos
+            {totalUnspentProgressPoints > 0 && (
+              <span className="font-mono tabular-nums">
+                ({totalUnspentSkillPoints > 0 ? `${totalUnspentSkillPoints} hab` : ''}
+                {totalUnspentSkillPoints > 0 && totalUnspentAttributePoints > 0 ? ' · ' : ''}
+                {totalUnspentAttributePoints > 0 ? `${totalUnspentAttributePoints} atr` : ''})
+              </span>
             )}
           </button>
 
@@ -318,22 +594,22 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
             onClick={() => setTab('gear')}
             className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
               tab === 'gear'
-                ? 'border-amber-500 bg-amber-600 text-[#140e09]'
-                : 'border-[#3a2b1d] bg-[#1a1511] text-[#d6cbb8] hover:border-amber-500/60'
+                ? 'ro-btn-gold'
+                : 'border-[#2f4975] bg-[#13223d] text-[#d9e5f7] hover:border-[#f4cc6c]/60'
             }`}
           >
             <Backpack className="w-3.5 h-3.5" />
-            Equipamentos
+            Equipamentos &amp; Mochilas
           </button>
 
           <button
             onClick={() => setTab('pause')}
             className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
               tab === 'pause'
-                ? 'border-emerald-400 bg-emerald-500 text-[#0c140e]'
+                ? 'border-emerald-300 bg-emerald-500 text-[#09180f]'
                 : tower.pauseActive
-                  ? 'border-emerald-500/70 bg-emerald-950/35 text-emerald-200 hover:border-emerald-400'
-                  : 'border-[#322519] bg-[#16110e] text-[#8b7d69] hover:text-[#b7ab98]'
+                  ? 'border-emerald-400/70 bg-emerald-950/45 text-emerald-200 hover:border-emerald-300'
+                  : 'border-[#263b60] bg-[#101c33] text-[#7c94bd] hover:text-[#b7cbe8]'
             }`}
           >
             {tower.pauseActive ? (
@@ -349,8 +625,8 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
             onClick={() => setTab('memorial')}
             className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
               tab === 'memorial'
-                ? 'border-rose-400 bg-rose-500 text-[#180a0c]'
-                : 'border-[#3a2b1d] bg-[#1a1511] text-[#d6cbb8] hover:border-rose-400/60'
+                ? 'border-rose-300 bg-rose-500 text-[#1c070b]'
+                : 'border-[#2f4975] bg-[#13223d] text-[#d9e5f7] hover:border-rose-400/60'
             }`}
           >
             <Skull className="w-3.5 h-3.5" />
@@ -507,7 +783,7 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
                       Companhia Viva ({tower.roster.length}) — Escalados: {tower.deployedIds.length}/{TOWER_MAX_COMBAT_PARTY}
                     </h2>
                     <p className="text-xs text-[#9f917c]">
-                      Clique para escalar até 6 heróis no combate. A reserva também recebe 100% do XP do andar!
+                      Clique para escalar até 6 heróis no combate. Ajuste equipamentos, mochilas, habilidades, atributos e IA automática em todos os andares!
                     </p>
                   </div>
                 </div>
@@ -535,6 +811,14 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
                       Math.min(100, derived.maxPm > 0 ? Math.round((curPm / derived.maxPm) * 100) : 100),
                     );
                     const wounded = curHp < derived.maxHp;
+                    const missingPm = curPm < derived.maxPm;
+                    const heroFor = getHeroBaseAttributesForRequirements(hero).FOR;
+                    const bpCap = getHeroBackpackCapacity(heroFor);
+                    const bpUsage = getHeroBackpackUsage(hero.backpack, allInstances, heroFor);
+                    const bpUsed = bpUsage.usedSlots;
+                    const heroPotions = bpUsage.potionCount;
+                    const heroGreaterPotions = bpUsage.greaterPotionCount;
+                    const heroManaHerbs = bpUsage.manaHerbCount;
 
                     return (
                       <div
@@ -577,13 +861,45 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
                           </button>
                         </div>
 
+                        {deployed && onSetHeroAutoPersona && (
+                          <AutoPersonaDropdown
+                            heroName={hero.label}
+                            professionName={prof.name}
+                            selectedPersonaId={hero.defaultAutoPersona ?? null}
+                            selectedTargetAllyId={hero.defaultAutoPersonaTargetDraftId ?? null}
+                            allyCandidates={tower.roster
+                              .filter(
+                                (ally) =>
+                                  ally.draftId !== hero.draftId &&
+                                  tower.deployedIds.includes(ally.draftId),
+                              )
+                              .map((ally) => ({
+                                id: ally.draftId,
+                                name: ally.label,
+                                professionName:
+                                  PROFESSION_DEFINITIONS[resolveProfessionId(ally.profession)].name,
+                              }))}
+                            recommendedPersonaId={getDefaultPersonaForUnit({
+                              profession: profKey,
+                              hasShield: derived.hasShield,
+                            })}
+                            subtitle="Predefinição inicial de controle ao entrar no andar."
+                            onSelectPersona={(personaId, targetAllyId) =>
+                              onSetHeroAutoPersona(hero.draftId, personaId, targetAllyId)
+                            }
+                            onDisableAuto={() =>
+                              onSetHeroAutoPersona(hero.draftId, null, null)
+                            }
+                          />
+                        )}
+
                         {/* Persistent HP Bar */}
                         <div className="space-y-1">
                           <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
                             <span className={wounded ? 'text-amber-300 font-bold' : 'text-emerald-400 font-bold'}>
                               PV {curHp}/{derived.maxHp} ({hpPct}%)
                             </span>
-                            <span className={curPm < derived.maxPm ? 'text-sky-300 font-bold' : 'text-sky-300'}>
+                            <span className="text-sky-300 font-bold">
                               PM {curPm}/{derived.maxPm} ({pmPct}%)
                             </span>
                           </div>
@@ -601,9 +917,9 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
                           </div>
                         </div>
 
-                        {/* Quick Actions */}
+                        {/* Quick Actions & Backpack Summary */}
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             {(hero.skillPoints ?? 0) > 0 && (
                               <button
                                 onClick={() => {
@@ -612,24 +928,66 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
                                 }}
                                 className="font-bold text-amber-300 hover:text-amber-200 underline cursor-pointer"
                               >
-                                +{hero.skillPoints} pt habilidade
+                                +{hero.skillPoints} hab
+                              </button>
+                            )}
+                            {(hero.attributePoints ?? 0) > 0 && (
+                              <button
+                                onClick={() => {
+                                  setSelectedHeroId(hero.draftId);
+                                  setTab('skills');
+                                }}
+                                className="font-bold text-sky-300 hover:text-sky-200 underline cursor-pointer"
+                              >
+                                +{hero.attributePoints} atrib
                               </button>
                             )}
                             <span className="font-mono text-[#9f917c] tabular-nums">
-                              RD {derived.physicalRd}/{derived.magicRd} · ESQ +{derived.baseFlee}
+                              RD {derived.physicalRd}/{derived.magicRd} · ESQ +{derived.baseFlee} · Mochila {bpUsed}/{bpCap}
                             </span>
                           </div>
 
-                          {wounded && (
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <button
-                              onClick={() => onUsePotion(hero.draftId)}
-                              disabled={tower.potions <= 0}
-                              className="flex items-center gap-1 rounded border border-emerald-600/50 bg-emerald-950/35 px-2 py-0.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/45 disabled:opacity-35 cursor-pointer whitespace-nowrap shrink-0"
+                              onClick={() => {
+                                setSelectedHeroId(hero.draftId);
+                                setTab('gear');
+                              }}
+                              className="rounded border border-[#4a3723] bg-[#211a14] px-2 py-0.5 text-[10px] font-bold text-[#e7ded0] hover:border-amber-500/60 cursor-pointer whitespace-nowrap"
                             >
-                              <FlaskConical className="w-3 h-3" />
-                              Poção (+36 PV)
+                              Equipar
                             </button>
-                          )}
+                            {wounded && heroPotions > 0 && (
+                              <button
+                                onClick={() =>
+                                  onUseConsumableOutside
+                                    ? onUseConsumableOutside(hero.draftId, 'potion')
+                                    : onUsePotion(hero.draftId)
+                                }
+                                className="flex items-center gap-1 rounded border border-emerald-600/50 bg-emerald-950/35 px-2 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-900/45 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <FlaskConical className="w-3 h-3" />
+                                Poção ({heroPotions})
+                              </button>
+                            )}
+                            {wounded && heroGreaterPotions > 0 && onUseConsumableOutside && (
+                              <button
+                                onClick={() => onUseConsumableOutside(hero.draftId, 'greater_potion')}
+                                className="flex items-center gap-1 rounded border border-emerald-400/55 bg-emerald-950/45 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-900/55 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <FlaskConical className="w-3 h-3" />
+                                Sup. ({heroGreaterPotions})
+                              </button>
+                            )}
+                            {missingPm && heroManaHerbs > 0 && onUseConsumableOutside && (
+                              <button
+                                onClick={() => onUseConsumableOutside(hero.draftId, 'mana_herb')}
+                                className="flex items-center gap-1 rounded border border-sky-500/50 bg-sky-950/35 px-2 py-0.5 text-[10px] font-bold text-sky-300 hover:bg-sky-900/45 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                Erva ({heroManaHerbs})
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     );
@@ -639,7 +997,7 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
             </div>
           )}
 
-          {/* TAB 2: SKILLS TREE */}
+          {/* TAB 2: SKILLS TREE & ATTRIBUTES */}
           {tab === 'skills' && selectedHero && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               <div className="lg:col-span-3 space-y-2">
@@ -665,13 +1023,20 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
                           Nv {h.level}
                         </span>
                       </div>
-                      <div className="mt-0.5 flex items-center justify-between text-[10px] text-[#9f917c]">
+                      <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#9f917c]">
                         <span>{prof.name}</span>
-                        {(h.skillPoints ?? 0) > 0 && (
-                          <span className="font-bold text-amber-300">
-                            {h.skillPoints} pt livre(s)
-                          </span>
-                        )}
+                        <span className="flex items-center gap-1.5">
+                          {(h.skillPoints ?? 0) > 0 && (
+                            <span className="font-bold text-amber-300">
+                              +{h.skillPoints} hab
+                            </span>
+                          )}
+                          {(h.attributePoints ?? 0) > 0 && (
+                            <span className="font-bold text-sky-300">
+                              +{h.attributePoints} atr
+                            </span>
+                          )}
+                        </span>
                       </div>
                     </button>
                   );
@@ -694,493 +1059,911 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
             </div>
           )}
 
-          {/* TAB 3: EQUIPMENT */}
+          {/* TAB 3: EQUIPMENT & BACKPACKS STUDIO */}
           {tab === 'gear' && selectedHero && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              <div className="lg:col-span-3 space-y-2">
-                <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                  Heróis Vivos ({tower.roster.length})
+            <div className="space-y-4">
+              {/* Hero Selector Bar */}
+              <div className="ro-subpanel flex flex-wrap items-center justify-between gap-3 rounded-xl p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#9db4d9] mr-1">
+                    Selecionar Herói:
+                  </span>
+                  {tower.roster.map((h) => {
+                    const active = h.draftId === selectedHero.draftId;
+                    const hProf = resolveProfessionId(h.profession);
+                    const hFor = getHeroBaseAttributesForRequirements(h).FOR;
+                    const hCap = getHeroBackpackCapacity(hFor);
+                    const hUsed = getHeroBackpackUsage(h.backpack, allInstances, hFor).usedSlots;
+                    return (
+                      <button
+                        key={h.draftId}
+                        onClick={() => setSelectedHeroId(h.draftId)}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'ro-btn-gold'
+                            : 'border-[#2f4975] bg-[#101c33] text-[#d9e5f7] hover:border-[#f4cc6c]/60'
+                        }`}
+                      >
+                        <UnitAvatarFrame
+                          profession={hProf}
+                          gender={h.gender ?? 'male'}
+                          headSpriteId={h.headSpriteId}
+                          team="blue"
+                          active={active}
+                          name={h.label}
+                          size="xs"
+                        />
+                        {h.label.split(',')[0]}
+                        <span className="font-mono text-[10px] opacity-80">
+                          ({hUsed}/{hCap})
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-                {tower.roster.map((h) => {
-                  const active = h.draftId === selectedHero.draftId;
-                  const prof = PROFESSION_DEFINITIONS[resolveProfessionId(h.profession)];
-                  return (
-                    <button
-                      key={h.draftId}
-                      onClick={() => setSelectedHeroId(h.draftId)}
-                      className={`w-full rounded-lg border p-2.5 text-left transition cursor-pointer ${
-                        active
-                          ? 'border-amber-400 bg-amber-600/15 text-white'
-                          : 'border-[#34261a] bg-[#16110e] text-[#d6cbb8] hover:border-[#5e4730]'
-                      }`}
-                    >
-                      <div className="text-xs font-bold truncate">{h.label}</div>
-                      <div className="text-[10px] text-[#9f917c] truncate">
-                        {prof.name} ·{' '}
-                        {formatRefinedName(
-                          MAIN_HAND_WEAPONS[h.loadout.mainHand].name,
-                          h.loadout.mainHandRefine,
-                          h.loadout.mainHandUid,
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
+                <span className="text-[11px] text-[#9cb2d6]">
+                  Esquerda: Boneco Alt+Q &amp; Mochila · Direita: Baú da Torre (clique num slot para filtrar)
+                </span>
               </div>
 
-              <div className="lg:col-span-9 rounded-xl border border-[#3a2b1d] bg-[#16110e] p-5 space-y-4">
-                {(() => {
-                  const profKey = resolveProfessionId(selectedHero.profession);
-                  const profDef = PROFESSION_DEFINITIONS[profKey];
-                  const compatMainInstances = allInstances.filter(
-                    (inst) =>
-                      inst.slot === 'mainHand' &&
-                      canProfessionUseMainHand(profKey, inst.itemId as MainHandId),
-                  );
-                  const allowUnarmed = canProfessionUseMainHand(profKey, 'unarmed_fists');
-                  const compatOffInstances = allInstances.filter(
-                    (inst) =>
-                      inst.slot === 'offHand' &&
-                      canProfessionUseOffHand(
-                        profKey,
-                        selectedHero.loadout.mainHand,
-                        inst.itemId as OffHandId,
-                      ),
-                  );
-                  const armorInstances = allInstances.filter((inst) => inst.slot === 'armor');
-                  const helmetInstances = allInstances.filter((inst) => inst.slot === 'helmet');
-                  const ringInstances = allInstances.filter((inst) => inst.slot === 'ring');
-                  const amuletInstances = allInstances.filter((inst) => inst.slot === 'amulet');
+              {(() => {
+                const hero = selectedHero;
+                const profId = resolveProfessionId(hero.profession);
+                const derived = computeDerivedUnitStats(
+                  profId,
+                  hero.race,
+                  hero.loadout,
+                  hero.humanBonusAttrs,
+                  hero.baseAttributesOverride,
+                  undefined,
+                  hero.skills,
+                  hero.allocatedAttributes,
+                );
+                const curHp = hero.startingHp ?? derived.maxHp;
+                const curPm = hero.startingPm ?? derived.maxPm;
+                const isTwoHanded = MAIN_HAND_WEAPONS[hero.loadout.mainHand].hands === 2;
+                const allowUnarmed = canProfessionUseMainHand(profId, 'unarmed_fists');
+                const heroSkills = getUnitSkills('combatant', undefined, hero, true).filter(
+                  (s) => s.category === 'class_skill',
+                );
 
-                  const ownerTag = (inst: (typeof allInstances)[number]) => {
-                    const owner = findEquippedHeroForInstance(tower.roster, inst);
-                    if (!owner) return 'No Baú';
-                    if (owner.draftId === selectedHero.draftId) return 'Equipado';
-                    return `Em uso: ${owner.label.split(',')[0]}`;
-                  };
+                const equippedSlots: Array<{
+                  slot: EquipmentSlotKey;
+                  itemId: string;
+                  uid?: number;
+                  refineLevel: number;
+                  imbuedElement?: ElementType;
+                  rarity: ItemRarity;
+                  rarePassive?: RarePassiveBonus;
+                  epicTrigger?: EpicTriggerBonus;
+                  canUnequip: boolean;
+                  blockedByTwoHand?: boolean;
+                }> = [
+                  {
+                    slot: 'mainHand',
+                    itemId: hero.loadout.mainHand,
+                    uid: hero.loadout.mainHandUid,
+                    refineLevel: hero.loadout.mainHandRefine ?? 0,
+                    imbuedElement: hero.loadout.imbuedElement,
+                    rarity: hero.loadout.mainHandRarity ?? 'normal',
+                    rarePassive: hero.loadout.mainHandRarePassive,
+                    epicTrigger: hero.loadout.mainHandEpicTrigger,
+                    canUnequip: false,
+                  },
+                  {
+                    slot: 'offHand',
+                    itemId: hero.loadout.offHand,
+                    uid: hero.loadout.offHandUid,
+                    refineLevel: hero.loadout.offHandRefine ?? 0,
+                    rarity: hero.loadout.offHandRarity ?? 'normal',
+                    rarePassive: hero.loadout.offHandRarePassive,
+                    epicTrigger: hero.loadout.offHandEpicTrigger,
+                    canUnequip: hero.loadout.offHand !== 'none',
+                    blockedByTwoHand: isTwoHanded,
+                  },
+                  {
+                    slot: 'armor',
+                    itemId: hero.loadout.armor,
+                    uid: hero.loadout.armorUid,
+                    refineLevel: hero.loadout.armorRefine ?? 0,
+                    imbuedElement: hero.loadout.armorElement,
+                    rarity: hero.loadout.armorRarity ?? 'normal',
+                    rarePassive: hero.loadout.armorRarePassive,
+                    epicTrigger: hero.loadout.armorEpicTrigger,
+                    canUnequip: false,
+                  },
+                  {
+                    slot: 'helmet',
+                    itemId: hero.loadout.helmet ?? 'none',
+                    uid: hero.loadout.helmetUid,
+                    refineLevel: hero.loadout.helmetRefine ?? 0,
+                    rarity: hero.loadout.helmetRarity ?? 'normal',
+                    rarePassive: hero.loadout.helmetRarePassive,
+                    epicTrigger: hero.loadout.helmetEpicTrigger,
+                    canUnequip: (hero.loadout.helmet ?? 'none') !== 'none',
+                  },
+                  {
+                    slot: 'ring',
+                    itemId: hero.loadout.ring,
+                    uid: hero.loadout.ringUid,
+                    refineLevel: 0,
+                    rarity: hero.loadout.ringRarity ?? 'normal',
+                    rarePassive: hero.loadout.ringRarePassive,
+                    epicTrigger: hero.loadout.ringEpicTrigger,
+                    canUnequip: hero.loadout.ring !== 'none',
+                  },
+                  {
+                    slot: 'amulet',
+                    itemId: hero.loadout.amulet,
+                    uid: hero.loadout.amuletUid,
+                    refineLevel: 0,
+                    rarity: hero.loadout.amuletRarity ?? 'normal',
+                    rarePassive: hero.loadout.amuletRarePassive,
+                    epicTrigger: hero.loadout.amuletEpicTrigger,
+                    canUnequip: hero.loadout.amulet !== 'none',
+                  },
+                ];
 
-                  const reqTag = (slot: EquipmentSlotKey, itemId: string) => {
-                    const check = checkHeroMeetsItemRequirements(selectedHero, slot, itemId);
-                    const label = formatEquipmentRequirements(check.requirements);
-                    if (!check.ok) return ` [BLOQ: ${check.reason}]`;
-                    return label ? ` [${label}]` : '';
-                  };
+                const mainDef =
+                  MAIN_HAND_WEAPONS[hero.loadout.mainHand] ?? MAIN_HAND_WEAPONS.gladius_militar;
+                const isSupportBlunt = Boolean(mainDef.isSupportItem);
+                const basicDmgStatKey = isSupportBlunt
+                  ? 'FOR'
+                  : mainDef.powerStatOverride ??
+                    (derived.isRangedWeapon
+                      ? 'DEX'
+                      : profId === 'thief' && mainDef.weaponCategory === 'dagger_1h'
+                        ? 'AGI'
+                        : 'FOR');
+                const basicDmgStatVal =
+                  !isSupportBlunt && mainDef.useBestOfForAgi
+                    ? Math.max(derived.attributes.FOR, derived.attributes.AGI)
+                    : derived.attributes[basicDmgStatKey];
+                const basicDmgMult = isSupportBlunt ? 2.0 : derived.isRangedWeapon ? 2.1 : 3.0;
+                const heroBasicAttackDmg =
+                  Math.floor(basicDmgStatVal * basicDmgMult) +
+                  (isSupportBlunt ? 6 : derived.weaponDamage);
+                const heroMagicPowerEst =
+                  Math.floor(derived.attributes.INT * 2.5) + derived.magicGearDamage + 8;
+                const rangeBonusFromEffects = derived.weaponRange - mainDef.range;
 
-                  const derived = computeDerivedUnitStats(
-                    profKey,
-                    selectedHero.race,
-                    selectedHero.loadout,
-                    selectedHero.humanBonusAttrs,
-                    selectedHero.baseAttributesOverride,
-                    undefined,
-                    selectedHero.skills,
-                    selectedHero.allocatedAttributes,
-                  );
-                  const curHp = selectedHero.startingHp ?? derived.maxHp;
-                  const curPm = selectedHero.startingPm ?? derived.maxPm;
+                const filteredChestEntries = unequippedInstances.filter(
+                  (inst) => chestFilter === 'all' || inst.slot === chestFilter,
+                );
+                const filteredAllyEntries = allInstances
+                  .map((inst) => ({
+                    inst,
+                    owner: findEquippedHeroForInstance(tower.roster, inst),
+                  }))
+                  .filter(
+                    (entry) =>
+                      entry.owner !== undefined &&
+                      entry.owner.draftId !== hero.draftId &&
+                      (chestFilter === 'all' || entry.inst.slot === chestFilter),
+                  )
+                  .map((entry) => ({
+                    inst: entry.inst,
+                    ownerName: entry.owner!.label.split(',')[0],
+                  }));
 
-                  return (
-                    <>
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2e2217] pb-3">
+                return (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                    {/* LEFT COLUMN: HERO'S 6 EQUIPPED SLOTS, BACKPACK & SKILLS */}
+                    <div className="lg:col-span-6 ro-window rounded-xl p-4 space-y-4">
+                      {/* Classic Ragnarok Alt+Q Equipment Paperdoll */}
+                      <HeroPaperdoll
+                        heroName={hero.label}
+                        profession={profId}
+                        gender={hero.gender ?? 'male'}
+                        headSpriteId={hero.headSpriteId}
+                        loadout={hero.loadout}
+                        level={hero.level ?? 1}
+                        selectedSlot={chestFilter === 'all' ? null : chestFilter}
+                        onSelectSlot={(slot) =>
+                          setChestFilter((prev) => (prev === slot ? 'all' : slot))
+                        }
+                      />
+
+                      <div className="space-y-3 border-b border-[#29406a] pb-3">
                         <div>
-                          <h3 className="font-display text-base font-bold text-[#f7f1e3]">
-                            {selectedHero.label} · {profDef.name} (Nv {selectedHero.level})
-                          </h3>
-                          <p className="text-xs text-sky-300/90">{profDef.weaponRuleSummary}</p>
+                          <p className="text-xs text-[#b5c7e3]">
+                            {RACE_DEFINITIONS[hero.race]?.name ?? 'Humano'} · {PROFESSION_DEFINITIONS[profId].name} · {hero.element}
+                          </p>
+                          <p className="text-[10px] text-sky-300/90 mt-0.5">
+                            {PROFESSION_DEFINITIONS[profId].weaponRuleSummary}
+                          </p>
+                          <p className="font-mono text-[10px] text-[#c7d7f0] tabular-nums mt-0.5">
+                            FOR {derived.attributes.FOR} · DEX {derived.attributes.DEX} · AGI {derived.attributes.AGI} · INT {derived.attributes.INT} · VIG {derived.attributes.VIG}
+                          </p>
                         </div>
-                        <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
-                          <span className="text-emerald-400 font-bold">
-                            PV {curHp}/{derived.maxHp}
-                          </span>
-                          <span className="text-sky-300 font-bold">
-                            PM {curPm}/{derived.maxPm}
-                          </span>
-                          <span className="text-amber-300">
-                            RD {derived.physicalRd}/{derived.magicRd}
-                          </span>
-                          <span className="text-cyan-300">ESQ +{derived.baseFlee}</span>
-                          {curHp < derived.maxHp && (
+                        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center font-mono text-[11px] tabular-nums">
+                          <div className="rounded border border-[#2c4570] bg-[#0e192d] px-2 py-1">
+                            <div className="text-[9px] text-[#8ba5cf]">PV</div>
+                            <div className="font-bold text-emerald-400">
+                              {curHp}/{derived.maxHp}
+                            </div>
+                          </div>
+                          <div className="rounded border border-[#2c4570] bg-[#0e192d] px-2 py-1">
+                            <div className="text-[9px] text-[#8ba5cf]">PM</div>
+                            <div className="font-bold text-sky-400">
+                              {curPm}/{derived.maxPm}
+                            </div>
+                          </div>
+                          <div
+                            className="rounded border border-[#2c4570] bg-[#0e192d] px-2 py-1"
+                            title={
+                              mainDef.isMagic
+                                ? `Ataque Básico Físico: ${heroBasicAttackDmg} · Poder Mágico Estimado: ~${heroMagicPowerEst} (INT + Equip +${derived.magicGearDamage})`
+                                : `Ataque Básico: ${heroBasicAttackDmg} (${basicDmgStatKey}×${basicDmgMult} + Arma/Bônus ${isSupportBlunt ? 6 : derived.weaponDamage})`
+                            }
+                          >
+                            <div className="text-[9px] text-[#8ba5cf]">
+                              {mainDef.isMagic ? 'DANO F/M' : 'DANO'}
+                            </div>
+                            <div className="font-bold text-rose-300">
+                              {mainDef.isMagic
+                                ? `${heroBasicAttackDmg}/${heroMagicPowerEst}M`
+                                : heroBasicAttackDmg}
+                            </div>
+                          </div>
+                          <div
+                            className="rounded border border-[#2c4570] bg-[#0e192d] px-2 py-1"
+                            title={
+                              rangeBonusFromEffects > 0
+                                ? `Alcance Efetivo: ${derived.weaponRange} caselas (Arma ${mainDef.range} + ${rangeBonusFromEffects} de passivas/equipamentos)`
+                                : `Alcance do Ataque Básico: ${derived.weaponRange} casela${derived.weaponRange > 1 ? 's' : ''}`
+                            }
+                          >
+                            <div className="text-[9px] text-[#8ba5cf]">ALCANCE</div>
+                            <div className="font-bold text-orange-300">
+                              {derived.weaponRange} cas.
+                            </div>
+                          </div>
+                          <div className="rounded border border-[#2c4570] bg-[#0e192d] px-2 py-1">
+                            <div className="text-[9px] text-[#8ba5cf]">RD F/M</div>
+                            <div className="font-bold text-amber-300">
+                              {derived.physicalRd}/{derived.magicRd}
+                            </div>
+                          </div>
+                          <div className="rounded border border-[#2c4570] bg-[#0e192d] px-2 py-1">
+                            <div className="text-[9px] text-[#8ba5cf]">ESQ/DC</div>
+                            <div className="font-bold text-cyan-300">
+                              +{derived.baseFlee}/{17 + derived.attackDcBonus}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 6 Equipment Slots */}
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-[#f4cc6c]">
+                            Slots Equipados (6)
+                          </div>
+                          {allowUnarmed && hero.loadout.mainHand !== 'unarmed_fists' && (
                             <button
-                              onClick={() => onUsePotion(selectedHero.draftId)}
-                              disabled={tower.potions <= 0}
-                              className="rounded border border-emerald-500/50 bg-emerald-950/40 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/40 disabled:opacity-40 cursor-pointer"
+                              onClick={() => onEquipItem(hero.draftId, 'mainHand', 'unarmed_fists')}
+                              className="rounded border border-[#355282] bg-[#162745] px-2 py-0.5 text-[10px] font-semibold text-[#d9e5f7] hover:border-[#f4cc6c]/60 cursor-pointer"
                             >
-                              Usar Poção (+36 PV)
+                              Usar Punhos
                             </button>
                           )}
                         </div>
+                        {equippedSlots.map(
+                          ({
+                            slot,
+                            itemId,
+                            uid,
+                            refineLevel,
+                            imbuedElement,
+                            rarity,
+                            rarePassive,
+                            epicTrigger,
+                            canUnequip,
+                            blockedByTwoHand,
+                          }) => {
+                            const info = getTowerGearStatMetrics(
+                              slot,
+                              itemId,
+                              imbuedElement,
+                              refineLevel,
+                              uid,
+                              rarity,
+                              rarePassive,
+                              epicTrigger,
+                            );
+                            const isEmpty = itemId === 'none';
+                            const slotSetDef =
+                              !isEmpty && !blockedByTwoHand ? getItemSetDef(slot, itemId) : null;
+
+                            return (
+                              <div
+                                key={slot}
+                                className={`rounded-lg border p-3 space-y-1.5 ${
+                                  isEmpty
+                                    ? 'border-[#263c63] bg-[#0e182b]/75'
+                                    : info.rarity !== 'normal'
+                                      ? `${RARITY_BORDER_CLASSES[info.rarity]} bg-[#101c33]`
+                                      : slotSetDef
+                                        ? 'border-emerald-500/60 bg-[#101f33]'
+                                        : 'border-[#334f7d] bg-[#101c33]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2.5">
+                                  <div className="flex items-start gap-2.5 min-w-0">
+                                    <EquipmentSlotTile
+                                      slot={slot}
+                                      itemId={blockedByTwoHand ? 'none' : itemId}
+                                      rarity={info.rarity}
+                                      refineLevel={refineLevel}
+                                      imbuedElement={imbuedElement}
+                                      isSetItem={Boolean(slotSetDef)}
+                                      size="md"
+                                      emptyLabel={blockedByTwoHand ? '2M' : '—'}
+                                      onClick={() =>
+                                        setChestFilter((prev) => (prev === slot ? 'all' : slot))
+                                      }
+                                      title={info.name}
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#8fa9d4]">
+                                          {TOWER_SLOT_LABELS[slot]}
+                                        </span>
+                                        <span className="text-[10px] text-[#7892bf]">
+                                          · {info.sublabel}
+                                        </span>
+                                        {slotSetDef && (
+                                          <span className="text-[10px] font-bold uppercase text-emerald-300">
+                                            · Conjunto
+                                          </span>
+                                        )}
+                                        {!isEmpty && info.rarity !== 'normal' && (
+                                          <span
+                                            className={`text-[10px] font-bold uppercase ${RARITY_TEXT_CLASSES[info.rarity]}`}
+                                          >
+                                            · {RARITY_LABELS[info.rarity]}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div
+                                        className={`text-sm font-bold mt-0.5 truncate ${
+                                          isEmpty ? 'text-[#738ab3]' : RARITY_TEXT_CLASSES[info.rarity]
+                                        }`}
+                                      >
+                                        {blockedByTwoHand
+                                          ? 'Bloqueado (Arma de 2 Mãos)'
+                                          : isEmpty
+                                            ? 'Espaço Vazio'
+                                            : info.name}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {canUnequip && !blockedByTwoHand && (
+                                    <button
+                                      onClick={() => onEquipItem(hero.draftId, slot, 'none')}
+                                      className="flex items-center gap-1 rounded border border-[#355282] bg-[#162745] px-2 py-1 text-[11px] font-semibold text-[#d9e5f7] hover:border-rose-400/70 hover:text-rose-200 transition cursor-pointer whitespace-nowrap shrink-0"
+                                    >
+                                      <X className="w-3 h-3" />
+                                      Remover
+                                    </button>
+                                  )}
+                                </div>
+
+                                {!blockedByTwoHand && info.stats.length > 0 && (
+                                  <div className="flex flex-wrap gap-x-2.5 gap-y-1 font-mono text-[11px] text-amber-200 tabular-nums">
+                                    {info.stats.map((st, idx) => (
+                                      <span key={idx}>{st}</span>
+                                    ))}
+                                    {slot === 'mainHand' && rangeBonusFromEffects > 0 && (
+                                      <span className="text-orange-300">
+                                        (Efetivo: Alcance {derived.weaponRange})
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                {!blockedByTwoHand && !isEmpty && info.raritySummary && (
+                                  <div
+                                    className={`text-[11px] font-semibold ${RARITY_TEXT_CLASSES[info.rarity]}`}
+                                  >
+                                    {info.raritySummary}
+                                  </div>
+                                )}
+                                {slotSetDef && (
+                                  <div className="text-[11px] font-semibold text-emerald-300">
+                                    Conjunto: {slotSetDef.name}
+                                  </div>
+                                )}
+                                {!blockedByTwoHand && (
+                                  <div className="text-[11px] text-[#8b7d69]">{info.note}</div>
+                                )}
+                              </div>
+                            );
+                          },
+                        )}
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                        {/* Main Hand */}
-                        <div className="rounded-lg border border-[#322519] bg-[#120e0b] p-3 space-y-2">
-                          <label className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                            Mão Principal ({compatMainInstances.length + (allowUnarmed ? 1 : 0)} disponível)
-                          </label>
-                          <select
-                            value={
-                              selectedHero.loadout.mainHandUid !== undefined
-                                ? String(selectedHero.loadout.mainHandUid)
-                                : 'unarmed_fists'
-                            }
-                            onChange={(e) =>
-                              onEquipItem(
-                                selectedHero.draftId,
-                                'mainHand',
-                                e.target.value === 'unarmed_fists'
-                                  ? 'unarmed_fists'
-                                  : Number(e.target.value),
-                              )
-                            }
-                            className="w-full rounded border border-[#4a3723] bg-[#0c0907] px-2.5 py-1.5 font-semibold text-white"
-                          >
-                            {allowUnarmed && (
-                              <option value="unarmed_fists">
-                                {MAIN_HAND_WEAPONS.unarmed_fists.name} (1M · Dano {MAIN_HAND_WEAPONS.unarmed_fists.damage})
-                              </option>
-                            )}
-                            {compatMainInstances.map((inst) => {
-                              const w = MAIN_HAND_WEAPONS[inst.itemId as MainHandId];
-                              const bonus = inst.refineLevel * 2;
-                              const setMark = getItemSetDef('mainHand', inst.itemId) ? ' · Conj.' : '';
-                              const reqCheck = checkHeroMeetsItemRequirements(selectedHero, 'mainHand', inst.itemId);
-                              return (
-                                <option key={inst.uid} value={String(inst.uid)} disabled={!reqCheck.ok}>
-                                  {formatItemInstanceLabel(inst, true)}{setMark} ({w.hands}M · Dano{' '}
-                                  {w.isMagic ? w.damage : w.damage + bonus}
-                                  {w.isMagic && bonus > 0 ? ` +${bonus} Mág` : ''}) · {ownerTag(inst)}{reqTag('mainHand', inst.itemId)}
-                                </option>
-                              );
-                            })}
-                          </select>
-                          <p className="text-[11px] text-[#9f917c]">
-                            {MAIN_HAND_WEAPONS[selectedHero.loadout.mainHand].effectText}
-                            {(() => {
-                              const s = getItemSetDef('mainHand', selectedHero.loadout.mainHand);
-                              return s ? (
-                                <span className="font-semibold text-emerald-300">
-                                  {' '}· Conjunto: {s.name}
-                                </span>
-                              ) : null;
-                            })()}
-                            {(selectedHero.loadout.mainHandRarity ?? 'normal') !== 'normal' && (
-                              <span
-                                className={`font-semibold ${
-                                  RARITY_TEXT_CLASSES[selectedHero.loadout.mainHandRarity ?? 'normal']
-                                }`}
-                              >
-                                {' '}·{' '}
-                                {getRarityBonusSummary(
-                                  'mainHand',
-                                  selectedHero.loadout.mainHand,
-                                  selectedHero.loadout.mainHandRarity,
-                                  selectedHero.loadout.mainHandRarePassive,
-                                  selectedHero.loadout.mainHandEpicTrigger,
-                                )}
-                              </span>
-                            )}
-                            {(selectedHero.loadout.mainHandRefine ?? 0) > 0 && (
-                              <span className="text-orange-300 font-semibold">
-                                {' '}· Aprimoramento: {getRefineBonusSummary('mainHand', selectedHero.loadout.mainHand, selectedHero.loadout.mainHandRefine ?? 0)}
-                              </span>
-                            )}
-                          </p>
-                        </div>
+                      <EquipmentSetSynergyList loadout={hero.loadout} />
 
-                        {/* Off Hand */}
-                        <div className="rounded-lg border border-[#322519] bg-[#120e0b] p-3 space-y-2">
-                          <label className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                            Mão Secundária
-                          </label>
-                          <select
-                            value={
-                              selectedHero.loadout.offHandUid !== undefined
-                                ? String(selectedHero.loadout.offHandUid)
-                                : 'none'
-                            }
-                            disabled={
-                              MAIN_HAND_WEAPONS[selectedHero.loadout.mainHand].hands === 2 ||
-                              compatOffInstances.length === 0
-                            }
-                            onChange={(e) =>
-                              onEquipItem(
-                                selectedHero.draftId,
-                                'offHand',
-                                e.target.value === 'none' ? 'none' : Number(e.target.value),
-                              )
-                            }
-                            className="w-full rounded border border-[#4a3723] bg-[#0c0907] px-2.5 py-1.5 font-semibold text-white disabled:opacity-45"
-                          >
-                            <option value="none">{OFF_HAND_ITEMS.none.name}</option>
-                            {compatOffInstances.map((inst) => {
-                              const reqCheck = checkHeroMeetsItemRequirements(selectedHero, 'offHand', inst.itemId);
-                              return (
-                                <option key={inst.uid} value={String(inst.uid)} disabled={!reqCheck.ok}>
-                                  {formatItemInstanceLabel(inst)}
-                                  {getItemSetDef('offHand', inst.itemId) ? ' · Conj.' : ''} · {ownerTag(inst)}{reqTag('offHand', inst.itemId)}
-                                </option>
-                              );
-                            })}
-                          </select>
-                          <p className="text-[11px] text-[#9f917c]">
-                            {OFF_HAND_ITEMS[selectedHero.loadout.offHand].effectText}
-                            {(() => {
-                              const s = getItemSetDef('offHand', selectedHero.loadout.offHand);
-                              return s ? (
-                                <span className="font-semibold text-emerald-300">
-                                  {' '}· Conjunto: {s.name}
-                                </span>
-                              ) : null;
-                            })()}
-                            {(selectedHero.loadout.offHandRarity ?? 'normal') !== 'normal' && (
-                              <span
-                                className={`font-semibold ${
-                                  RARITY_TEXT_CLASSES[selectedHero.loadout.offHandRarity ?? 'normal']
-                                }`}
-                              >
-                                {' '}·{' '}
-                                {getRarityBonusSummary(
-                                  'offHand',
-                                  selectedHero.loadout.offHand,
-                                  selectedHero.loadout.offHandRarity,
-                                  selectedHero.loadout.offHandRarePassive,
-                                  selectedHero.loadout.offHandEpicTrigger,
-                                )}
-                              </span>
+                      {/* Individual Hero Backpack (4 + FOR slots, inter-hero transfer outside combat) */}
+                      {(() => {
+                        const heroFor = getHeroBaseAttributesForRequirements(hero).FOR;
+                        const bpCap = getHeroBackpackCapacity(heroFor);
+                        const bpUsage = getHeroBackpackUsage(hero.backpack, allInstances, heroFor);
+                        const otherHeroes = tower.roster.filter((h) => h.draftId !== hero.draftId);
+                        const activeRecipientId =
+                          transferTargetId && otherHeroes.some((h) => h.draftId === transferTargetId)
+                            ? transferTargetId
+                            : (otherHeroes[0]?.draftId ?? '');
+                        return (
+                          <div className="border-t border-[#2e2217] pt-3 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                                Mochila Individual (FOR {heroFor} → {bpUsage.usedSlots}/{bpCap} espaços)
+                              </div>
+                              {otherHeroes.length > 0 && onTransferBackpackEntry && (
+                                <div className="flex items-center gap-1.5 text-[11px]">
+                                  <span className="text-[#9f917c]">Transferir p/:</span>
+                                  <select
+                                    value={activeRecipientId}
+                                    onChange={(e) => setTransferTargetId(e.target.value)}
+                                    className="rounded border border-[#4a3723] bg-[#100d0a] px-2 py-0.5 text-[11px] text-[#f4efe6]"
+                                  >
+                                    {otherHeroes.map((oh) => {
+                                      const ohFor = getHeroBaseAttributesForRequirements(oh).FOR;
+                                      const ohCap = getHeroBackpackCapacity(ohFor);
+                                      const ohUsed = getHeroBackpackUsage(
+                                        oh.backpack,
+                                        allInstances,
+                                        ohFor,
+                                      ).usedSlots;
+                                      return (
+                                        <option key={oh.draftId} value={oh.draftId}>
+                                          {oh.label.split(',')[0]} ({ohUsed}/{ohCap})
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </div>
+                              )}
+                            </div>
+                            <p className="text-[10px] text-[#9f917c]">
+                              Consumíveis empilham até 3 por espaço · Troca entre mochilas disponível em todos os andares fora de combate.
+                            </p>
+                            {(hero.backpack ?? []).length === 0 ? (
+                              <div className="rounded-lg border border-[#2f2318] bg-[#110d0a] px-3 py-2 text-[11px] text-[#8b7d69]">
+                                Mochila vazia ({bpCap} espaços livres para poções, ervas, antídotos, óleos e pergaminhos).
+                              </div>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {(hero.backpack ?? []).map((entry) => {
+                                  const metaItem =
+                                    entry.kind === 'consumable' && entry.consumableId
+                                      ? CONSUMABLE_CATALOG[entry.consumableId]
+                                      : null;
+                                  const backpackInst =
+                                    entry.kind === 'item'
+                                      ? allInstances.find((i) => i.uid === entry.itemUid)
+                                      : undefined;
+                                  const backpackInstInfo = backpackInst
+                                    ? getTowerGearStatMetrics(
+                                        backpackInst.slot,
+                                        backpackInst.itemId,
+                                        backpackInst.imbuedElement,
+                                        backpackInst.refineLevel,
+                                        backpackInst.uid,
+                                        backpackInst.rarity ?? 'normal',
+                                        backpackInst.rarePassive,
+                                        backpackInst.epicTrigger,
+                                      )
+                                    : null;
+                                  const label =
+                                    entry.kind === 'consumable'
+                                      ? `${metaItem?.name ?? 'Consumível'} ×${entry.quantity}`
+                                      : entry.kind === 'cargo'
+                                        ? `${entry.cargoLabel ?? 'Carga Pesada'} (2 espaços)`
+                                        : backpackInst
+                                          ? formatItemInstanceLabel(backpackInst)
+                                          : 'Item';
+                                  const outsideConsumableId =
+                                    entry.kind === 'consumable' &&
+                                    (entry.consumableId === 'potion' ||
+                                      entry.consumableId === 'greater_potion' ||
+                                      entry.consumableId === 'mana_herb')
+                                      ? entry.consumableId
+                                      : null;
+                                  const canUseOutside =
+                                    outsideConsumableId !== null &&
+                                    Boolean(onUseConsumableOutside) &&
+                                    (outsideConsumableId === 'mana_herb'
+                                      ? curPm < derived.maxPm
+                                      : curHp < derived.maxHp);
+                                  return (
+                                    <div
+                                      key={entry.id}
+                                      className="flex items-center justify-between gap-2 rounded-lg border border-[#32261b] bg-[#110d0a] px-3 py-1.5 text-xs"
+                                    >
+                                      <div className="min-w-0">
+                                        <span className="font-semibold text-[#f4efe6] truncate block">
+                                          {label}
+                                        </span>
+                                        {metaItem && (
+                                          <span className="text-[10px] text-[#9f917c] block truncate">
+                                            {metaItem.effectText}
+                                          </span>
+                                        )}
+                                        {backpackInstInfo && backpackInstInfo.stats.length > 0 && (
+                                          <span className="font-mono text-[10px] text-amber-200/90 block truncate tabular-nums">
+                                            {backpackInstInfo.stats.join(' · ')}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        {outsideConsumableId && onUseConsumableOutside && (
+                                          <button
+                                            type="button"
+                                            disabled={!canUseOutside}
+                                            onClick={() =>
+                                              onUseConsumableOutside(
+                                                hero.draftId,
+                                                outsideConsumableId,
+                                              )
+                                            }
+                                            className="rounded border border-sky-500/45 bg-sky-950/35 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-900/45 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                                          >
+                                            Usar
+                                          </button>
+                                        )}
+                                        {entry.kind !== 'cargo' &&
+                                          activeRecipientId &&
+                                          onTransferBackpackEntry && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                onTransferBackpackEntry(
+                                                  hero.draftId,
+                                                  activeRecipientId,
+                                                  entry.id,
+                                                )
+                                              }
+                                              className="rounded border border-emerald-500/45 bg-emerald-950/35 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-900/45 cursor-pointer whitespace-nowrap"
+                                            >
+                                              Transferir 1
+                                            </button>
+                                          )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             )}
-                            {(selectedHero.loadout.offHandRefine ?? 0) > 0 && (
-                              <span className="text-cyan-300 font-semibold">
-                                {' '}· Aprimoramento: {getRefineBonusSummary('offHand', selectedHero.loadout.offHand, selectedHero.loadout.offHandRefine ?? 0)}
-                              </span>
-                            )}
-                          </p>
-                        </div>
+                          </div>
+                        );
+                      })()}
 
-                        {/* Armor */}
-                        <div className="rounded-lg border border-[#322519] bg-[#120e0b] p-3 space-y-2">
-                          <label className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                            Armadura
-                          </label>
-                          <select
-                            value={
-                              selectedHero.loadout.armorUid !== undefined
-                                ? String(selectedHero.loadout.armorUid)
-                                : ''
-                            }
-                            onChange={(e) =>
-                              onEquipItem(selectedHero.draftId, 'armor', Number(e.target.value))
-                            }
-                            className="w-full rounded border border-[#4a3723] bg-[#0c0907] px-2.5 py-1.5 font-semibold text-white"
-                          >
-                            {armorInstances.map((inst) => {
-                              const a = ARMORS[inst.itemId as ArmorId];
-                              const rarBonus = inst.rarity === 'epic' ? 4 : inst.rarity === 'rare' ? 2 : 0;
-                              const setMark = getItemSetDef('armor', inst.itemId) ? ' · Conj.' : '';
-                              const reqCheck = checkHeroMeetsItemRequirements(selectedHero, 'armor', inst.itemId);
-                              return (
-                                <option key={inst.uid} value={String(inst.uid)} disabled={!reqCheck.ok}>
-                                  {formatItemInstanceLabel(inst, true)}{setMark} (RD {a.physicalRd + inst.refineLevel + rarBonus}/{a.magicRd + inst.refineLevel + rarBonus}) · {ownerTag(inst)}{reqTag('armor', inst.itemId)}
-                                </option>
-                              );
-                            })}
-                          </select>
-                          <p className="text-[11px] text-[#9f917c]">
-                            {ARMORS[selectedHero.loadout.armor].effectText}
-                            {(() => {
-                              const s = getItemSetDef('armor', selectedHero.loadout.armor);
-                              return s ? (
-                                <span className="font-semibold text-emerald-300">
-                                  {' '}· Conjunto: {s.name}
-                                </span>
-                              ) : null;
-                            })()}
-                            {(selectedHero.loadout.armorRarity ?? 'normal') !== 'normal' && (
-                              <span
-                                className={`font-semibold ${
-                                  RARITY_TEXT_CLASSES[selectedHero.loadout.armorRarity ?? 'normal']
-                                }`}
-                              >
-                                {' '}·{' '}
-                                {getRarityBonusSummary(
-                                  'armor',
-                                  selectedHero.loadout.armor,
-                                  selectedHero.loadout.armorRarity,
-                                  selectedHero.loadout.armorRarePassive,
-                                  selectedHero.loadout.armorEpicTrigger,
-                                )}
-                              </span>
-                            )}
-                            {(selectedHero.loadout.armorRefine ?? 0) > 0 && (
-                              <span className="text-cyan-300 font-semibold">
-                                {' '}· Aprimoramento: {getRefineBonusSummary('armor', selectedHero.loadout.armor, selectedHero.loadout.armorRefine ?? 0)}
-                              </span>
-                            )}
-                          </p>
+                      {/* Available Skills, Spells & Actions */}
+                      <div className="border-t border-[#2e2217] pt-3 space-y-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                          Habilidades, Magias &amp; Ações Disponíveis ({heroSkills.length})
                         </div>
-
-                        {/* Helmet */}
-                        <div className="rounded-lg border border-[#322519] bg-[#120e0b] p-3 space-y-2">
-                          <label className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
-                            Capacete / Elmo ({helmetInstances.length})
-                          </label>
-                          <select
-                            value={
-                              selectedHero.loadout.helmetUid !== undefined
-                                ? String(selectedHero.loadout.helmetUid)
-                                : 'none'
-                            }
-                            disabled={helmetInstances.length === 0}
-                            onChange={(e) =>
-                              onEquipItem(
-                                selectedHero.draftId,
-                                'helmet',
-                                e.target.value === 'none' ? 'none' : Number(e.target.value),
-                              )
-                            }
-                            className="w-full rounded border border-[#4a3723] bg-[#0c0907] px-2.5 py-1.5 font-semibold text-white disabled:opacity-45"
-                          >
-                            <option value="none">{HELMETS.none.name}</option>
-                            {helmetInstances.map((inst) => {
-                              const reqCheck = checkHeroMeetsItemRequirements(selectedHero, 'helmet', inst.itemId);
-                              return (
-                                <option key={inst.uid} value={String(inst.uid)} disabled={!reqCheck.ok}>
-                                  {formatItemInstanceLabel(inst, true)} · {ownerTag(inst)}{reqTag('helmet', inst.itemId)}
-                                </option>
-                              );
-                            })}
-                          </select>
-                          <p className="text-[11px] text-[#9f917c]">
-                            {HELMETS[selectedHero.loadout.helmet ?? 'none'].effectText}
-                            {(selectedHero.loadout.helmetRefine ?? 0) > 0 && (
-                              <span className="text-cyan-300 font-semibold">
-                                {' '}· Aprimoramento: {getRefineBonusSummary('helmet', selectedHero.loadout.helmet ?? 'none', selectedHero.loadout.helmetRefine ?? 0)}
-                              </span>
-                            )}
-                          </p>
-                        </div>
-
-                        {/* Ring */}
-                        <div className="rounded-lg border border-[#322519] bg-[#120e0b] p-3 space-y-2">
-                          <label className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                            Anel
-                          </label>
-                          <select
-                            value={
-                              selectedHero.loadout.ringUid !== undefined
-                                ? String(selectedHero.loadout.ringUid)
-                                : 'none'
-                            }
-                            disabled={ringInstances.length === 0}
-                            onChange={(e) =>
-                              onEquipItem(
-                                selectedHero.draftId,
-                                'ring',
-                                e.target.value === 'none' ? 'none' : Number(e.target.value),
-                              )
-                            }
-                            className="w-full rounded border border-[#4a3723] bg-[#0c0907] px-2.5 py-1.5 font-semibold text-white disabled:opacity-45"
-                          >
-                            <option value="none">{RINGS.none.name}</option>
-                            {ringInstances.map((inst) => (
-                              <option key={inst.uid} value={String(inst.uid)}>
-                                {formatItemInstanceLabel(inst)}
-                                {getItemSetDef('ring', inst.itemId) ? ' · Conj.' : ''} · {ownerTag(inst)}
-                              </option>
-                            ))}
-                          </select>
-                          <p className="text-[11px] text-[#9f917c]">
-                            {RINGS[selectedHero.loadout.ring].effectText}
-                            {(() => {
-                              const s = getItemSetDef('ring', selectedHero.loadout.ring);
-                              return s ? (
-                                <span className="font-semibold text-emerald-300">
-                                  {' '}· Conjunto: {s.name}
-                                </span>
-                              ) : null;
-                            })()}
-                            {(selectedHero.loadout.ringRarity ?? 'normal') !== 'normal' && (
-                              <span
-                                className={`font-semibold ${
-                                  RARITY_TEXT_CLASSES[selectedHero.loadout.ringRarity ?? 'normal']
-                                }`}
+                        <div className="space-y-1.5 max-h-64 overflow-y-auto tactical-scroll pr-1">
+                          {heroSkills.map((sk) => {
+                            const effCd =
+                              sk.category === 'class_skill' && sk.cooldown > 0
+                                ? applyDexCooldownReduction(sk.cooldown, derived.attributes.DEX)
+                                : sk.cooldown;
+                            const dexSaved = Math.max(0, sk.cooldown - effCd);
+                            return (
+                              <div
+                                key={sk.id}
+                                className="rounded-lg border border-[#2f2318] bg-[#110d0a] px-3 py-2 text-xs space-y-0.5"
                               >
-                                {' '}·{' '}
-                                {getRarityBonusSummary(
-                                  'ring',
-                                  selectedHero.loadout.ring,
-                                  selectedHero.loadout.ringRarity,
-                                  selectedHero.loadout.ringRarePassive,
-                                  selectedHero.loadout.ringEpicTrigger,
-                                )}
-                              </span>
-                            )}
-                          </p>
-                        </div>
-
-                        {/* Amulet */}
-                        <div className="rounded-lg border border-[#322519] bg-[#120e0b] p-3 space-y-2">
-                          <label className="text-[11px] font-bold uppercase tracking-wider text-purple-300">
-                            Amuleto / Colar
-                          </label>
-                          <select
-                            value={
-                              selectedHero.loadout.amuletUid !== undefined
-                                ? String(selectedHero.loadout.amuletUid)
-                                : 'none'
-                            }
-                            disabled={amuletInstances.length === 0}
-                            onChange={(e) =>
-                              onEquipItem(
-                                selectedHero.draftId,
-                                'amulet',
-                                e.target.value === 'none' ? 'none' : Number(e.target.value),
-                              )
-                            }
-                            className="w-full rounded border border-[#4a3723] bg-[#0c0907] px-2.5 py-1.5 font-semibold text-white disabled:opacity-45"
-                          >
-                            <option value="none">{AMULETS.none.name}</option>
-                            {amuletInstances.map((inst) => (
-                              <option key={inst.uid} value={String(inst.uid)}>
-                                {formatItemInstanceLabel(inst)}
-                                {getItemSetDef('amulet', inst.itemId) ? ' · Conj.' : ''} · {ownerTag(inst)}
-                              </option>
-                            ))}
-                          </select>
-                          <p className="text-[11px] text-[#9f917c]">
-                            {AMULETS[selectedHero.loadout.amulet].effectText}
-                            {(() => {
-                              const s = getItemSetDef('amulet', selectedHero.loadout.amulet);
-                              return s ? (
-                                <span className="font-semibold text-emerald-300">
-                                  {' '}· Conjunto: {s.name}
-                                </span>
-                              ) : null;
-                            })()}
-                            {(selectedHero.loadout.amuletRarity ?? 'normal') !== 'normal' && (
-                              <span
-                                className={`font-semibold ${
-                                  RARITY_TEXT_CLASSES[selectedHero.loadout.amuletRarity ?? 'normal']
-                                }`}
-                              >
-                                {' '}·{' '}
-                                {getRarityBonusSummary(
-                                  'amulet',
-                                  selectedHero.loadout.amulet,
-                                  selectedHero.loadout.amuletRarity,
-                                  selectedHero.loadout.amuletRarePassive,
-                                  selectedHero.loadout.amuletEpicTrigger,
-                                )}
-                              </span>
-                            )}
-                          </p>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-[#f4efe6]">{sk.name}</span>
+                                  <span className="font-mono text-[10px] font-bold text-amber-300 tabular-nums">
+                                    {sk.paCost} PA{sk.pmCost > 0 ? ` · ${sk.pmCost} PM` : ''}
+                                    {effCd > 0 ? (
+                                      <>
+                                        {' · '}Rec {effCd}t
+                                        {dexSaved > 0 ? (
+                                          <span className="text-emerald-300">
+                                            {' '}
+                                            (-{dexSaved} DEX)
+                                          </span>
+                                        ) : null}
+                                      </>
+                                    ) : null}{' '}
+                                    · Alc {sk.useWeaponRange ? derived.weaponRange : sk.range}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-[#b7ab98] leading-snug">
+                                  {sk.description}
+                                </p>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
+                    </div>
 
-                      <EquipmentSetSynergyList loadout={selectedHero.loadout} />
-                    </>
-                  );
-                })()}
-              </div>
+                    {/* RIGHT COLUMN: TOWER CHEST (UNEQUIPPED ITEMS + ALLY GEAR SWAP) */}
+                    <div className="lg:col-span-6 rounded-xl border border-[#4a3723] bg-[#16120e] p-4 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2e2217] pb-3">
+                        <div className="flex items-center gap-2">
+                          <Archive className="w-4 h-4 text-amber-300" />
+                          <h2 className="font-display text-base font-bold text-[#f7f1e3]">
+                            Baú da Torre
+                          </h2>
+                        </div>
+                        <span className="font-mono text-xs text-amber-300 tabular-nums">
+                          {unequippedInstances.length} item(ns) guardados
+                        </span>
+                      </div>
+
+                      {/* Category Filter */}
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            ['all', 'Todos'],
+                            ['mainHand', 'Mão Principal'],
+                            ['offHand', 'Mão Sec.'],
+                            ['armor', 'Armadura'],
+                            ['helmet', 'Capacete'],
+                            ['ring', 'Anel'],
+                            ['amulet', 'Amuleto'],
+                          ] as Array<['all' | EquipmentSlotKey, string]>
+                        ).map(([fKey, fLabel]) => (
+                          <button
+                            key={fKey}
+                            onClick={() => setChestFilter(fKey)}
+                            className={`rounded-md border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                              chestFilter === fKey
+                                ? 'border-amber-500 bg-amber-600 text-[#140e09]'
+                                : 'border-[#3a2b1d] bg-[#110d0a] text-[#d6cbb8] hover:border-amber-500/50'
+                            }`}
+                          >
+                            {fLabel}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Unequipped Chest Items */}
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                          Itens Guardados no Baú (Prontos para Equipar)
+                        </div>
+                        {filteredChestEntries.length === 0 ? (
+                          <div className="rounded-lg border border-[#2f2318] bg-[#110d0a] p-4 text-center text-xs text-[#8b7d69]">
+                            Nenhum item disponível nesta categoria no baú. Conquiste andares ou visite o Mercador na Pausa!
+                          </div>
+                        ) : (
+                          <div className="space-y-2 max-h-80 overflow-y-auto tactical-scroll pr-1">
+                            {filteredChestEntries.map((inst) => {
+                              const info = getTowerGearStatMetrics(
+                                inst.slot,
+                                inst.itemId,
+                                inst.imbuedElement,
+                                inst.refineLevel,
+                                inst.uid,
+                                inst.rarity ?? 'normal',
+                                inst.rarePassive,
+                                inst.epicTrigger,
+                              );
+                              const blockedOffHand = inst.slot === 'offHand' && isTwoHanded;
+                              const incompatibleMain =
+                                inst.slot === 'mainHand' &&
+                                !canProfessionUseMainHand(profId, inst.itemId as MainHandId);
+                              const incompatibleOff =
+                                inst.slot === 'offHand' &&
+                                !canProfessionUseOffHand(
+                                  profId,
+                                  hero.loadout.mainHand,
+                                  inst.itemId as OffHandId,
+                                );
+                              const reqCheck = checkHeroMeetsItemRequirements(
+                                hero,
+                                inst.slot,
+                                inst.itemId,
+                              );
+                              const reqLabel = formatEquipmentRequirements(reqCheck.requirements);
+                              const isBlocked =
+                                blockedOffHand || incompatibleMain || incompatibleOff || !reqCheck.ok;
+                              const instSetDef = getItemSetDef(inst.slot, inst.itemId);
+
+                              return (
+                                <div
+                                  key={inst.uid}
+                                  className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-[#110d0a] p-3 ${
+                                    info.rarity !== 'normal'
+                                      ? RARITY_BORDER_CLASSES[info.rarity]
+                                      : instSetDef
+                                        ? 'border-emerald-600/50'
+                                        : 'border-[#3a2b1d]'
+                                  } ${isBlocked ? 'opacity-60' : ''}`}
+                                >
+                                  <div className="space-y-1 min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span
+                                        className={`text-xs font-bold ${RARITY_TEXT_CLASSES[info.rarity]}`}
+                                      >
+                                        {info.name}
+                                      </span>
+                                      <span className="text-[10px] text-[#9f917c]">
+                                        · {TOWER_SLOT_LABELS[inst.slot]} · {info.sublabel}
+                                      </span>
+                                      {instSetDef && (
+                                        <span className="text-[10px] font-bold uppercase text-emerald-300">
+                                          · Conjunto
+                                        </span>
+                                      )}
+                                      {info.rarity !== 'normal' && (
+                                        <span
+                                          className={`text-[10px] font-bold uppercase ${RARITY_TEXT_CLASSES[info.rarity]}`}
+                                        >
+                                          · {RARITY_LABELS[info.rarity]}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 font-mono text-[11px] text-[#d6cbb8] tabular-nums">
+                                      {info.stats.map((st, idx) => (
+                                        <span key={idx}>{st}</span>
+                                      ))}
+                                    </div>
+                                    {reqLabel && (
+                                      <div
+                                        className={`text-[10px] font-mono ${
+                                          reqCheck.ok
+                                            ? 'text-[#9f917c]'
+                                            : 'text-rose-300 font-semibold'
+                                        }`}
+                                      >
+                                        Req: {reqLabel}{' '}
+                                        {!reqCheck.ok && reqCheck.reason
+                                          ? `(${reqCheck.reason})`
+                                          : ''}
+                                      </div>
+                                    )}
+                                    {info.raritySummary && (
+                                      <div
+                                        className={`text-[10px] font-semibold ${RARITY_TEXT_CLASSES[info.rarity]}`}
+                                      >
+                                        {info.raritySummary}
+                                      </div>
+                                    )}
+                                    {instSetDef && (
+                                      <div className="text-[10px] font-semibold text-emerald-300">
+                                        Conjunto: {instSetDef.name} · 2p: {instSetDef.tier2Label}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  <button
+                                    disabled={isBlocked}
+                                    title={
+                                      incompatibleMain || incompatibleOff
+                                        ? `Restrito pela profissão ${PROFESSION_DEFINITIONS[profId].name}`
+                                        : !reqCheck.ok
+                                          ? `Requisitos não atendidos: ${reqCheck.reason ?? ''}`
+                                          : blockedOffHand
+                                            ? 'Desequipe a arma de 2 Mãos antes de equipar item secundário'
+                                            : `Equipar em ${hero.label.split(',')[0]}`
+                                    }
+                                    onClick={() => onEquipItem(hero.draftId, inst.slot, inst.uid)}
+                                    className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-bold text-[#140e09] hover:bg-amber-500 disabled:opacity-35 transition cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                                  >
+                                    {incompatibleMain || incompatibleOff
+                                      ? 'Restrito'
+                                      : !reqCheck.ok
+                                        ? 'Req. Nv/Attr'
+                                        : blockedOffHand
+                                          ? 'Requer 1M'
+                                          : 'Equipar'}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Gear Equipped by Allies (Quick Swap) */}
+                      {filteredAllyEntries.length > 0 && (
+                        <div className="border-t border-[#2e2217] pt-3 space-y-2">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                            Equipado em Aliados (Troca Rápida)
+                          </div>
+                          <div className="space-y-2 max-h-60 overflow-y-auto tactical-scroll pr-1">
+                            {filteredAllyEntries.map(({ inst, ownerName }) => {
+                              const info = getTowerGearStatMetrics(
+                                inst.slot,
+                                inst.itemId,
+                                inst.imbuedElement,
+                                inst.refineLevel,
+                                inst.uid,
+                                inst.rarity ?? 'normal',
+                                inst.rarePassive,
+                                inst.epicTrigger,
+                              );
+                              const blockedOffHand = inst.slot === 'offHand' && isTwoHanded;
+                              const incompatibleMain =
+                                inst.slot === 'mainHand' &&
+                                !canProfessionUseMainHand(profId, inst.itemId as MainHandId);
+                              const incompatibleOff =
+                                inst.slot === 'offHand' &&
+                                !canProfessionUseOffHand(
+                                  profId,
+                                  hero.loadout.mainHand,
+                                  inst.itemId as OffHandId,
+                                );
+                              const reqCheck = checkHeroMeetsItemRequirements(
+                                hero,
+                                inst.slot,
+                                inst.itemId,
+                              );
+                              const isBlocked =
+                                blockedOffHand || incompatibleMain || incompatibleOff || !reqCheck.ok;
+                              const alreadyWearing =
+                                getHeroUidForSlot(hero, inst.slot) === inst.uid;
+                              const instSetDef = getItemSetDef(inst.slot, inst.itemId);
+
+                              return (
+                                <div
+                                  key={inst.uid}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#2f2318] bg-[#100d0a] px-3 py-2"
+                                >
+                                  <div className="space-y-0.5 min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                                      <span
+                                        className={`font-semibold ${RARITY_TEXT_CLASSES[info.rarity]}`}
+                                      >
+                                        {info.name}
+                                      </span>
+                                      <span className="text-[10px] text-sky-300">
+                                        Em uso por {ownerName}
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap gap-x-2 font-mono text-[10px] text-[#9f917c] tabular-nums">
+                                      {info.stats.map((st, sIdx) => (
+                                        <span key={sIdx}>{st}</span>
+                                      ))}
+                                    </div>
+                                    {!reqCheck.ok && (
+                                      <div className="text-[10px] font-mono text-rose-300">
+                                        Req: {reqCheck.reason ?? ''}
+                                      </div>
+                                    )}
+                                    {instSetDef && (
+                                      <div className="text-[10px] font-semibold text-emerald-300">
+                                        Conjunto: {instSetDef.name}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {!alreadyWearing && (
+                                    <button
+                                      disabled={isBlocked}
+                                      onClick={() => onEquipItem(hero.draftId, inst.slot, inst.uid)}
+                                      className="flex items-center gap-1 rounded border border-sky-500/45 bg-sky-950/35 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-900/45 disabled:opacity-35 transition cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                                    >
+                                      <ArrowRightLeft className="w-3 h-3" />
+                                      {incompatibleMain || incompatibleOff
+                                        ? 'Restrito'
+                                        : !reqCheck.ok
+                                          ? 'Req.'
+                                          : 'Trocar'}
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1287,16 +2070,39 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
 
                 {/* Merchant Offers */}
                 <div className="rounded-xl border border-[#3a2b1d] bg-[#151210] p-4 space-y-3">
-                  <div className="flex items-center gap-2">
-                    <ShoppingBag className="w-4 h-4 text-amber-300" />
-                    <h3 className="font-display text-sm font-bold text-amber-200">
-                      Mercador Itinerante da Torre
-                    </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShoppingBag className="w-4 h-4 text-amber-300" />
+                      <h3 className="font-display text-sm font-bold text-amber-200">
+                        Mercador Itinerante da Torre
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={tower.gold < 50}
+                      onClick={onResetMarketOffers}
+                      title="Gasta 50 Ouro para sortear novos itens à venda no Mercador"
+                      className="flex items-center gap-1.5 rounded-lg border border-amber-500/55 bg-amber-950/35 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-900/45 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
+                      Resetar Itens (50 Ouro)
+                    </button>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                     {tower.marketOffers.map((offer) => {
                       const price = getTowerEffectiveMarketPrice(tower, offer.price);
-                      const canBuy = !offer.purchased && tower.gold >= price;
+                      const consumableKind: ConsumableId | null =
+                        offer.kind === 'potion' ||
+                        offer.kind === 'greater_potion' ||
+                        offer.kind === 'mana_herb' ||
+                        offer.kind === 'antidote' ||
+                        offer.kind === 'elemental_oil' ||
+                        offer.kind === 'ward_scroll'
+                          ? offer.kind
+                          : null;
+                      const hasBackpackRoom =
+                        !consumableKind || canAnyTowerHeroCarryConsumable(tower, consumableKind);
+                      const canBuy = !offer.purchased && tower.gold >= price && hasBackpackRoom;
                       const offerRarity = offer.rarity ?? 'normal';
                       const offerSet = getOfferOrRewardSetDef(offer);
                       return (
@@ -1338,7 +2144,11 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
                             disabled={!canBuy}
                             className="w-full rounded-md bg-amber-600 px-3 py-1.5 text-xs font-bold text-[#140e09] hover:bg-amber-500 disabled:opacity-35 cursor-pointer font-mono tabular-nums"
                           >
-                            {offer.purchased ? 'Comprado' : `Comprar · ${price} Ouro`}
+                            {offer.purchased
+                              ? 'Comprado'
+                              : !hasBackpackRoom
+                                ? 'Mochilas Cheias'
+                                : `Comprar · ${price} Ouro`}
                           </button>
                         </div>
                       );

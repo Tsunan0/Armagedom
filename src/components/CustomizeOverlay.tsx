@@ -13,6 +13,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { computeDerivedUnitStats } from '../game/classes';
+import { BOSS_RD_MULTIPLIER } from '../game/combatEngine';
 import { ELEMENT_META, ELEMENT_ORDER } from '../game/elements';
 import {
   AMULET_ORDER,
@@ -25,6 +26,7 @@ import {
   getCoherentArmorIds,
   getCoherentMainHandPoolForProfession,
   getCoherentOffHandPoolForProfession,
+  HELMETS,
   inferElementForDraft,
   MAIN_HAND_ORDER,
   MAIN_HAND_WEAPONS,
@@ -60,9 +62,19 @@ import {
 } from '../game/skillTree';
 import { EquipmentSetSynergyList, getItemSetDef } from './EquipmentSetPanel';
 import {
+  getHeroBodySpriteKey,
+  getHeroHeadSpriteKey,
+  getHeroHeadStylesForGender,
+  pickDeterministicHeroHeadId,
+  pickRandomHeroHeadId,
+} from '../game/spriteCatalog';
+import { useSpriteStore } from '../game/spriteStore';
+import {
   AmuletId,
   ArmorId,
   AttributeKey,
+  HelmetId,
+  HeroGender,
   MainHandId,
   MonsterFamilyId,
   MonsterSubclassId,
@@ -73,8 +85,15 @@ import {
   RunState,
   UnitCustomizationDraft,
 } from '../game/types';
-import { AptitudeIcon, ArchetypeIcon } from './SetupOverlay';
+import { AptitudeIcon } from './SetupOverlay';
 import { SkillTreePanel } from './SkillTreePanel';
+import {
+  CroppedSpriteCanvas,
+  EquipmentSlotTile,
+  HeroPaperdoll,
+  SkillIconTile,
+  UnitAvatarFrame,
+} from './SpriteVisuals';
 
 interface CustomizeOverlayProps {
   drafts: UnitCustomizationDraft[];
@@ -118,6 +137,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
 }) => {
   const isRunMode = Boolean(runState?.active);
   const lockLevelTo1 = isRunMode || towerSetupMode;
+  const { hasSprite, resolve: resolveSprite, spriteSmoothing } = useSpriteStore();
   const [selectedId, setSelectedId] = useState<string>(drafts[0]?.draftId ?? '');
   const [middleTab, setMiddleTab] = useState<'gear' | 'skills'>('gear');
 
@@ -313,6 +333,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
       const updated: UnitCustomizationDraft = {
         ...d,
         profession: nextProf,
+        headSpriteId: pickRandomHeroHeadId(d.gender ?? 'male'),
         label: `${PROFESSION_DEFINITIONS[nextProf].name} (${teamLabel})`,
         humanBonusAttrs: getDefaultHumanAttrsForProfession(nextProf),
         loadout,
@@ -392,16 +413,16 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
   const selectedColorHex = getArchetypeColorHex(selected.unitClass, profKey);
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-20 flex items-center justify-center bg-[#090706]/82 p-3 sm:p-5">
-      <div className="flex h-[92vh] max-h-[840px] w-full max-w-6xl flex-col rounded-xl border border-[#4a3723] bg-[#120f0d]/96 shadow-2xl overflow-hidden">
+    <div className="pointer-events-auto fixed inset-0 z-20 flex items-center justify-center bg-[#070d19]/84 backdrop-blur-[2px] p-3 sm:p-5">
+      <div className="ro-window flex h-[92vh] max-h-[850px] w-full max-w-6xl flex-col rounded-xl overflow-hidden">
         {/* Top Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#36281b] bg-[#191410]/95 px-5 py-3">
+        <div className="ro-header flex flex-wrap items-center justify-between gap-3 px-5 py-3">
           <div className="flex items-center gap-3">
             <div
               className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
                 towerSetupMode
-                  ? 'border-indigo-500/45 bg-indigo-500/15 text-indigo-300'
-                  : 'border-amber-600/45 bg-amber-600/15 text-amber-300'
+                  ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-200'
+                  : 'border-[#f4cc6c]/60 bg-[#f4cc6c]/15 text-[#fde6a8]'
               }`}
             >
               {towerSetupMode ? (
@@ -413,14 +434,14 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
               )}
             </div>
             <div>
-              <h2 className="font-display text-base sm:text-lg font-bold tracking-wide text-[#f7f1e3]">
+              <h2 className="font-display text-base sm:text-lg font-bold tracking-wide text-[#f8f0dc]">
                 {towerSetupMode
                   ? 'Torre Infinita — Formação do Grupo Inicial (1 a 6 Heróis)'
                   : isRunMode && runState
                     ? `Preparação da Companhia — Ato 1 (${runState.act1Stats.arenasCompleted}/24)`
                     : 'Forja de Heróis, Árvore de Habilidades & Equipamentos'}
               </h2>
-              <p className="text-xs text-[#b7ab98]">
+              <p className="text-xs text-[#b7cde9]">
                 {towerSetupMode
                   ? 'Defina de 1 a 6 combatentes, escolha profissões, equipamentos iniciais e distribua 1 Ponto de Habilidade de Nv 1 antes do Andar 1'
                   : isRunMode
@@ -436,7 +457,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
             <div className="flex items-center gap-2">
               <button
                 onClick={onResetRecommendedAll}
-                className="flex items-center gap-1.5 rounded-lg border border-[#4a3723] bg-[#211a14] px-3 py-1.5 text-xs font-semibold text-[#e7ded0] hover:bg-[#2d231a] transition cursor-pointer whitespace-nowrap shrink-0"
+                className="ro-btn-royal flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Wand2 className="w-3.5 h-3.5 text-sky-300" />
                 Kits Ideais
@@ -448,7 +469,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     ? 'Sorteia profissões e kits iniciais para o grupo da Torre (Nv 1)'
                     : 'Sorteia profissões, níveis equilibrados, pontos de habilidade e equipamentos coerentes'
                 }
-                className="flex items-center gap-1.5 rounded-lg border border-amber-600/50 bg-[#241b13] px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-[#312418] transition cursor-pointer whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 rounded-lg border border-[#f4cc6c]/55 bg-[#2a3b5c] px-3 py-1.5 text-xs font-semibold text-[#fde6a8] hover:bg-[#354c75] transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Shuffle className="w-3.5 h-3.5" />
                 {towerSetupMode ? 'Sortear Grupo' : 'Aleatorizar Coerente'}
@@ -460,23 +481,23 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
         {/* Main 3-Column Body */}
         <div className="grid flex-1 grid-cols-1 lg:grid-cols-12 overflow-hidden">
           {/* Left Column: Roster Selector */}
-          <div className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-[#36281b] bg-[#16120f] overflow-y-auto tactical-scroll p-3 space-y-4">
+          <div className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-[#2b446e] bg-[#0e192d] overflow-y-auto tactical-scroll p-3 space-y-4">
             {towerSetupMode && onChangeTowerPartySize && (
-              <div className="rounded-lg border border-indigo-500/40 bg-[#181622] p-2.5 flex items-center justify-between gap-2">
+              <div className="rounded-lg border border-indigo-400/50 bg-[#17213d] p-2.5 flex items-center justify-between gap-2">
                 <div>
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-200">
                     Tamanho do Grupo
                   </div>
-                  <div className="text-[10px] text-[#a7a0b8]">
+                  <div className="text-[10px] text-[#9eb4d6]">
                     Até 6 combatentes na Torre
                   </div>
                 </div>
-                <div className="flex items-center gap-1 rounded-lg border border-indigo-500/35 bg-[#100e18] p-1 shrink-0">
+                <div className="flex items-center gap-1 rounded-lg border border-indigo-400/40 bg-[#0d1529] p-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => onChangeTowerPartySize(-1)}
                     disabled={blueDrafts.length <= 1}
-                    className="h-6 w-6 rounded bg-[#211d30] text-xs font-bold text-white hover:bg-[#2c2740] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                    className="h-6 w-6 rounded bg-[#213359] text-xs font-bold text-white hover:bg-[#2c4373] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
                   >
                     -
                   </button>
@@ -487,7 +508,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     type="button"
                     onClick={() => onChangeTowerPartySize(1)}
                     disabled={blueDrafts.length >= 6}
-                    className="h-6 w-6 rounded bg-[#211d30] text-xs font-bold text-white hover:bg-[#2c2740] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                    className="h-6 w-6 rounded bg-[#213359] text-xs font-bold text-white hover:bg-[#2c4373] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
                   >
                     +
                   </button>
@@ -514,15 +535,12 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                   const isSel = unit.draftId === selected.draftId;
                   const unitIsMonster = unit.isMonster || isMonsterArchetype(unit.unitClass);
                   const unitProf = resolveProfessionId(unit.profession);
-                  const colorHex = getArchetypeColorHex(unit.unitClass, unitProf);
-                  const subDef =
-                    unitIsMonster && unit.monsterSubclass
-                      ? MONSTER_SUBCLASSES[unit.monsterSubclass]
-                      : unitIsMonster
-                        ? MONSTER_SUBCLASSES[
-                            getDefaultSubclassForFamily(unit.unitClass as MonsterFamilyId)
-                          ]
-                        : null;
+                  const subId =
+                    unitIsMonster
+                      ? (unit.monsterSubclass ??
+                        getDefaultSubclassForFamily(unit.unitClass as MonsterFamilyId))
+                      : undefined;
+                  const subDef = subId ? MONSTER_SUBCLASSES[subId] : null;
 
                   const rosterSkills = getUnitSkills(
                     unit.unitClass,
@@ -535,43 +553,50 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     <button
                       key={unit.draftId}
                       onClick={() => setSelectedId(unit.draftId)}
-                      className={`w-full rounded-lg border p-2.5 text-left transition cursor-pointer ${
+                      className={`w-full rounded-lg border p-2 text-left transition cursor-pointer flex items-center gap-2.5 ${
                         isSel
                           ? unit.team === 'blue'
-                            ? 'border-sky-400 bg-sky-950/35 text-white'
-                            : 'border-rose-400 bg-rose-950/35 text-white'
-                          : 'border-[#322519] bg-[#1b1511] text-[#d6cbb8] hover:border-[#5e4730]'
+                            ? 'border-[#f4cc6c] bg-[#1a325c] text-white shadow-[0_0_12px_rgba(79,142,247,0.22)]'
+                            : 'border-rose-400 bg-[#3a1929] text-white shadow-[0_0_12px_rgba(244,63,94,0.2)]'
+                          : 'border-[#253b60] bg-[#13223b] text-[#d3e2f7] hover:border-[#4b72ad]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 text-xs font-bold truncate">
-                          <span style={{ color: colorHex }}>
-                            <ArchetypeIcon
-                              classId={unit.unitClass}
-                              aptitude={unitProf}
-                              className="w-3.5 h-3.5"
-                            />
+                      <UnitAvatarFrame
+                        isMonster={unitIsMonster}
+                        profession={unitProf}
+                        gender={unit.gender ?? 'male'}
+                        headSpriteId={unit.headSpriteId}
+                        monsterSubclass={subId}
+                        team={unit.team}
+                        size="sm"
+                        active={isSel}
+                        isBoss={Boolean(subDef?.isBoss)}
+                        name={unit.label}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-xs font-bold truncate text-[#f2f6ff]">
+                            {unit.label}
                           </span>
-                          {unit.label}
-                        </span>
-                        <span className="text-[10px] font-semibold text-[#b7ab98] shrink-0">
-                          {unitIsMonster
-                            ? 'Bestiário'
-                            : `${PROFESSION_DEFINITIONS[unitProf].name} · Nv${unit.level ?? 1}`}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-[10px] text-[#9f917c] truncate">
-                        {unitIsMonster && subDef
-                          ? `${subDef.roleBadge} · ${subDef.element}`
-                          : `${MAIN_HAND_WEAPONS[unit.loadout.mainHand].name}${
-                              (unit.skillPoints ?? 0) > 0 ? ` · ${unit.skillPoints} pt hab` : ''
-                            }`}
-                      </div>
-                      {rosterSkills.length > 0 && (
-                        <div className="mt-1 text-[10px] text-amber-300/85 truncate">
-                          Hab: {rosterSkills.map((sk) => sk.name).join(' · ')}
+                          <span className="text-[10px] font-semibold text-[#9eb9de] shrink-0 font-mono tabular-nums">
+                            {unitIsMonster
+                              ? `Nv${subDef?.bestiaryLevel ?? 1}`
+                              : `Nv${unit.level ?? 1}`}
+                          </span>
                         </div>
-                      )}
+                        <div className="mt-0.5 text-[10px] text-[#90abd1] truncate">
+                          {unitIsMonster && subDef
+                            ? `${subDef.roleBadge} · ${subDef.element}`
+                            : `${PROFESSION_DEFINITIONS[unitProf].name} · ${MAIN_HAND_WEAPONS[unit.loadout.mainHand].name}${
+                                (unit.skillPoints ?? 0) > 0 ? ` · ${unit.skillPoints}pt` : ''
+                              }`}
+                        </div>
+                        {rosterSkills.length > 0 && (
+                          <div className="mt-0.5 text-[10px] text-[#f4cc6c] truncate">
+                            {rosterSkills.map((sk) => sk.name).join(' · ')}
+                          </div>
+                        )}
+                      </div>
                     </button>
                   );
                 })}
@@ -580,30 +605,35 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
           </div>
 
           {/* Middle Column: Combatant Customization OR Monster Subclass */}
-          <div className="lg:col-span-6 overflow-y-auto tactical-scroll p-4 space-y-4">
+          <div className="lg:col-span-6 overflow-y-auto tactical-scroll p-4 space-y-4 bg-[#101c31]">
             {/* Banner */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3a2b1d] bg-[#191410] px-4 py-3">
+            <div className="ro-subpanel flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3">
               <div className="flex items-center gap-3">
-                <div
-                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#4a3723]"
-                  style={{ backgroundColor: `${selectedColorHex}25`, color: selectedColorHex }}
-                >
-                  <ArchetypeIcon
-                    classId={selected.unitClass}
-                    aptitude={profKey}
-                    className="w-5 h-5"
-                  />
-                </div>
+                <UnitAvatarFrame
+                  isMonster={isMonster}
+                  profession={profKey}
+                  gender={selected.gender ?? 'male'}
+                  headSpriteId={selected.headSpriteId}
+                  monsterSubclass={monsterSubclassId}
+                  team={selected.team}
+                  size="md"
+                  active
+                  isBoss={Boolean(monsterSub?.isBoss)}
+                  name={selected.label}
+                />
                 <div>
                   <div className="flex items-center gap-2">
-                    <h3 className="font-display text-base font-bold text-[#f7f1e3]">
+                    <h3 className="font-display text-base font-bold text-[#f8f0dc]">
                       {selected.label}
                     </h3>
-                    <span className="text-[11px] font-semibold text-amber-300">
+                    <span
+                      className="text-[11px] font-bold"
+                      style={{ color: selectedColorHex }}
+                    >
                       {isMonster && monsterSub ? monsterSub.roleBadge : profDef.roleBadge}
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#9f917c]">
+                  <p className="text-[11px] text-[#9eb6db]">
                     {isMonster && monsterFamily
                       ? monsterFamily.subtitle
                       : profDef.description}
@@ -617,15 +647,15 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     <button
                       onClick={handleRandomizeUnitFull}
                       title="Sorteia profissão, nível, pontos de habilidade e kit coerente para este combatente"
-                      className="flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-950/30 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-900/40 cursor-pointer whitespace-nowrap shrink-0"
+                      className="ro-btn-royal flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      <Shuffle className="w-3.5 h-3.5" />
+                      <Shuffle className="w-3.5 h-3.5 text-sky-300" />
                       Aleatorizar Herói
                     </button>
                   )}
                   <button
                     onClick={handleApplyRecommendedForUnit}
-                    className="flex items-center gap-1.5 rounded-md border border-amber-600/45 bg-[#241b13] px-2.5 py-1.5 text-[11px] font-semibold text-amber-300 hover:bg-[#312418] cursor-pointer whitespace-nowrap shrink-0"
+                    className="flex items-center gap-1.5 rounded-md border border-[#f4cc6c]/55 bg-[#263858] px-2.5 py-1.5 text-[11px] font-semibold text-[#fde6a8] hover:bg-[#324a73] cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Wand2 className="w-3.5 h-3.5" />
                     Kit Sugerido
@@ -635,14 +665,14 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
             </div>
 
             {!isMonster && (
-              <div className="flex items-center gap-2 border-b border-[#2e2217] pb-2">
+              <div className="flex items-center gap-2 border-b border-[#253b60] pb-2">
                 <button
                   type="button"
                   onClick={() => setMiddleTab('gear')}
                   className={`flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                     middleTab === 'gear'
-                      ? 'border-amber-500 bg-amber-600 text-[#140e09]'
-                      : 'border-[#3a2b1d] bg-[#18130f] text-[#d6cbb8] hover:border-amber-500/60'
+                      ? 'ro-btn-gold'
+                      : 'border-[#334f7d] bg-[#162745] text-[#cfe0f8] hover:border-[#f4cc6c]/60'
                   }`}
                 >
                   <Swords className="w-3.5 h-3.5" />
@@ -653,10 +683,10 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                   onClick={() => setMiddleTab('skills')}
                   className={`flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                     middleTab === 'skills'
-                      ? 'border-amber-500 bg-amber-600 text-[#140e09]'
+                      ? 'ro-btn-gold'
                       : (selected.skillPoints ?? 0) > 0
-                        ? 'border-amber-400/70 bg-amber-950/30 text-amber-200 hover:border-amber-400'
-                        : 'border-[#3a2b1d] bg-[#18130f] text-[#d6cbb8] hover:border-amber-500/60'
+                        ? 'border-[#f4cc6c]/80 bg-[#2a3b5e] text-[#fde6a8] hover:border-[#f4cc6c]'
+                        : 'border-[#334f7d] bg-[#162745] text-[#cfe0f8] hover:border-[#f4cc6c]/60'
                   }`}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
@@ -674,18 +704,18 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
               /* Monster Subclass Picker */
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="text-xs font-bold uppercase tracking-wider text-[#e7ded0] flex items-center gap-1.5">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#e8f0ff] flex items-center gap-1.5">
                     <Skull className="w-3.5 h-3.5 text-emerald-400" />
                     {isLockedRunEnemy
                       ? `Adversário da Sala (${monsterFamily.name})`
                       : `Subclasse de ${monsterFamily.name}`}
                   </div>
-                  <span className="text-[11px] text-[#9f917c]">
+                  <span className="text-[11px] text-[#9eb6db]">
                     {isLockedRunEnemy ? 'Definido pelo encontro da sala' : 'Ficha nativa do Bestiário'}
                   </span>
                 </div>
 
-                <p className="rounded-lg border border-[#322519] bg-[#16110e] px-3 py-2 text-xs text-[#d6cbb8]">
+                <p className="ro-subpanel rounded-lg px-3 py-2 text-xs text-[#cfe0f8]">
                   {monsterFamily.description}
                 </p>
 
@@ -702,20 +732,31 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                         onClick={() => handleMonsterSubclassChange(subId)}
                         className={`w-full rounded-xl border p-3.5 text-left transition space-y-2 ${
                           active
-                            ? 'border-emerald-400 bg-emerald-950/25 text-white shadow-md'
-                            : 'border-[#36281b] bg-[#18130f] text-[#d6cbb8] hover:border-[#5e4730] disabled:opacity-45'
+                            ? 'border-emerald-400 bg-[#133230] text-white shadow-md'
+                            : 'border-[#2b446e] bg-[#13223b] text-[#d3e2f7] hover:border-[#4b72ad] disabled:opacity-45'
                         } ${isLockedRunEnemy ? 'cursor-default' : 'cursor-pointer'}`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            {active && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
-                            <span className="text-sm font-bold text-[#f7f1e3]">{sub.name}</span>
-                            <span className="text-[11px] text-[#b7ab98]">· {sub.roleBadge}</span>
-                            {typeof sub.budget === 'number' && (
-                              <span className="text-[10px] font-mono font-semibold text-sky-300">
-                                · Budget {sub.budget}
-                              </span>
-                            )}
+                          <div className="flex items-center gap-2.5">
+                            <UnitAvatarFrame
+                              isMonster
+                              monsterSubclass={subId}
+                              team={selected.team}
+                              size="sm"
+                              active={active}
+                              isBoss={Boolean(sub.isBoss)}
+                              name={sub.name}
+                            />
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {active && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
+                              <span className="text-sm font-bold text-[#f5f8ff]">{sub.name}</span>
+                              <span className="text-[11px] text-[#9eb6db]">· {sub.roleBadge}</span>
+                              {typeof sub.budget === 'number' && (
+                                <span className="text-[10px] font-mono font-semibold text-sky-300">
+                                  · Budget {sub.budget}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <span
                             className="text-[11px] font-bold"
@@ -725,42 +766,48 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-6 gap-1.5 rounded-lg bg-[#100d0a] p-2 text-center text-[10px] font-mono tabular-nums">
+                        <div className="grid grid-cols-6 gap-1.5 rounded-lg bg-[#0d182b] border border-[#223759] p-2 text-center text-[10px] font-mono tabular-nums">
                           <div>
-                            <div className="text-[#8b7d69]">PV</div>
+                            <div className="text-[#87a2ca]">PV</div>
                             <div className="font-bold text-emerald-400">{sub.maxHp}</div>
                           </div>
                           <div>
-                            <div className="text-[#8b7d69]">PM</div>
+                            <div className="text-[#87a2ca]">PM</div>
                             <div className="font-bold text-sky-400">{sub.maxPm}</div>
                           </div>
                           <div>
-                            <div className="text-[#8b7d69]">RD F/M</div>
-                            <div className="font-bold text-amber-300">
-                              {sub.physicalRd}/{sub.magicRd}
+                            <div className="text-[#87a2ca]">RD F/M</div>
+                            <div className="font-bold text-[#f4cc6c]">
+                              {sub.isBoss
+                                ? Math.round(sub.physicalRd * BOSS_RD_MULTIPLIER)
+                                : sub.physicalRd}
+                              /
+                              {sub.isBoss
+                                ? Math.round(sub.magicRd * BOSS_RD_MULTIPLIER)
+                                : sub.magicRd}
                             </div>
                           </div>
                           <div>
-                            <div className="text-[#8b7d69]">DC ATK</div>
+                            <div className="text-[#87a2ca]">DC ATK</div>
                             <div className="font-bold text-rose-300">{sub.attackDc}</div>
                           </div>
                           <div>
-                            <div className="text-[#8b7d69]">ESQ</div>
+                            <div className="text-[#87a2ca]">ESQ</div>
                             <div className="font-bold text-cyan-300">+{sub.baseFlee}</div>
                           </div>
                           <div>
-                            <div className="text-[#8b7d69]">DESLOC</div>
-                            <div className="font-bold text-[#f4efe6]">{sub.speed}</div>
+                            <div className="text-[#87a2ca]">DESLOC</div>
+                            <div className="font-bold text-[#f4f7ff]">{sub.speed}</div>
                           </div>
                         </div>
 
-                        <div className="space-y-1 border-t border-[#2e2217] pt-1.5">
+                        <div className="space-y-1 border-t border-[#253b60] pt-1.5">
                           {sub.skills
                             .filter((sk) => sk.id !== 'dodge')
                             .map((sk) => (
-                              <div key={sk.id} className="text-[11px] text-[#d6cbb8]">
-                                <span className="font-bold text-amber-300">{sk.name}</span>{' '}
-                                <span className="text-[10px] font-mono text-[#9f917c]">
+                              <div key={sk.id} className="text-[11px] text-[#cfe0f8]">
+                                <span className="font-bold text-[#f4cc6c]">{sk.name}</span>{' '}
+                                <span className="text-[10px] font-mono text-[#9eb6db]">
                                   ({sk.paCost} PA{sk.pmCost > 0 ? ` · ${sk.pmCost} PM` : ''})
                                 </span>
                                 : {sk.description}
@@ -794,7 +841,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                 <>
                   {/* 1. Profession Selector */}
                   <div className="space-y-2">
-                    <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                    <div className="text-xs font-bold uppercase tracking-wider text-[#f4cc6c]">
                       1. Profissão (1ª Classe — Estilo Ragnarok)
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -807,8 +854,8 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                             onClick={() => handleProfessionChange(pid)}
                             className={`rounded-lg border px-2.5 py-2 text-left transition cursor-pointer ${
                               active
-                                ? 'border-amber-400 bg-amber-600/18 text-white'
-                                : 'border-[#3a2b1d] bg-[#18130f] text-[#d6cbb8] hover:border-[#5e4730]'
+                                ? 'border-[#f4cc6c] bg-[#1e3866] text-white shadow-[0_0_10px_rgba(244,204,108,0.2)]'
+                                : 'border-[#2b446e] bg-[#13223b] text-[#cfe0f8] hover:border-[#4b72ad]'
                             }`}
                           >
                             <div className="flex items-center gap-1.5 text-xs font-bold">
@@ -817,18 +864,161 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                               </span>
                               {p.name}
                             </div>
-                            <div className="text-[10px] text-[#9f917c] mt-0.5 leading-tight">
+                            <div className="text-[10px] text-[#90abd1] mt-0.5 leading-tight">
                               {p.subtitle}
                             </div>
                           </button>
                         );
                       })}
                     </div>
+
+                    {/* 2.5D Sprite Appearance: Body Gender + Visual Head/Hair Gallery (Class-Independent) */}
+                    {(() => {
+                      const activeGender: HeroGender = selected.gender ?? 'male';
+                      const genderHeads = getHeroHeadStylesForGender(activeGender);
+                      const activeHeadId =
+                        selected.headSpriteId === 'none'
+                          ? 'none'
+                          : selected.headSpriteId ??
+                            pickDeterministicHeroHeadId(activeGender, selected.draftId);
+                      const anyHeadLoaded = genderHeads.some(
+                        (h) => resolveSprite(getHeroHeadSpriteKey(h.id)).url !== null,
+                      );
+
+                      return (
+                        <div className="ro-subpanel rounded-lg p-3 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300 whitespace-nowrap">
+                                Aparência 2.5D
+                              </span>
+                              <div className="inline-flex rounded-md border border-[#355382] bg-[#0b1526] p-0.5">
+                                {(['male', 'female'] as HeroGender[]).map((g) => {
+                                  const isSelectedGender = activeGender === g;
+                                  const bodyReady = hasSprite(getHeroBodySpriteKey(profKey, g));
+                                  return (
+                                    <button
+                                      key={g}
+                                      type="button"
+                                      onClick={() =>
+                                        onUpdateDraft(selected.draftId, (d) => ({
+                                          ...d,
+                                          gender: g,
+                                          headSpriteId:
+                                            d.headSpriteId === 'none'
+                                              ? 'none'
+                                              : pickRandomHeroHeadId(g),
+                                        }))
+                                      }
+                                      className={`rounded px-2.5 py-1 text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                                        isSelectedGender
+                                          ? 'bg-[#2a4a7f] text-[#fde6a8]'
+                                          : 'text-[#9eb6db] hover:text-white'
+                                      }`}
+                                    >
+                                      {g === 'male' ? 'Masculino' : 'Feminino'}
+                                      {bodyReady ? ' · 2.5D' : ''}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateDraft(selected.draftId, (d) => ({
+                                    ...d,
+                                    headSpriteId: pickRandomHeroHeadId(d.gender ?? 'male'),
+                                  }))
+                                }
+                                className="flex items-center gap-1 rounded-md border border-[#3a598c] bg-[#132442] px-2 py-1 text-[11px] font-semibold text-[#dce9fc] hover:border-[#f4cc6c] transition cursor-pointer whitespace-nowrap"
+                                title="Sortear um estilo de cabeça/cabelo"
+                              >
+                                <Dices className="w-3.5 h-3.5 text-[#f4cc6c]" />
+                                Sortear Cabelo
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateDraft(selected.draftId, (d) => ({
+                                    ...d,
+                                    headSpriteId:
+                                      d.headSpriteId === 'none'
+                                        ? pickRandomHeroHeadId(d.gender ?? 'male')
+                                        : 'none',
+                                  }))
+                                }
+                                className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                                  activeHeadId === 'none'
+                                    ? 'border-[#f4cc6c] bg-[#2a4a7f] text-[#fde6a8]'
+                                    : 'border-[#334f7d] bg-[#0e1b33] text-[#9eb6db] hover:text-white'
+                                }`}
+                              >
+                                Apenas corpo
+                              </button>
+                            </div>
+                          </div>
+
+                          {anyHeadLoaded ? (
+                            <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
+                              {genderHeads.map((h) => {
+                                const hRes = resolveSprite(getHeroHeadSpriteKey(h.id));
+                                if (!hRes.url) return null;
+                                const isSelHead = activeHeadId === h.id;
+                                return (
+                                  <button
+                                    key={h.id}
+                                    type="button"
+                                    title={h.name}
+                                    onClick={() =>
+                                      onUpdateDraft(selected.draftId, (d) => ({
+                                        ...d,
+                                        headSpriteId: h.id,
+                                      }))
+                                    }
+                                    className={`group relative flex flex-col items-center justify-center rounded-md border p-1 transition cursor-pointer ${
+                                      isSelHead
+                                        ? 'border-[#f4cc6c] bg-[#1f3b6e] shadow-[0_0_8px_rgba(244,204,108,0.35)]'
+                                        : 'border-[#273f66] bg-[#0d192e] hover:border-[#5680c2]'
+                                    }`}
+                                  >
+                                    <div className="w-9 h-9 flex items-center justify-center">
+                                      <CroppedSpriteCanvas
+                                        bodyUrl={hRes.url}
+                                        bodyMode="head"
+                                        bodyRowIndex={hRes.atlasRow}
+                                        pixelated={spriteSmoothing === 'pixelated'}
+                                        canvasSize={56}
+                                        className="w-9 h-9"
+                                      />
+                                    </div>
+                                    <span
+                                      className={`font-mono text-[9px] leading-none tabular-nums ${
+                                        isSelHead ? 'text-[#fde6a8] font-bold' : 'text-[#8aa6d0]'
+                                      }`}
+                                    >
+                                      #{String(h.number).padStart(2, '0')}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-[#9ab4da] leading-snug">
+                              Nenhum atlas de cabeças {activeGender === 'female' ? 'femininas' : 'masculinas'} carregado ainda. Envie a folha na aba{' '}
+                              <strong className="text-[#f4cc6c]">Sprites em falta</strong> (Atlas de Cabeças) para liberar a galeria visual aqui.
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* 2. Race (Human Only for 1st Class Pivot) */}
                   <div className="space-y-2">
-                    <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                    <div className="text-xs font-bold uppercase tracking-wider text-[#f4cc6c]">
                       2. Linhagem Humana (Atributos Bônus)
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -838,23 +1028,23 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                           <button
                             key={rid}
                             onClick={() => handleRaceChange(rid)}
-                            className="rounded-lg border border-amber-400 bg-amber-600/18 px-2.5 py-2 text-left text-white transition cursor-default"
+                            className="rounded-lg border border-[#f4cc6c]/70 bg-[#1a3159] px-2.5 py-2 text-left text-white transition cursor-default"
                           >
                             <div className="text-xs font-bold">{r.name} (Padrão)</div>
-                            <div className="text-[10px] font-mono text-amber-300/90 mt-0.5 leading-tight">
+                            <div className="text-[10px] font-mono text-[#f4cc6c] mt-0.5 leading-tight">
                               {r.attrSummary}
                             </div>
                           </button>
                         );
                       })}
                     </div>
-                    <div className="rounded-lg border border-amber-700/40 bg-[#1a140f] px-3 py-2 text-xs">
-                      <span className="font-bold text-amber-300">{raceDef.passiveName}:</span>{' '}
-                      <span className="text-[#d6cbb8]">{raceDef.passiveDesc}</span>
+                    <div className="ro-subpanel rounded-lg px-3 py-2 text-xs">
+                      <span className="font-bold text-[#f4cc6c]">{raceDef.passiveName}:</span>{' '}
+                      <span className="text-[#d3e2f7]">{raceDef.passiveDesc}</span>
                     </div>
 
                     {selected.race === 'human' && (
-                      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-sky-600/35 bg-sky-950/20 px-3 py-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-sky-400/40 bg-[#122646] px-3 py-2 text-xs">
                         <span className="font-semibold text-sky-300">
                           Versatilidade Humana (+1 em 2 Atributos):
                         </span>
@@ -865,7 +1055,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                             onChange={(e) =>
                               handleHumanAttrChange(slotIdx, e.target.value as AttributeKey)
                             }
-                            className="rounded border border-[#4a3723] bg-[#0f0c0a] px-2 py-1 text-xs font-bold text-white"
+                            className="rounded border border-[#3a598c] bg-[#0c1629] px-2 py-1 text-xs font-bold text-white"
                           >
                             {ATTRIBUTE_KEYS.map((k) => (
                               <option key={k} value={k}>
@@ -881,10 +1071,10 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                   {/* 3. Defensive Element via Armor Enchantment */}
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                      <div className="text-xs font-bold uppercase tracking-wider text-[#f4cc6c]">
                         3. Elemento Defensivo da Armadura
                       </div>
-                      <span className="text-[10px] text-[#9f917c]">
+                      <span className="text-[10px] text-[#90abd1]">
                         Heróis são Neutros por padrão; apenas o encantamento da armadura altera o elemento defensivo.
                       </span>
                     </div>
@@ -910,8 +1100,8 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                               isRunMode ? 'cursor-default opacity-80' : 'cursor-pointer'
                             } ${
                               active
-                                ? 'bg-[#251d16] text-white'
-                                : 'border-[#3a2b1d] bg-[#16110e] text-[#9f917c] hover:text-[#e7ded0]'
+                                ? 'bg-[#1c335c] text-white'
+                                : 'border-[#2b446e] bg-[#122038] text-[#90abd1] hover:text-[#eef4ff]'
                             }`}
                             style={
                               active
@@ -929,52 +1119,66 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                   {/* 4. Equipment (Strictly filtered by profession!) */}
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                      <div className="text-xs font-bold uppercase tracking-wider text-[#f4cc6c]">
                         4. Equipamentos ({profDef.name})
                       </div>
-                      <span className="text-[10px] text-sky-300/90">
+                      <span className="text-[10px] text-sky-300">
                         {profDef.weaponRuleSummary}
                       </span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {/* Armor */}
-                      <div className="rounded-lg border border-[#3a2b1d] bg-[#18130f] p-3 space-y-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                          Armadura
-                        </label>
-                        <select
-                          value={selected.loadout.armor}
-                          onChange={(e) => {
-                            const nextArmor = e.target.value as ArmorId;
-                            onUpdateDraft(selected.draftId, (d) => {
-                              const armorElement =
-                                isRunMode && runState
-                                  ? runState.itemInstances?.find(
-                                      (i) => i.slot === 'armor' && i.itemId === nextArmor,
-                                    )?.imbuedElement
-                                  : d.loadout.armorElement;
-                              return {
-                                ...d,
-                                element: inferElementForDraft(armorElement),
-                                loadout: { ...d.loadout, armor: nextArmor, armorElement },
-                              };
-                            });
-                          }}
-                          className="w-full rounded border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1.5 text-xs font-semibold text-white"
-                        >
-                          {availableArmors.map((aid) => {
-                            const a = ARMORS[aid];
-                            const rec = recArmorSet.has(aid) ? ' ★' : '';
-                            const setTag = getItemSetDef('armor', aid) ? ' · Conj.' : '';
-                            return (
-                              <option key={aid} value={aid}>
-                                {a.name} ({a.category}){setTag}{rec}
-                              </option>
-                            );
-                          })}
-                        </select>
-                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono tabular-nums text-[#d6cbb8]">
+                      <div className="ro-subpanel rounded-xl p-3 space-y-2">
+                        <div className="flex items-start gap-2.5">
+                          <EquipmentSlotTile
+                            slot="armor"
+                            itemId={selected.loadout.armor}
+                            rarity={selected.loadout.armorRarity}
+                            refineLevel={selected.loadout.armorRefine}
+                            imbuedElement={selected.loadout.armorElement}
+                            isSetItem={Boolean(getItemSetDef('armor', selected.loadout.armor))}
+                            size="md"
+                            title={ARMORS[selected.loadout.armor].name}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <label className="text-[11px] font-bold uppercase tracking-wider text-sky-300 block">
+                              Armadura
+                            </label>
+                            <select
+                              value={selected.loadout.armor}
+                              onChange={(e) => {
+                                const nextArmor = e.target.value as ArmorId;
+                                onUpdateDraft(selected.draftId, (d) => {
+                                  const armorElement =
+                                    isRunMode && runState
+                                      ? runState.itemInstances?.find(
+                                          (i) => i.slot === 'armor' && i.itemId === nextArmor,
+                                        )?.imbuedElement
+                                      : d.loadout.armorElement;
+                                  return {
+                                    ...d,
+                                    element: inferElementForDraft(armorElement),
+                                    loadout: { ...d.loadout, armor: nextArmor, armorElement },
+                                  };
+                                });
+                              }}
+                              className="w-full rounded border border-[#3a598c] bg-[#0b1526] px-2 py-1.5 text-xs font-semibold text-white"
+                            >
+                              {availableArmors.map((aid) => {
+                                const a = ARMORS[aid];
+                                const rec = recArmorSet.has(aid) ? ' ★' : '';
+                                const setTag = getItemSetDef('armor', aid) ? ' · Conj.' : '';
+                                return (
+                                  <option key={aid} value={aid}>
+                                    {a.name} ({a.category}){setTag}{rec}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono tabular-nums text-[#cfe0f8]">
                           <span>RD Fís +{ARMORS[selected.loadout.armor].physicalRd}</span>
                           <span>· RD Mág +{ARMORS[selected.loadout.armor].magicRd}</span>
                           {ARMORS[selected.loadout.armor].fleeMod !== 0 && (
@@ -998,28 +1202,42 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                       </div>
 
                       {/* Main Hand */}
-                      <div className="rounded-lg border border-[#3a2b1d] bg-[#18130f] p-3 space-y-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                          Mão Principal ({mainHandItem.hands}M)
-                        </label>
-                        <select
-                          value={selected.loadout.mainHand}
-                          disabled={availableMainHands.length <= 1}
-                          onChange={(e) => handleMainHandChange(e.target.value as MainHandId)}
-                          className="w-full rounded border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-70"
-                        >
-                          {availableMainHands.map((wid) => {
-                            const w = MAIN_HAND_WEAPONS[wid];
-                            const rec = recMainSet.has(wid) ? ' ★' : '';
-                            const setTag = getItemSetDef('mainHand', wid) ? ' · Conj.' : '';
-                            return (
-                              <option key={wid} value={wid}>
-                                {w.name} ({w.hands}M · {w.damageTypeLabel}){setTag}{rec}
-                              </option>
-                            );
-                          })}
-                        </select>
-                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono tabular-nums text-amber-200">
+                      <div className="ro-subpanel rounded-xl p-3 space-y-2">
+                        <div className="flex items-start gap-2.5">
+                          <EquipmentSlotTile
+                            slot="mainHand"
+                            itemId={selected.loadout.mainHand}
+                            rarity={selected.loadout.mainHandRarity}
+                            refineLevel={selected.loadout.mainHandRefine}
+                            imbuedElement={selected.loadout.imbuedElement}
+                            isSetItem={Boolean(getItemSetDef('mainHand', selected.loadout.mainHand))}
+                            size="md"
+                            title={mainHandItem.name}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <label className="text-[11px] font-bold uppercase tracking-wider text-[#f4cc6c] block">
+                              Mão Principal ({mainHandItem.hands}M)
+                            </label>
+                            <select
+                              value={selected.loadout.mainHand}
+                              disabled={availableMainHands.length <= 1}
+                              onChange={(e) => handleMainHandChange(e.target.value as MainHandId)}
+                              className="w-full rounded border border-[#3a598c] bg-[#0b1526] px-2 py-1.5 text-xs font-semibold text-white disabled:opacity-70"
+                            >
+                              {availableMainHands.map((wid) => {
+                                const w = MAIN_HAND_WEAPONS[wid];
+                                const rec = recMainSet.has(wid) ? ' ★' : '';
+                                const setTag = getItemSetDef('mainHand', wid) ? ' · Conj.' : '';
+                                return (
+                                  <option key={wid} value={wid}>
+                                    {w.name} ({w.hands}M · {w.damageTypeLabel}){setTag}{rec}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono tabular-nums text-[#fde6a8]">
                           <span>Dano {mainHandItem.damage}</span>
                           {mainHandItem.magicDamageBonus > 0 && (
                             <span>· +{mainHandItem.magicDamageBonus} Mág</span>
@@ -1044,36 +1262,53 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                       </div>
 
                       {/* Off Hand */}
-                      <div className="rounded-lg border border-[#3a2b1d] bg-[#18130f] p-3 space-y-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                          Mão Secundária
-                        </label>
-                        <select
-                          value={selected.loadout.offHand}
-                          disabled={isTwoHanded || availableOffHands.length <= 1}
-                          onChange={(e) =>
-                            onUpdateDraft(selected.draftId, (d) => ({
-                              ...d,
-                              loadout: sanitizeLoadoutForCombatant(
-                                { ...d.loadout, offHand: e.target.value as OffHandId },
-                                d.profession,
-                              ),
-                            }))
-                          }
-                          className="w-full rounded border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-45"
-                        >
-                          {availableOffHands.map((oid) => {
-                            const o = OFF_HAND_ITEMS[oid];
-                            const rec = recOffSet.has(oid) && oid !== 'none' ? ' ★' : '';
-                            const setTag = getItemSetDef('offHand', oid) ? ' · Conj.' : '';
-                            return (
-                              <option key={oid} value={oid}>
-                                {o.name}{setTag}{rec}
-                              </option>
-                            );
-                          })}
-                        </select>
-                        <p className="text-[11px] text-[#b7ab98]">
+                      <div className="ro-subpanel rounded-xl p-3 space-y-2">
+                        <div className="flex items-start gap-2.5">
+                          <EquipmentSlotTile
+                            slot="offHand"
+                            itemId={isTwoHanded ? 'none' : selected.loadout.offHand}
+                            rarity={selected.loadout.offHandRarity}
+                            refineLevel={selected.loadout.offHandRefine}
+                            isSetItem={
+                              !isTwoHanded &&
+                              Boolean(getItemSetDef('offHand', selected.loadout.offHand))
+                            }
+                            size="md"
+                            emptyLabel={isTwoHanded ? '2M' : 'Sec'}
+                            title={OFF_HAND_ITEMS[selected.loadout.offHand].name}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <label className="text-[11px] font-bold uppercase tracking-wider text-[#f4cc6c] block">
+                              Mão Secundária
+                            </label>
+                            <select
+                              value={selected.loadout.offHand}
+                              disabled={isTwoHanded || availableOffHands.length <= 1}
+                              onChange={(e) =>
+                                onUpdateDraft(selected.draftId, (d) => ({
+                                  ...d,
+                                  loadout: sanitizeLoadoutForCombatant(
+                                    { ...d.loadout, offHand: e.target.value as OffHandId },
+                                    d.profession,
+                                  ),
+                                }))
+                              }
+                              className="w-full rounded border border-[#3a598c] bg-[#0b1526] px-2 py-1.5 text-xs font-semibold text-white disabled:opacity-45"
+                            >
+                              {availableOffHands.map((oid) => {
+                                const o = OFF_HAND_ITEMS[oid];
+                                const rec = recOffSet.has(oid) && oid !== 'none' ? ' ★' : '';
+                                const setTag = getItemSetDef('offHand', oid) ? ' · Conj.' : '';
+                                return (
+                                  <option key={oid} value={oid}>
+                                    {o.name}{setTag}{rec}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-[#a7c0e3]">
                           {isTwoHanded
                             ? 'Bloqueado pela empunhadura de 2 Mãos (-1 Esquiva)'
                             : OFF_HAND_ITEMS[selected.loadout.offHand].effectText}
@@ -1089,37 +1324,95 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                           })()}
                       </div>
 
+                      {/* Helmet */}
+                      {!isRunMode && (
+                        <div className="ro-subpanel rounded-xl p-3 space-y-2">
+                          <div className="flex items-start gap-2.5">
+                            <EquipmentSlotTile
+                              slot="helmet"
+                              itemId={selected.loadout.helmet ?? 'none'}
+                              rarity={selected.loadout.helmetRarity}
+                              refineLevel={selected.loadout.helmetRefine}
+                              size="md"
+                              emptyLabel="Cab"
+                              title={HELMETS[(selected.loadout.helmet ?? 'none') as HelmetId]?.name}
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <label className="text-[11px] font-bold uppercase tracking-wider text-amber-200 block">
+                                Capacete / Cabeça
+                              </label>
+                              <select
+                                value={selected.loadout.helmet ?? 'none'}
+                                onChange={(e) =>
+                                  onUpdateDraft(selected.draftId, (d) => ({
+                                    ...d,
+                                    loadout: {
+                                      ...d.loadout,
+                                      helmet: e.target.value as HelmetId,
+                                    },
+                                  }))
+                                }
+                                className="w-full rounded border border-[#3a598c] bg-[#0b1526] px-2 py-1.5 text-xs font-semibold text-white"
+                              >
+                                {(Object.keys(HELMETS) as HelmetId[]).map((hid) => (
+                                  <option key={hid} value={hid}>
+                                    {HELMETS[hid].name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-[#a7c0e3]">
+                            {HELMETS[(selected.loadout.helmet ?? 'none') as HelmetId]?.effectText}
+                          </p>
+                        </div>
+                      )}
+
                       {/* Ring */}
-                      <div className="rounded-lg border border-[#3a2b1d] bg-[#18130f] p-3 space-y-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                          Anel
-                        </label>
-                        <select
-                          value={selected.loadout.ring}
-                          disabled={isRunMode && availableRings.length <= 1}
-                          onChange={(e) =>
-                            onUpdateDraft(selected.draftId, (d) => ({
-                              ...d,
-                              loadout: { ...d.loadout, ring: e.target.value as RingId },
-                            }))
-                          }
-                          className="w-full rounded border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-45"
-                        >
-                          {availableRings.map((rid) => {
-                            const r = RINGS[rid];
-                            const rec =
-                              r.recommendedProfessions.includes(profKey) && rid !== 'none'
-                                ? ' ★'
-                                : '';
-                            const setTag = getItemSetDef('ring', rid) ? ' · Conj.' : '';
-                            return (
-                              <option key={rid} value={rid}>
-                                {r.name}{setTag}{rec}
-                              </option>
-                            );
-                          })}
-                        </select>
-                        <p className="text-[11px] text-[#b7ab98]">
+                      <div className="ro-subpanel rounded-xl p-3 space-y-2">
+                        <div className="flex items-start gap-2.5">
+                          <EquipmentSlotTile
+                            slot="ring"
+                            itemId={selected.loadout.ring}
+                            rarity={selected.loadout.ringRarity}
+                            refineLevel={selected.loadout.ringRefine}
+                            isSetItem={Boolean(getItemSetDef('ring', selected.loadout.ring))}
+                            size="md"
+                            emptyLabel="Anel"
+                            title={RINGS[selected.loadout.ring].name}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <label className="text-[11px] font-bold uppercase tracking-wider text-emerald-300 block">
+                              Anel
+                            </label>
+                            <select
+                              value={selected.loadout.ring}
+                              disabled={isRunMode && availableRings.length <= 1}
+                              onChange={(e) =>
+                                onUpdateDraft(selected.draftId, (d) => ({
+                                  ...d,
+                                  loadout: { ...d.loadout, ring: e.target.value as RingId },
+                                }))
+                              }
+                              className="w-full rounded border border-[#3a598c] bg-[#0b1526] px-2 py-1.5 text-xs font-semibold text-white disabled:opacity-45"
+                            >
+                              {availableRings.map((rid) => {
+                                const r = RINGS[rid];
+                                const rec =
+                                  r.recommendedProfessions.includes(profKey) && rid !== 'none'
+                                    ? ' ★'
+                                    : '';
+                                const setTag = getItemSetDef('ring', rid) ? ' · Conj.' : '';
+                                return (
+                                  <option key={rid} value={rid}>
+                                    {r.name}{setTag}{rec}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-[#a7c0e3]">
                           {isRunMode && availableRings.length <= 1
                             ? 'Sem anéis disponíveis na Run'
                             : RINGS[selected.loadout.ring].effectText}
@@ -1135,31 +1428,49 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                       </div>
 
                       {/* Amulet */}
-                      <div className="sm:col-span-2 rounded-lg border border-[#3a2b1d] bg-[#18130f] p-3 space-y-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-purple-300">
-                          Amuleto / Colar
-                        </label>
-                        <select
-                          value={selected.loadout.amulet}
-                          disabled={isRunMode && availableAmulets.length <= 1}
-                          onChange={(e) => handleAmuletChange(e.target.value as AmuletId)}
-                          className="w-full rounded border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-45"
-                        >
-                          {availableAmulets.map((aid) => {
-                            const am = AMULETS[aid];
-                            const rec =
-                              am.recommendedProfessions.includes(profKey) && aid !== 'none'
-                                ? ' ★'
-                                : '';
-                            const setTag = getItemSetDef('amulet', aid) ? ' · Conj.' : '';
-                            return (
-                              <option key={aid} value={aid}>
-                                {am.name}{setTag}{rec}
-                              </option>
-                            );
-                          })}
-                        </select>
-                        <p className="text-[11px] text-[#b7ab98]">
+                      <div
+                        className={`${
+                          isRunMode ? 'sm:col-span-2' : ''
+                        } ro-subpanel rounded-xl p-3 space-y-2`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <EquipmentSlotTile
+                            slot="amulet"
+                            itemId={selected.loadout.amulet}
+                            rarity={selected.loadout.amuletRarity}
+                            refineLevel={selected.loadout.amuletRefine}
+                            isSetItem={Boolean(getItemSetDef('amulet', selected.loadout.amulet))}
+                            size="md"
+                            emptyLabel="Amul"
+                            title={AMULETS[selected.loadout.amulet].name}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <label className="text-[11px] font-bold uppercase tracking-wider text-purple-300 block">
+                              Amuleto / Colar
+                            </label>
+                            <select
+                              value={selected.loadout.amulet}
+                              disabled={isRunMode && availableAmulets.length <= 1}
+                              onChange={(e) => handleAmuletChange(e.target.value as AmuletId)}
+                              className="w-full rounded border border-[#3a598c] bg-[#0b1526] px-2 py-1.5 text-xs font-semibold text-white disabled:opacity-45"
+                            >
+                              {availableAmulets.map((aid) => {
+                                const am = AMULETS[aid];
+                                const rec =
+                                  am.recommendedProfessions.includes(profKey) && aid !== 'none'
+                                    ? ' ★'
+                                    : '';
+                                const setTag = getItemSetDef('amulet', aid) ? ' · Conj.' : '';
+                                return (
+                                  <option key={aid} value={aid}>
+                                    {am.name}{setTag}{rec}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-[#a7c0e3]">
                           {isRunMode && availableAmulets.length <= 1
                             ? 'Sem amuletos/colares disponíveis na Run'
                             : AMULETS[selected.loadout.amulet].effectText}
@@ -1180,21 +1491,41 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
             )}
           </div>
 
-          {/* Right Column: Live Calculated Combat Sheet */}
-          <div className="lg:col-span-3 border-t lg:border-t-0 lg:border-l border-[#36281b] bg-[#16120f] overflow-y-auto tactical-scroll p-4 space-y-4">
-            <div className="font-display text-xs font-bold uppercase tracking-wider text-amber-300">
+          {/* Right Column: Live Calculated Combat Sheet + Paperdoll */}
+          <div className="lg:col-span-3 border-t lg:border-t-0 lg:border-l border-[#2b446e] bg-[#0e192d] overflow-y-auto tactical-scroll p-3.5 space-y-3.5">
+            <div className="font-display text-xs font-bold uppercase tracking-wider text-[#f4cc6c]">
               {isMonster ? 'Ficha do Monstro' : 'Pergaminho do Combatente'}
             </div>
 
             {isMonster && monsterSub ? (
               <>
+                <div className="ro-subpanel rounded-xl p-3 flex flex-col items-center gap-2 text-center">
+                  <UnitAvatarFrame
+                    isMonster
+                    monsterSubclass={monsterSub.id}
+                    team={selected.team}
+                    size="xl"
+                    active
+                    isBoss={Boolean(monsterSub.isBoss)}
+                    name={monsterSub.name}
+                  />
+                  <div>
+                    <div className="font-display text-xs font-bold text-[#f8f0dc]">
+                      {monsterSub.name}
+                    </div>
+                    <div className="text-[10px] text-[#9eb6db]">
+                      {monsterSub.roleBadge} · {monsterSub.element}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-5 gap-1.5 text-center font-mono tabular-nums">
                   {ATTRIBUTE_KEYS.map((k) => (
                     <div
                       key={k}
-                      className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] py-2"
+                      className="rounded-lg border border-[#2b446e] bg-[#13223b] py-2"
                     >
-                      <div className="text-[10px] font-bold text-[#9f917c]">{k}</div>
+                      <div className="text-[10px] font-bold text-[#8ca6cf]">{k}</div>
                       <div className="text-sm font-black text-white">
                         {monsterSub.attributes[k]}
                       </div>
@@ -1203,43 +1534,54 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 text-xs font-mono tabular-nums">
-                  <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                    <div className="text-[10px] text-[#9f917c]">PV Máx</div>
+                  <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2.5">
+                    <div className="text-[10px] text-[#8ca6cf]">PV Máx</div>
                     <div className="text-base font-black text-emerald-400">{monsterSub.maxHp}</div>
                   </div>
-                  <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                    <div className="text-[10px] text-[#9f917c]">PM Máx</div>
+                  <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2.5">
+                    <div className="text-[10px] text-[#8ca6cf]">PM Máx</div>
                     <div className="text-base font-black text-sky-400">{monsterSub.maxPm}</div>
                   </div>
-                  <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                    <div className="text-[10px] text-[#9f917c]">RD Física</div>
-                    <div className="text-base font-black text-amber-300">{monsterSub.physicalRd}</div>
+                  <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2.5">
+                    <div className="text-[10px] text-[#8ca6cf]">RD Física</div>
+                    <div className="text-base font-black text-[#f4cc6c]">{monsterSub.physicalRd}</div>
                   </div>
-                  <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                    <div className="text-[10px] text-[#9f917c]">RD Mágica</div>
+                  <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2.5">
+                    <div className="text-[10px] text-[#8ca6cf]">RD Mágica</div>
                     <div className="text-base font-black text-purple-300">{monsterSub.magicRd}</div>
                   </div>
-                  <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                    <div className="text-[10px] text-[#9f917c]">Esquiva</div>
+                  <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2.5">
+                    <div className="text-[10px] text-[#8ca6cf]">Esquiva</div>
                     <div className="text-base font-black text-cyan-300">+{monsterSub.baseFlee}</div>
                   </div>
-                  <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                    <div className="text-[10px] text-[#9f917c]">Desloc</div>
-                    <div className="text-base font-black text-[#f4efe6]">{monsterSub.speed}</div>
+                  <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2.5">
+                    <div className="text-[10px] text-[#8ca6cf]">Desloc</div>
+                    <div className="text-base font-black text-[#f4f7ff]">{monsterSub.speed}</div>
                   </div>
                 </div>
               </>
             ) : (
               derived && (
                 <>
+                  {/* Classic Ragnarok Alt+Q 6-Slot Visual Paperdoll */}
+                  <HeroPaperdoll
+                    heroName={selected.label}
+                    profession={profKey}
+                    gender={selected.gender ?? 'male'}
+                    headSpriteId={selected.headSpriteId}
+                    loadout={selected.loadout}
+                    level={selected.level ?? 1}
+                    compact
+                  />
+
                   {/* 5 Primary Attributes */}
                   <div className="grid grid-cols-5 gap-1.5 text-center font-mono tabular-nums">
                     {ATTRIBUTE_KEYS.map((k) => (
                       <div
                         key={k}
-                        className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] py-2"
+                        className="rounded-lg border border-[#2b446e] bg-[#13223b] py-2"
                       >
-                        <div className="text-[10px] font-bold text-[#9f917c]">{k}</div>
+                        <div className="text-[10px] font-bold text-[#8ca6cf]">{k}</div>
                         <div className="text-sm font-black text-white">
                           {derived.attributes[k]}
                         </div>
@@ -1249,78 +1591,78 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
 
                   {/* Derived Combat Stats */}
                   <div className="grid grid-cols-2 gap-2 text-xs font-mono tabular-nums">
-                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                      <div className="text-[10px] text-[#9f917c]">PV {selected.startingHp ? 'Atual/Máx' : 'Máx'}</div>
-                      <div className="text-base font-black text-emerald-400">
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">PV {selected.startingHp ? 'Atual/Máx' : 'Máx'}</div>
+                      <div className="text-sm font-black text-emerald-400">
                         {selected.startingHp !== undefined
                           ? `${Math.min(selected.startingHp, derived.maxHp)}/${derived.maxHp}`
                           : derived.maxHp}
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                      <div className="text-[10px] text-[#9f917c]">PM Máx</div>
-                      <div className="text-base font-black text-sky-400">{derived.maxPm}</div>
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">PM Máx</div>
+                      <div className="text-sm font-black text-sky-400">{derived.maxPm}</div>
                     </div>
-                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                      <div className="text-[10px] text-[#9f917c]">RD Física</div>
-                      <div className="text-base font-black text-amber-300">
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">RD Física</div>
+                      <div className="text-sm font-black text-[#f4cc6c]">
                         {derived.physicalRd}
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                      <div className="text-[10px] text-[#9f917c]">RD Mágica</div>
-                      <div className="text-base font-black text-purple-300">
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">RD Mágica</div>
+                      <div className="text-sm font-black text-purple-300">
                         {derived.magicRd}
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                      <div className="text-[10px] text-[#9f917c]">Esquiva (FLEE)</div>
-                      <div className="text-base font-black text-cyan-300">
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">Esquiva (FLEE)</div>
+                      <div className="text-sm font-black text-cyan-300">
                         {derived.baseFlee >= 0 ? `+${derived.baseFlee}` : derived.baseFlee}
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                      <div className="text-[10px] text-[#9f917c]">Desloc / 1 PA</div>
-                      <div className="text-base font-black text-[#f4efe6]">
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">Desloc / 1 PA</div>
+                      <div className="text-sm font-black text-[#f4f7ff]">
                         {derived.speed} caselas
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                      <div className="text-[10px] text-[#9f917c]">DC Ataque</div>
-                      <div className="text-base font-black text-rose-300">
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">DC Ataque</div>
+                      <div className="text-sm font-black text-rose-300">
                         {13 + derived.attackDcBonus}
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                      <div className="text-[10px] text-[#9f917c]">Iniciativa</div>
-                      <div className="text-base font-black text-yellow-300">
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">Iniciativa</div>
+                      <div className="text-sm font-black text-yellow-300">
                         1d6+{derived.initMod}
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                      <div className="text-[10px] text-[#9f917c]">PA Máx (FOR)</div>
-                      <div className="text-base font-black text-amber-300">
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">PA Máx (FOR)</div>
+                      <div className="text-sm font-black text-[#f4cc6c]">
                         {derived.maxPa} PA
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-2.5">
-                      <div className="text-[10px] text-[#9f917c]">Regen PA (AGI)</div>
-                      <div className="text-base font-black text-amber-200">
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">Regen PA (AGI)</div>
+                      <div className="text-sm font-black text-amber-200">
                         +{derived.paRegen}/turno
                       </div>
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-3 text-xs space-y-1">
+                  <div className="ro-subpanel rounded-lg p-3 text-xs space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-[#9f917c]">Dano Base Est.</span>
-                      <span className="font-mono font-bold text-amber-300 tabular-nums">
+                      <span className="text-[#8ca6cf]">Dano Base Est.</span>
+                      <span className="font-mono font-bold text-[#f4cc6c] tabular-nums">
                         ~{estDamage} ({selected.element})
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-[#9f917c]">Empunhadura</span>
-                      <span className="font-semibold text-[#e7ded0]">
+                      <span className="text-[#8ca6cf]">Empunhadura</span>
+                      <span className="font-semibold text-[#e8f0ff]">
                         {derived.isTwoHanded
                           ? '2 Mãos (-1 ESQ)'
                           : derived.hasDualWield
@@ -1335,10 +1677,10 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                   <EquipmentSetSynergyList loadout={selected.loadout} compact />
 
                   {activePassives.length > 0 && (
-                    <div className="rounded-lg border border-emerald-600/35 bg-emerald-950/20 p-3 space-y-1 text-[11px]">
+                    <div className="rounded-lg border border-emerald-400/40 bg-[#10292b] p-3 space-y-1 text-[11px]">
                       <div className="font-bold text-emerald-300">Passivas Aprendidas</div>
                       {activePassives.map((p) => (
-                        <div key={p.id} className="text-[#d6cbb8]">
+                        <div key={p.id} className="text-[#cfe8e0]">
                           <strong className="text-emerald-200">
                             {p.name} Nv{p.level}:
                           </strong>{' '}
@@ -1348,25 +1690,33 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     </div>
                   )}
 
-                  <div className="rounded-lg border border-[#3a2b1d] bg-[#18130f] p-3 space-y-1 text-[11px]">
-                    <div className="font-bold text-[#f4efe6] flex items-center gap-1.5">
-                      <Swords className="w-3.5 h-3.5 text-amber-400" />
+                  <div className="ro-subpanel rounded-lg p-3 space-y-1.5 text-[11px]">
+                    <div className="font-bold text-[#f4f7ff] flex items-center gap-1.5">
+                      <Swords className="w-3.5 h-3.5 text-[#f4cc6c]" />
                       Habilidades Ativas ({unitSkills.filter((s) => s.category === 'class_skill').length})
                     </div>
                     {unitSkills
                       .filter((s) => s.category === 'class_skill')
                       .map((sk) => (
-                        <div key={sk.id} className="text-[#b7ab98]">
-                          <span className="text-[#f4efe6] font-semibold">
-                            {sk.name} {sk.skillLevel ? `Nv${sk.skillLevel}` : ''}
-                          </span>{' '}
-                          <span className="font-mono text-[10px]">
-                            ({sk.paCost} PA{sk.pmCost > 0 ? ` · ${sk.pmCost} PM` : ''})
-                          </span>
+                        <div key={sk.id} className="flex items-center gap-2 text-[#a7c0e3]">
+                          <SkillIconTile
+                            skillId={sk.id}
+                            name={sk.name}
+                            accentHex={profDef.colorHex}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[#f2f6ff] font-semibold truncate">
+                              {sk.name} {sk.skillLevel ? `Nv${sk.skillLevel}` : ''}
+                            </div>
+                            <div className="font-mono text-[10px] text-[#8ca6cf]">
+                              {sk.paCost} PA{sk.pmCost > 0 ? ` · ${sk.pmCost} PM` : ''}
+                            </div>
+                          </div>
                         </div>
                       ))}
                     {unitSkills.filter((s) => s.category === 'class_skill').length === 0 && (
-                      <div className="text-[#8b7d69]">
+                      <div className="text-[#7c97c0]">
                         Distribua pontos na aba Habilidades acima!
                       </div>
                     )}
@@ -1378,10 +1728,10 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#36281b] bg-[#191410]/95 px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#2b446e] bg-[#11203a] px-5 py-3">
           <button
             onClick={onBack}
-            className="flex items-center gap-2 rounded-lg border border-[#4a3723] bg-[#211a14] px-4 py-2 text-xs font-semibold text-[#e7ded0] hover:bg-[#2d231a] transition cursor-pointer whitespace-nowrap shrink-0"
+            className="ro-btn-royal flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
             Voltar ao Menu
@@ -1389,16 +1739,16 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
 
           <div className="flex flex-wrap items-center gap-3 ml-auto">
             {!isRunMode && !towerSetupMode && spawnMode && onChangeSpawnMode && (
-              <div className="flex items-center gap-2 rounded-lg border border-[#3a2b1d] bg-[#100d0b] px-2.5 py-1">
-                <span className="text-[11px] font-semibold text-[#b7ab98]">Posições:</span>
-                <div className="flex rounded bg-[#1a1511] p-0.5 text-[11px]">
+              <div className="flex items-center gap-2 rounded-lg border border-[#2b446e] bg-[#0c1629] px-2.5 py-1">
+                <span className="text-[11px] font-semibold text-[#9eb6db]">Posições:</span>
+                <div className="flex rounded bg-[#142542] p-0.5 text-[11px]">
                   <button
                     type="button"
                     onClick={() => onChangeSpawnMode('standard')}
                     className={`rounded px-2 py-0.5 font-semibold transition cursor-pointer whitespace-nowrap ${
                       spawnMode === 'standard'
-                        ? 'bg-amber-600 text-[#140e09]'
-                        : 'text-[#b7ab98] hover:text-white'
+                        ? 'bg-[#f4cc6c] text-[#140e09]'
+                        : 'text-[#a7c0e3] hover:text-white'
                     }`}
                   >
                     Padrão
@@ -1408,8 +1758,8 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     onClick={() => onChangeSpawnMode('scattered')}
                     className={`rounded px-2 py-0.5 font-semibold transition cursor-pointer whitespace-nowrap ${
                       spawnMode === 'scattered'
-                        ? 'bg-amber-600 text-[#140e09]'
-                        : 'text-[#b7ab98] hover:text-white'
+                        ? 'bg-[#f4cc6c] text-[#140e09]'
+                        : 'text-[#a7c0e3] hover:text-white'
                     }`}
                   >
                     Aleatórias
@@ -1422,8 +1772,8 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
               onClick={onConfirmStart}
               className={`flex items-center gap-2 rounded-lg px-6 py-2.5 text-sm font-bold shadow-lg transition cursor-pointer whitespace-nowrap shrink-0 ${
                 towerSetupMode
-                  ? 'bg-indigo-500 text-[#0e0c18] hover:bg-indigo-400'
-                  : 'bg-amber-600 text-[#140e09] hover:bg-amber-500'
+                  ? 'border border-indigo-300/70 bg-gradient-to-b from-indigo-400 to-indigo-600 text-[#0c0e1c] hover:brightness-110'
+                  : 'ro-btn-gold'
               }`}
             >
               {towerSetupMode ? <Layers className="w-4 h-4" /> : <Dices className="w-4 h-4" />}

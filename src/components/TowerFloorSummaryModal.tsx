@@ -79,9 +79,29 @@ export const TowerFloorSummaryModal: React.FC<TowerFloorSummaryModalProps> = ({
                 <FlaskConical className="w-3.5 h-3.5" />+{result.bonusPotions} Poção
               </div>
             )}
+            {(result.bonusGreaterPotions ?? 0) > 0 && (
+              <div className="rounded-lg border border-emerald-400/50 bg-emerald-950/35 px-2.5 py-1.5 text-emerald-200 font-bold flex items-center gap-1">
+                <FlaskConical className="w-3.5 h-3.5" />+{result.bonusGreaterPotions} Poção Sup.
+              </div>
+            )}
+            {(result.bonusManaHerbs ?? 0) > 0 && (
+              <div className="rounded-lg border border-sky-500/45 bg-sky-950/30 px-2.5 py-1.5 text-sky-300 font-bold">
+                +{result.bonusManaHerbs} Erva Azul
+              </div>
+            )}
             {result.bonusAntidotes > 0 && (
               <div className="rounded-lg border border-teal-600/40 bg-teal-950/25 px-2.5 py-1.5 text-teal-300 font-bold">
                 +{result.bonusAntidotes} Antídoto
+              </div>
+            )}
+            {(result.bonusElementalOils ?? 0) > 0 && (
+              <div className="rounded-lg border border-orange-500/45 bg-orange-950/30 px-2.5 py-1.5 text-orange-300 font-bold">
+                +{result.bonusElementalOils} Óleo Elem.
+              </div>
+            )}
+            {(result.bonusWardScrolls ?? 0) > 0 && (
+              <div className="rounded-lg border border-violet-500/45 bg-violet-950/30 px-2.5 py-1.5 text-violet-300 font-bold">
+                +{result.bonusWardScrolls} Perg. Barreira
               </div>
             )}
             {result.bonusOridecon > 0 && (

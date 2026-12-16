@@ -1,3 +1,14 @@
+import { pickRandomHeroHeadId } from './heroHeads';
+import {
+  addConsumableToBackpack,
+  addItemInstanceToBackpack,
+  CONSUMABLE_CATALOG,
+  consumeFromHeroBackpack,
+  getHeroBackpackUsage,
+  removeItemInstanceFromBackpack,
+  sanitizeRosterBackpacks,
+  stripCargoFromBackpack,
+} from './backpack';
 import { computeDerivedUnitStats } from './classes';
 import {
   ADVANCED_HELMETS,
@@ -10,6 +21,7 @@ import {
   createDefaultUnitDraft,
   EQUIPMENT_SETS,
   generateApprenticeLoadout,
+  getHeroBaseAttributesForRequirements,
   getSetPiecesForBiome,
   HELMETS,
   inferElementForDraft,
@@ -64,6 +76,7 @@ import {
 } from './skillTree';
 import {
   Act1MarketOffer,
+  AiPersonaId,
   AmuletId,
   ArenaBiome,
   LegacyArenaBiome,
@@ -71,6 +84,7 @@ import {
   ArmorId,
   AttributeKey,
   CombatUnit,
+  ConsumableId,
   ElementType,
   EquipmentSlotKey,
   HelmetId,
@@ -205,6 +219,82 @@ export function saveTowerState(tower: TowerState | null): void {
   }
 }
 
+function distributeConsumablesToTowerRoster(
+  roster: UnitCustomizationDraft[],
+  deployedIds: string[],
+  itemInstances: OwnedItemInstance[],
+  consumableId: ConsumableId,
+  count: number,
+  allowOverloadFallback = false,
+): { roster: UnitCustomizationDraft[]; added: number } {
+  if (count <= 0 || roster.length === 0) return { roster, added: 0 };
+  const nextRoster = roster.map((h) => ({ ...h, backpack: [...(h.backpack ?? [])] }));
+  const orderedIndices = [
+    ...nextRoster
+      .map((_, i) => i)
+      .filter((i) => deployedIds.includes(nextRoster[i].draftId)),
+    ...nextRoster
+      .map((_, i) => i)
+      .filter((i) => !deployedIds.includes(nextRoster[i].draftId)),
+  ];
+
+  let added = 0;
+  for (let n = 0; n < count; n++) {
+    let placed = false;
+    for (const idx of orderedIndices) {
+      const hero = nextRoster[idx];
+      const forAttr = getHeroBaseAttributesForRequirements(hero).FOR;
+      const nextBp = addConsumableToBackpack(
+        hero.backpack,
+        consumableId,
+        1,
+        forAttr,
+        itemInstances,
+        false,
+      );
+      if (nextBp) {
+        hero.backpack = nextBp;
+        added += 1;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed && allowOverloadFallback && orderedIndices.length > 0) {
+      const hero = nextRoster[orderedIndices[0]];
+      const forAttr = getHeroBaseAttributesForRequirements(hero).FOR;
+      const nextBp = addConsumableToBackpack(
+        hero.backpack,
+        consumableId,
+        1,
+        forAttr,
+        itemInstances,
+        true,
+      );
+      if (nextBp) {
+        hero.backpack = nextBp;
+        added += 1;
+      }
+    }
+  }
+
+  return { roster: nextRoster, added };
+}
+
+export function canAnyTowerHeroCarryConsumable(
+  tower: TowerState,
+  consumableId: ConsumableId,
+): boolean {
+  for (const hero of tower.roster) {
+    const forAttr = getHeroBaseAttributesForRequirements(hero).FOR;
+    if (
+      addConsumableToBackpack(hero.backpack, consumableId, 1, forAttr, tower.itemInstances, false)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function syncTowerRoster(tower: TowerState): TowerState {
   const normalizedRoster = tower.roster.map((h) => {
     const prof = resolveProfessionId(h.profession);
@@ -217,6 +307,7 @@ function syncTowerRoster(tower: TowerState): TowerState {
       level: Math.max(1, h.level ?? 1),
       xp: Math.max(0, h.xp ?? 0),
       skillPoints: Math.max(0, h.skillPoints ?? 0),
+      attributePoints: Math.max(0, h.attributePoints ?? 0),
       skills: h.skills ?? {},
       loadout: cleanLoadout,
     };
@@ -246,8 +337,74 @@ function syncTowerRoster(tower: TowerState): TowerState {
       .map((h) => h.draftId);
   }
 
+  let sanitizedRoster: UnitCustomizationDraft[] = sanitizeRosterBackpacks(
+    hydrated.roster,
+    hydrated.itemInstances,
+  ).map((h) => {
+    const validTarget =
+      h.defaultAutoPersonaTargetDraftId &&
+      h.defaultAutoPersonaTargetDraftId !== h.draftId &&
+      validDeployed.includes(h.defaultAutoPersonaTargetDraftId)
+        ? h.defaultAutoPersonaTargetDraftId
+        : null;
+    return {
+      ...h,
+      defaultAutoPersonaTargetDraftId: validTarget,
+    };
+  });
+
+  // Migrate legacy Tower saves (or brand-new towers) from shared pouch into per-hero FOR backpacks
+  const anyExistingConsumableInBp = sanitizedRoster.some(
+    (h) => getHeroBackpackUsage(h.backpack, hydrated.itemInstances, 0).totalConsumables > 0,
+  );
+  if (!tower.backpacksInitialized && !anyExistingConsumableInBp && sanitizedRoster.length > 0) {
+    const legacySeeds: Array<[ConsumableId, number]> = [
+      ['potion', Math.max(0, tower.potions ?? 0)],
+      ['greater_potion', Math.max(0, tower.greaterPotions ?? 0)],
+      ['mana_herb', Math.max(0, tower.manaHerbs ?? 0)],
+      ['antidote', Math.max(0, tower.antidotes ?? 0)],
+      ['elemental_oil', Math.max(0, tower.elementalOils ?? 0)],
+      ['ward_scroll', Math.max(0, tower.wardScrolls ?? 0)],
+    ];
+    for (const [cid, qty] of legacySeeds) {
+      if (qty > 0) {
+        sanitizedRoster = distributeConsumablesToTowerRoster(
+          sanitizedRoster,
+          validDeployed,
+          hydrated.itemInstances,
+          cid,
+          qty,
+          true,
+        ).roster;
+      }
+    }
+  }
+
+  let potions = 0;
+  let greaterPotions = 0;
+  let manaHerbs = 0;
+  let antidotes = 0;
+  let elementalOils = 0;
+  let wardScrolls = 0;
+  for (const h of sanitizedRoster) {
+    const usage = getHeroBackpackUsage(h.backpack, hydrated.itemInstances, 0);
+    potions += usage.potionCount;
+    greaterPotions += usage.greaterPotionCount;
+    manaHerbs += usage.manaHerbCount;
+    antidotes += usage.antidoteCount;
+    elementalOils += usage.elementalOilCount;
+    wardScrolls += usage.wardScrollCount;
+  }
+
   return {
     ...tower,
+    potions,
+    greaterPotions,
+    manaHerbs,
+    antidotes,
+    elementalOils,
+    wardScrolls,
+    backpacksInitialized: true,
     skillManuals: Math.max(0, tower.skillManuals ?? 0),
     oridecon: Math.max(0, tower.oridecon ?? 0),
     elunium: Math.max(0, tower.elunium ?? 0),
@@ -259,7 +416,7 @@ function syncTowerRoster(tower: TowerState): TowerState {
     unlockedHelmets: hydrated.unlockedHelmets,
     unlockedRings: hydrated.unlockedRings,
     unlockedAmulets: hydrated.unlockedAmulets,
-    roster: hydrated.roster,
+    roster: sanitizedRoster,
     deployedIds: validDeployed,
   };
 }
@@ -473,6 +630,8 @@ export function rollTowerRecruitHero(
     unitClass: 'combatant',
     isMonster: false,
     profession,
+    gender: 'male',
+    headSpriteId: pickRandomHeroHeadId('male', rng),
     label: `${firstName}, ${profShort}`,
     race: 'human',
     humanBonusAttrs: getDefaultHumanAttrsForProfession(profession),
@@ -1416,21 +1575,53 @@ export function generateTowerMarketOffers(
     price: 45,
   });
 
-  // Infinite consumables
+  // Infinite consumables (all 6 campaign consumables — stored in per-hero FOR backpacks)
   offers.push({
     id: `tw_potion_${floor}`,
     kind: 'potion',
-    title: 'Poção de Cura (+36 PV)',
-    subtitle: 'Usável em combate ou entre andares para recuperar PV persistente.',
-    price: 18,
+    title: `${CONSUMABLE_CATALOG.potion.name} (+36 PV)`,
+    subtitle: `${CONSUMABLE_CATALOG.potion.effectText} Vai para a mochila do herói.`,
+    price: CONSUMABLE_CATALOG.potion.marketPrice,
+  });
+
+  offers.push({
+    id: `tw_greater_potion_${floor}`,
+    kind: 'greater_potion',
+    title: `${CONSUMABLE_CATALOG.greater_potion.name} (+72 PV)`,
+    subtitle: `${CONSUMABLE_CATALOG.greater_potion.effectText} Vai para a mochila do herói.`,
+    price: CONSUMABLE_CATALOG.greater_potion.marketPrice,
+  });
+
+  offers.push({
+    id: `tw_mana_herb_${floor}`,
+    kind: 'mana_herb',
+    title: `${CONSUMABLE_CATALOG.mana_herb.name} (+8 PM)`,
+    subtitle: `${CONSUMABLE_CATALOG.mana_herb.effectText} Vai para a mochila do herói.`,
+    price: CONSUMABLE_CATALOG.mana_herb.marketPrice,
   });
 
   offers.push({
     id: `tw_antidote_${floor}`,
     kind: 'antidote',
-    title: 'Antídoto Purificador',
-    subtitle: 'Remove Veneno, Sangramento, Combustão e Cegueira em combate.',
-    price: 14,
+    title: CONSUMABLE_CATALOG.antidote.name,
+    subtitle: `${CONSUMABLE_CATALOG.antidote.effectText} Vai para a mochila do herói.`,
+    price: CONSUMABLE_CATALOG.antidote.marketPrice,
+  });
+
+  offers.push({
+    id: `tw_elemental_oil_${floor}`,
+    kind: 'elemental_oil',
+    title: CONSUMABLE_CATALOG.elemental_oil.name,
+    subtitle: `${CONSUMABLE_CATALOG.elemental_oil.effectText} Vai para a mochila do herói.`,
+    price: CONSUMABLE_CATALOG.elemental_oil.marketPrice,
+  });
+
+  offers.push({
+    id: `tw_ward_scroll_${floor}`,
+    kind: 'ward_scroll',
+    title: CONSUMABLE_CATALOG.ward_scroll.name,
+    subtitle: `${CONSUMABLE_CATALOG.ward_scroll.effectText} Vai para a mochila do herói.`,
+    price: CONSUMABLE_CATALOG.ward_scroll.marketPrice,
   });
 
   // Repeatable forge refinement minerals
@@ -1590,7 +1781,12 @@ export function createNewTowerState(
     bossesDefeated: 0,
     gold: startingGold,
     potions: 3,
+    greaterPotions: 0,
+    manaHerbs: 1,
     antidotes: 2,
+    elementalOils: 0,
+    wardScrolls: 0,
+    backpacksInitialized: false,
     skillManuals: 0,
     oridecon: 1,
     elunium: 1,
@@ -1663,6 +1859,99 @@ export function toggleDeployHeroInTower(tower: TowerState, draftId: string): Tow
   const next = syncTowerRoster({
     ...tower,
     deployedIds: nextDeployed,
+  });
+  saveTowerState(next);
+  return next;
+}
+
+export function setHeroAutoPersonaInTower(
+  tower: TowerState,
+  draftId: string,
+  personaId: AiPersonaId | null,
+  targetDraftId?: string | null,
+): TowerState {
+  if (!tower.roster.some((h) => h.draftId === draftId)) return tower;
+
+  const supportsTarget =
+    personaId === 'protective_bulwark' || personaId === 'ally_follower';
+  const validTarget =
+    supportsTarget &&
+    targetDraftId &&
+    targetDraftId !== draftId &&
+    tower.deployedIds.includes(targetDraftId)
+      ? targetDraftId
+      : null;
+
+  const nextRoster = tower.roster.map((h) =>
+    h.draftId === draftId
+      ? {
+          ...h,
+          defaultAutoPersona: personaId,
+          defaultAutoPersonaTargetDraftId: validTarget,
+        }
+      : h,
+  );
+
+  const next = syncTowerRoster({
+    ...tower,
+    roster: nextRoster,
+  });
+  saveTowerState(next);
+  return next;
+}
+
+export function transferBackpackEntryInTower(
+  tower: TowerState,
+  fromDraftId: string,
+  toDraftId: string,
+  entryId: string,
+): TowerState {
+  if (fromDraftId === toDraftId) return tower;
+  const fromHero = tower.roster.find((h) => h.draftId === fromDraftId);
+  const toHero = tower.roster.find((h) => h.draftId === toDraftId);
+  if (!fromHero || !toHero) return tower;
+
+  const entry = (fromHero.backpack ?? []).find((e) => e.id === entryId);
+  if (!entry) return tower;
+
+  const toFor = getHeroBaseAttributesForRequirements(toHero).FOR;
+  let nextFromBp = [...(fromHero.backpack ?? [])];
+  let nextToBp: typeof nextFromBp | null = null;
+
+  if (entry.kind === 'consumable' && entry.consumableId) {
+    nextToBp = addConsumableToBackpack(
+      toHero.backpack,
+      entry.consumableId,
+      1,
+      toFor,
+      tower.itemInstances,
+      false,
+    );
+    if (!nextToBp) return tower;
+    nextFromBp = consumeFromHeroBackpack(fromHero.backpack, entry.consumableId).backpack;
+  } else if (entry.kind === 'item' && entry.itemUid !== undefined) {
+    nextToBp = addItemInstanceToBackpack(
+      toHero.backpack,
+      entry.itemUid,
+      toFor,
+      tower.itemInstances,
+      false,
+    );
+    if (!nextToBp) return tower;
+    nextFromBp = removeItemInstanceFromBackpack(fromHero.backpack, entry.itemUid);
+  } else {
+    return tower;
+  }
+
+  const nextRoster = tower.roster.map((h) => {
+    if (h.draftId === fromDraftId) return { ...h, backpack: nextFromBp };
+    if (h.draftId === toDraftId) return { ...h, backpack: nextToBp! };
+    return h;
+  });
+
+  const next = syncTowerRoster({
+    ...tower,
+    roster: nextRoster,
   });
   saveTowerState(next);
   return next;
@@ -1785,11 +2074,11 @@ export function useSkillManualInTower(tower: TowerState, draftId: string): Tower
   return next;
 }
 
-export function usePotionOutsideCombatInTower(
+export function useConsumableOutsideCombatInTower(
   tower: TowerState,
   draftId: string,
+  consumableId: 'potion' | 'greater_potion' | 'mana_herb',
 ): TowerState {
-  if (tower.potions <= 0) return tower;
   const hero = tower.roster.find((h) => h.draftId === draftId);
   if (!hero) return tower;
 
@@ -1804,23 +2093,67 @@ export function usePotionOutsideCombatInTower(
     hero.allocatedAttributes,
   );
   const curHp = hero.startingHp ?? derived.maxHp;
-  if (curHp >= derived.maxHp) return tower;
+  const curPm = hero.startingPm ?? derived.maxPm;
 
-  const healedHp = Math.min(derived.maxHp, curHp + 36);
+  if (consumableId === 'mana_herb') {
+    if (curPm >= derived.maxPm) return tower;
+  } else {
+    if (curHp >= derived.maxHp) return tower;
+  }
+
+  const getCountFor = (h: UnitCustomizationDraft) => {
+    const usage = getHeroBackpackUsage(h.backpack, tower.itemInstances, 0);
+    if (consumableId === 'greater_potion') return usage.greaterPotionCount;
+    if (consumableId === 'mana_herb') return usage.manaHerbCount;
+    return usage.potionCount;
+  };
+
+  let donorId: string | null = null;
+  if (getCountFor(hero) > 0) {
+    donorId = hero.draftId;
+  } else {
+    const other = tower.roster.find((h) => getCountFor(h) > 0);
+    if (other) donorId = other.draftId;
+  }
+  if (!donorId) return tower;
+
+  const healAmt = consumableId === 'greater_potion' ? 72 : 36;
+  const nextHp =
+    consumableId === 'mana_herb' ? curHp : Math.min(derived.maxHp, curHp + healAmt);
+  const nextPm =
+    consumableId === 'mana_herb' ? Math.min(derived.maxPm, curPm + 8) : curPm;
+
+  const nextRoster = tower.roster.map((h) => {
+    let updated = h;
+    if (h.draftId === donorId) {
+      updated = {
+        ...updated,
+        backpack: consumeFromHeroBackpack(updated.backpack, consumableId).backpack,
+      };
+    }
+    if (h.draftId === draftId) {
+      updated = {
+        ...updated,
+        startingHp: nextHp >= derived.maxHp ? undefined : nextHp,
+        startingPm: nextPm >= derived.maxPm ? undefined : nextPm,
+      };
+    }
+    return updated;
+  });
+
   const next = syncTowerRoster({
     ...tower,
-    potions: tower.potions - 1,
-    roster: tower.roster.map((h) =>
-      h.draftId === draftId
-        ? {
-            ...h,
-            startingHp: healedHp >= derived.maxHp ? undefined : healedHp,
-          }
-        : h,
-    ),
+    roster: nextRoster,
   });
   saveTowerState(next);
   return next;
+}
+
+export function usePotionOutsideCombatInTower(
+  tower: TowerState,
+  draftId: string,
+): TowerState {
+  return useConsumableOutsideCombatInTower(tower, draftId, 'potion');
 }
 
 export function equipItemInTower(
@@ -1856,10 +2189,12 @@ export function buyTowerMarketOffer(tower: TowerState, offerId: string): TowerSt
   let itemInstances = [...tower.itemInstances];
   let nextItemUid = tower.nextItemUid;
   let skillManuals = tower.skillManuals;
-  let potions = tower.potions;
-  let antidotes = tower.antidotes;
   let oridecon = tower.oridecon ?? 0;
   let elunium = tower.elunium ?? 0;
+  let nextRoster: UnitCustomizationDraft[] = tower.roster.map((h) => ({
+    ...h,
+    backpack: [...(h.backpack ?? [])],
+  }));
 
   const pushInst = (slot: EquipmentSlotKey, itemId: string) => {
     const added = addItemInstance(itemInstances, nextItemUid, slot, itemId, {
@@ -1871,7 +2206,30 @@ export function buyTowerMarketOffer(tower: TowerState, offerId: string): TowerSt
     nextItemUid = added.nextItemUid;
   };
 
-  if (offer.kind === 'weapon' && offer.mainHandId) {
+  const consumableKindMap: Partial<Record<Act1MarketOffer['kind'], ConsumableId>> = {
+    potion: 'potion',
+    greater_potion: 'greater_potion',
+    mana_herb: 'mana_herb',
+    antidote: 'antidote',
+    elemental_oil: 'elemental_oil',
+    ward_scroll: 'ward_scroll',
+  };
+  const boughtConsumable = consumableKindMap[offer.kind];
+
+  if (boughtConsumable) {
+    const dist = distributeConsumablesToTowerRoster(
+      nextRoster,
+      tower.deployedIds,
+      itemInstances,
+      boughtConsumable,
+      1,
+      false,
+    );
+    if (dist.added <= 0) {
+      return tower; // All living heroes' backpacks are full
+    }
+    nextRoster = dist.roster;
+  } else if (offer.kind === 'weapon' && offer.mainHandId) {
     pushInst('mainHand', offer.mainHandId);
   } else if (offer.kind === 'offhand' && offer.offHandId) {
     pushInst('offHand', offer.offHandId);
@@ -1885,10 +2243,6 @@ export function buyTowerMarketOffer(tower: TowerState, offerId: string): TowerSt
     pushInst('amulet', offer.amuletId);
   } else if (offer.kind === 'skill_manual') {
     skillManuals += 1;
-  } else if (offer.kind === 'potion') {
-    potions += 1;
-  } else if (offer.kind === 'antidote') {
-    antidotes += 1;
   } else if (offer.kind === 'oridecon') {
     oridecon += offer.quantity ?? 1;
   } else if (offer.kind === 'elunium') {
@@ -1897,7 +2251,11 @@ export function buyTowerMarketOffer(tower: TowerState, offerId: string): TowerSt
 
   const repeatableKinds: Array<Act1MarketOffer['kind']> = [
     'potion',
+    'greater_potion',
+    'mana_herb',
     'antidote',
+    'elemental_oil',
+    'ward_scroll',
     'oridecon',
     'elunium',
   ];
@@ -1910,13 +2268,32 @@ export function buyTowerMarketOffer(tower: TowerState, offerId: string): TowerSt
   const next = syncTowerRoster({
     ...tower,
     gold: tower.gold - finalPrice,
-    potions,
-    antidotes,
     skillManuals,
     oridecon,
     elunium,
     nextItemUid,
     itemInstances,
+    roster: nextRoster,
+    marketOffers: nextOffers,
+  });
+  saveTowerState(next);
+  return next;
+}
+
+export const TOWER_MARKET_RESTOCK_GOLD_COST = 50;
+
+export function resetTowerMarketOffers(tower: TowerState): TowerState {
+  if (!tower.pauseActive) return tower;
+  if (tower.gold < TOWER_MARKET_RESTOCK_GOLD_COST) return tower;
+  const freshSeed = Math.floor(Math.random() * 900000) + 100000;
+  const nextOffers = generateTowerMarketOffers(
+    tower.floor,
+    freshSeed,
+    tower.currentFloorSpec?.biome,
+  );
+  const next = syncTowerRoster({
+    ...tower,
+    gold: tower.gold - TOWER_MARKET_RESTOCK_GOLD_COST,
     marketOffers: nextOffers,
   });
   saveTowerState(next);
@@ -2278,6 +2655,7 @@ export function finalizeTowerCombatVictory(
     );
     survivingRoster.push({
       ...xpRes.draft,
+      backpack: stripCargoFromBackpack(unit.backpack ?? draft.backpack),
       startingHp: recoveredHp >= derived.maxHp ? undefined : recoveredHp,
       startingPm: recoveredPm >= derived.maxPm ? undefined : recoveredPm,
     });
@@ -2307,7 +2685,11 @@ export function finalizeTowerCombatVictory(
   };
 
   let bonusPotions = 0;
+  let bonusGreaterPotions = 0;
+  let bonusManaHerbs = 0;
   let bonusAntidotes = 0;
+  let bonusElementalOils = 0;
+  let bonusWardScrolls = 0;
   let bonusSkillManuals = 0;
   let bonusOridecon = 0;
   let bonusElunium = 0;
@@ -2326,7 +2708,11 @@ export function finalizeTowerCombatVictory(
 
   if (spec.isBossFloor) {
     bonusPotions += 1;
+    bonusGreaterPotions += 1;
+    bonusManaHerbs += 1;
     bonusAntidotes += 1;
+    if (rng() < 0.5) bonusElementalOils += 1;
+    else bonusWardScrolls += 1;
     bonusSkillManuals += 1;
     const bossMat = 3 + Math.min(2, Math.floor(floorCleared / 10));
     bonusOridecon += bossMat;
@@ -2359,7 +2745,11 @@ export function finalizeTowerCombatVictory(
     }
   } else {
     if (rng() < 0.45) bonusPotions += 1;
+    if (floorCleared >= 3 && rng() < 0.25) bonusGreaterPotions += 1;
+    if (rng() < 0.35) bonusManaHerbs += 1;
     if (rng() < 0.25) bonusAntidotes += 1;
+    if (rng() < 0.2) bonusElementalOils += 1;
+    if (rng() < 0.2) bonusWardScrolls += 1;
     // Guaranteed forge mineral drop on every floor
     const secondMatChance = Math.min(0.65, 0.35 + floorCleared * 0.02);
     if (rng() < 0.5) {
@@ -2462,6 +2852,39 @@ export function finalizeTowerCombatVictory(
     totalBossesDefeated: rec.totalBossesDefeated + (spec.isBossFloor ? 1 : 0),
   });
 
+  // Distribute consumable floor rewards directly into surviving heroes' FOR backpacks
+  let rosterWithDrops = survivingRoster;
+  const dropQueue: Array<[ConsumableId, number]> = [
+    ['potion', bonusPotions],
+    ['greater_potion', bonusGreaterPotions],
+    ['mana_herb', bonusManaHerbs],
+    ['antidote', bonusAntidotes],
+    ['elemental_oil', bonusElementalOils],
+    ['ward_scroll', bonusWardScrolls],
+  ];
+  const actualDropped: Record<ConsumableId, number> = {
+    potion: 0,
+    greater_potion: 0,
+    mana_herb: 0,
+    antidote: 0,
+    elemental_oil: 0,
+    ward_scroll: 0,
+  };
+  for (const [cid, qty] of dropQueue) {
+    if (qty > 0 && rosterWithDrops.length > 0) {
+      const dist = distributeConsumablesToTowerRoster(
+        rosterWithDrops,
+        nextDeployedIds,
+        nextInstances,
+        cid,
+        qty,
+        false,
+      );
+      rosterWithDrops = dist.roster;
+      actualDropped[cid] = dist.added;
+    }
+  }
+
   const floorResult: TowerFloorResult = {
     floorCleared,
     floorTitle: spec.title,
@@ -2469,8 +2892,12 @@ export function finalizeTowerCombatVictory(
     goldEarned: spec.rewardGold,
     goldSpentInCombat,
     lootLabel,
-    bonusPotions,
-    bonusAntidotes,
+    bonusPotions: actualDropped.potion,
+    bonusGreaterPotions: actualDropped.greater_potion,
+    bonusManaHerbs: actualDropped.mana_herb,
+    bonusAntidotes: actualDropped.antidote,
+    bonusElementalOils: actualDropped.elemental_oil,
+    bonusWardScrolls: actualDropped.ward_scroll,
     bonusSkillManuals,
     bonusOridecon,
     bonusElunium,
@@ -2482,21 +2909,19 @@ export function finalizeTowerCombatVictory(
 
   const nextState = syncTowerRoster({
     ...tower,
-    active: survivingRoster.length > 0,
-    failed: survivingRoster.length === 0,
+    active: rosterWithDrops.length > 0,
+    failed: rosterWithDrops.length === 0,
     floor: nextFloor,
     highestFloorCleared: Math.max(tower.highestFloorCleared, floorCleared),
     bossesDefeated: tower.bossesDefeated + (spec.isBossFloor ? 1 : 0),
     gold: nextGold,
-    potions: tower.potions + bonusPotions,
-    antidotes: tower.antidotes + bonusAntidotes,
     skillManuals: tower.skillManuals + bonusSkillManuals,
     oridecon: (tower.oridecon ?? 0) + bonusOridecon,
     elunium: (tower.elunium ?? 0) + bonusElunium,
     nextItemUid,
     itemInstances: nextInstances,
     lastRefineResult: null,
-    roster: survivingRoster,
+    roster: rosterWithDrops,
     deployedIds: nextDeployedIds,
     fallenHeroes: nextFallen,
     pauseActive: unlockedPause,

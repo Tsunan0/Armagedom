@@ -1,4 +1,8 @@
 import {
+  pickDeterministicHeroHeadId,
+  pickRandomHeroHeadId,
+} from './heroHeads';
+import {
   BIOME_EVENTS,
   createAct1Districts,
   DISTRICT_ORDER,
@@ -226,6 +230,8 @@ export function rollRandomAct1Hero(
     unitClass: 'combatant',
     isMonster: false,
     profession,
+    gender: 'male',
+    headSpriteId: pickRandomHeroHeadId('male'),
     label: `${firstName}, ${profShort}`,
     race,
     humanBonusAttrs: getDefaultHumanAttrsForProfession(profession),
@@ -250,9 +256,13 @@ function syncSquadWithReserve(run: RunState): RunState {
   const normalizedReserve = run.reserveSquad.map((h) => {
     const prof = resolveProfessionId(h.profession);
     const cleanLoadout = sanitizeLoadoutForCombatant(h.loadout, prof);
+    const gender = h.gender ?? 'male';
     return {
       ...h,
       profession: prof,
+      gender,
+      headSpriteId:
+        h.headSpriteId ?? pickDeterministicHeroHeadId(gender, h.draftId),
       race: 'human' as RaceId,
       humanBonusAttrs: h.humanBonusAttrs ?? getDefaultHumanAttrsForProfession(prof),
       level: Math.max(1, h.level ?? 1),
@@ -1055,9 +1065,22 @@ export function toggleDeployHeroInRun(run: RunState, draftId: string): RunState 
     nextIds = [...run.deployedIds, draftId];
   }
 
+  const nextReserve = isDeployed
+    ? run.reserveSquad.map((h) => {
+        if (h.defaultAutoPersonaTargetDraftId !== draftId) return h;
+        return {
+          ...h,
+          defaultAutoPersona:
+            h.defaultAutoPersona === 'ally_follower' ? null : h.defaultAutoPersona,
+          defaultAutoPersonaTargetDraftId: null,
+        };
+      })
+    : run.reserveSquad;
+
   const next = syncSquadWithReserve({
     ...run,
     deployedIds: nextIds,
+    reserveSquad: nextReserve,
   });
   saveRunState(next);
   return next;
@@ -1067,15 +1090,28 @@ export function setHeroAutoPersonaInRun(
   run: RunState,
   draftId: string,
   personaId: AiPersonaId | null,
+  targetDraftId?: string | null,
 ): RunState {
   const exists = run.reserveSquad.some((h) => h.draftId === draftId);
   if (!exists) return run;
+
+  const supportsTarget =
+    personaId === 'protective_bulwark' || personaId === 'ally_follower';
+  const validTarget =
+    supportsTarget &&
+    targetDraftId &&
+    targetDraftId !== draftId &&
+    run.deployedIds.includes(targetDraftId) &&
+    run.workContract?.draftId !== targetDraftId
+      ? targetDraftId
+      : null;
 
   const nextReserve = run.reserveSquad.map((h) =>
     h.draftId === draftId
       ? {
           ...h,
           defaultAutoPersona: personaId,
+          defaultAutoPersonaTargetDraftId: validTarget,
         }
       : h,
   );
@@ -1913,6 +1949,38 @@ export function buyMarketOfferInRun(
   return next;
 }
 
+export const MARKET_RESTOCK_GOLD_COST = 50;
+
+export function resetMarketOffersInRun(
+  run: RunState,
+  meta: MetaProgressState,
+): RunState {
+  if (run.gold < MARKET_RESTOCK_GOLD_COST) return run;
+  const avgLvl =
+    run.reserveSquad.length > 0
+      ? Math.max(
+          1,
+          Math.round(
+            run.reserveSquad.reduce((sum, h) => sum + (h.level ?? 1), 0) /
+              run.reserveSquad.length,
+          ),
+        )
+      : 1;
+  const marketBiome: DistrictId =
+    run.act1Route === 'prontera_sewers' || run.act1Route === 'payon_cave'
+      ? 'cavern_depths'
+      : 'wind_forest';
+  const freshSeed = Math.floor(Math.random() * 900000) + 100000;
+  const nextOffers = generateAct1MarketOffers(meta, freshSeed, marketBiome, avgLvl);
+  const next = syncSquadWithReserve({
+    ...run,
+    gold: run.gold - MARKET_RESTOCK_GOLD_COST,
+    marketOffers: nextOffers,
+  });
+  saveRunState(next);
+  return next;
+}
+
 export function sellItemInBlacksmith(run: RunState, uid: number): RunState {
   const inst = run.itemInstances.find((i) => i.uid === uid);
   if (!inst) return run;
@@ -2157,6 +2225,8 @@ function evaluateSecondaryChallenge(
       return stats.rounds <= 5;
     case 'speed_6_rounds':
       return stats.rounds <= 6;
+    case 'speed_7_rounds':
+      return stats.rounds <= 7;
     case 'pit_push_trigger':
       return (stats.pitHazardsTriggered ?? 0) >= 1;
     case 'denial_profane_throne':
@@ -3727,18 +3797,25 @@ function buildInitialContractRuntime(
 
   // Contrato 0.1 — Extração (Ato 0 Prontera)
   if (contract.kind === 'extraction') {
+    const enemyNearX = Math.max(4, Math.floor(mapSize * 0.66));
+    const enemyMidX = Math.max(5, Math.floor(mapSize * 0.78));
+    const enemyFarX = Math.max(5, mapSize - 2);
+    const zTop = Math.min(mapSize - 2, 2);
+    const zMidTop = Math.max(1, Math.floor(mapSize * 0.4));
+    const zMidBot = Math.min(mapSize - 2, Math.floor(mapSize * 0.62));
+    const zBot = Math.max(2, mapSize - 3);
     return {
       contractId: contract.id,
       kind: 'extraction',
       title: contract.title,
       objectiveText:
-        'Colete até 4 pacotes de minério bruto (2 slots na mochila; Diminuir Agilidade: -1 AGI e -1 ESQ enquanto carrega) e recua na Zona Segura. Ondas de Budget 3–4 surgem a cada 2 rodadas após o 1º pacote.',
+        'Colete até 4 pacotes de minério bruto no lado inimigo do mapa (2 slots na mochila; Diminuir Agilidade: -1 AGI e -1 ESQ enquanto carrega) e recua na Zona Segura. Todos os monstros são agressivos e perseguem o grupo; ondas de Budget 3–4 surgem a cada 2 rodadas após o 1º pacote.',
       safeZoneTiles,
       cargoNodes: [
-        { id: 'cargo_1', label: 'Minério Bruto I', x: Math.floor(mapSize * 0.45), z: 2, pos: { x: Math.floor(mapSize * 0.45), z: 2 }, collected: false, extracted: false },
-        { id: 'cargo_2', label: 'Minério Bruto II', x: Math.floor(mapSize * 0.62), z: Math.floor(mapSize * 0.5) - 1, pos: { x: Math.floor(mapSize * 0.62), z: Math.floor(mapSize * 0.5) - 1 }, collected: false, extracted: false },
-        { id: 'cargo_3', label: 'Minério Bruto III', x: Math.floor(mapSize * 0.55), z: mapSize - 3, pos: { x: Math.floor(mapSize * 0.55), z: mapSize - 3 }, collected: false, extracted: false },
-        { id: 'cargo_4', label: 'Minério Bruto IV', x: mapSize - 3, z: Math.floor(mapSize * 0.5) + 1, pos: { x: mapSize - 3, z: Math.floor(mapSize * 0.5) + 1 }, collected: false, extracted: false },
+        { id: 'cargo_1', label: 'Minério Bruto I', x: enemyNearX, z: zTop, pos: { x: enemyNearX, z: zTop }, collected: false, extracted: false },
+        { id: 'cargo_2', label: 'Minério Bruto II', x: enemyMidX, z: zMidTop, pos: { x: enemyMidX, z: zMidTop }, collected: false, extracted: false },
+        { id: 'cargo_3', label: 'Minério Bruto III', x: enemyNearX, z: zBot, pos: { x: enemyNearX, z: zBot }, collected: false, extracted: false },
+        { id: 'cargo_4', label: 'Minério Bruto IV', x: enemyFarX, z: zMidBot, pos: { x: enemyFarX, z: zMidBot }, collected: false, extracted: false },
       ],
       cargoExtracted: 0,
       cargoTotal: 4,
@@ -3756,23 +3833,23 @@ function buildInitialContractRuntime(
         { family: 'floresta_pantano', subclass: 'caramelo', label: 'Caramelo Reforço', budget: 2, maxPerWave: 2 },
         { family: 'esgotos_catacumbas', subclass: 'poeira', label: 'Poeira Reforço', budget: 2, maxPerWave: 2 },
         { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda', budget: 2, maxPerWave: 2 },
-        { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro Saqueador', budget: 2, maxPerWave: 2 },
-        { family: 'campos_prontera', subclass: 'metaling', label: 'Metaling Saqueador', budget: 3, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro-Ladrão', budget: 2, maxPerWave: 2 },
+        { family: 'campos_prontera', subclass: 'metaling', label: 'Metaling', budget: 3, maxPerWave: 1 },
         { family: 'campos_prontera', subclass: 'stapo', label: 'Stapo Reforço', budget: 4, maxPerWave: 1 },
       ],
     };
   }
 
-  // Contrato 0.2 — Sabotagem (Ato 0 Prontera: 3 Ovos/Pupas reais em até 5 rodadas)
+  // Contrato 0.2 — Sabotagem (Ato 0 Prontera: 3 Ovos/Pupas reais em até 7 rodadas)
   if (contract.kind === 'sabotage') {
     return {
       contractId: contract.id,
       kind: 'sabotage',
       title: contract.title,
       objectiveText:
-        'Destrua os 3 Alvos de Sabotagem (Ovos de Besouro-Ladrão ou Pupas) em até 5 rodadas! Sucesso reduz Escolta do MVP pela metade (4→2) e -15% de PV máximo.',
+        'Destrua os 3 Alvos de Sabotagem (Ovos de Besouro-Ladrão ou Pupas) em até 7 rodadas! Sucesso reduz Escolta do MVP pela metade (4→2) e -15% de PV máximo.',
       safeZoneTiles,
-      maxRounds: 5,
+      maxRounds: 7,
       sabotageUnitMode: true,
       sabotageTotalUnits: 3,
       sabotageTargets: [],

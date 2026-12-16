@@ -571,7 +571,7 @@ export function buildAct0CampaignNodes(
               : 'Etapa A2 · Mata Fechada e Encostas [Elite]',
           subtitle: 'Rota A Elite · H_esp = 4 · B_base = 12 · DEVE Budget 4+',
           description:
-            'Encostas fechadas guardadas por criaturas de Budget 4–6. Caso Besouro-Chifre (5) ou Pé-Grande/Sasquatch (6) entre como DEVE, o restante usa apenas Budget 2–3.',
+            'Encostas fechadas guardadas por criaturas de Budget 4–5 (Mandrágora, Selvagem, Louva-a-Deus ou Besouro-Chifre). Caso Besouro-Chifre (5) entre como DEVE, o restante usa apenas Budget 2–3.',
           mapSize: 12,
           weather: 'storm',
           layoutId: 'prontera_woods',
@@ -596,10 +596,7 @@ export function buildAct0CampaignNodes(
                   'selvagem',
                   'louva_a_deus',
                   'besouro_chifre',
-                  'pe_grande',
                 ],
-                budgetOverrideMap: { pe_grande: 6 },
-                labelOverrideMap: { pe_grande: 'Pé-Grande (Sasquatch)' },
               },
             ],
             pool: [
@@ -613,12 +610,6 @@ export function buildAct0CampaignNodes(
               { subclass: 'louva_a_deus', maxCount: 2 },
               { subclass: 'stapo', maxCount: 2 },
               { subclass: 'besouro_chifre', maxCount: 1 },
-              {
-                subclass: 'pe_grande',
-                maxCount: 1,
-                budgetOverride: 6,
-                labelOverride: 'Pé-Grande (Sasquatch)',
-              },
             ],
             ruleIds: ['act0_a2_elite_lock_5_6'],
             roomSeedOffset: 30 + c,
@@ -781,21 +772,30 @@ export function buildAct0CampaignNodes(
     }
   }
 
-  // Clímax do Ato 0 — Arena do MVP (Angeling OU Deviling + Escolta B_base = 4)
+  // Clímax do Ato 0 — Arena do MVP (Rota A Campos: Sasquatch exclusivo · Rota B Esgotos: Angeling ou Deviling)
   const act0MvpCard = buildBudgetArenaCard(
     {
       id: 'act0_mvp_arena',
       districtId: isSewers ? 'cavern_depths' : 'wind_forest',
       indexInDistrict: 9,
-      name: 'Clímax do Ato 0 · Arena do MVP de Prontera',
-      subtitle: 'MVP Aleatório (Angeling ou Deviling) · H_esp = 4 · Escolta B_base = 4',
-      description:
-        'Confronto decisivo do Ato 0 contra Angeling (Sagrado) ou Deviling (Sombrio) acompanhado de sua escolta temática. Vença para abrir a passagem ao Ato 1: Payon!',
+      name: isWoods
+        ? 'Clímax do Ato 0 · Covil do Sasquatch (Campos de Prontera)'
+        : 'Clímax do Ato 0 · Arena do MVP de Prontera',
+      subtitle: isWoods
+        ? 'MVP Exclusivo dos Campos (Sasquatch) · H_esp = 4 · Escolta B_base = 4'
+        : isSewers
+          ? 'MVP Aleatório dos Esgotos (Angeling ou Deviling) · H_esp = 4 · Escolta B_base = 4'
+          : 'MVP do Ato 0 (definido pela bifurcação) · H_esp = 4 · Escolta B_base = 4',
+      description: isWoods
+        ? 'Confronto decisivo nos Campos de Prontera contra o colossal Sasquatch (Terra · 2×2) e sua escolta silvestre. Vença para abrir a passagem ao Ato 1: Payon!'
+        : 'Confronto decisivo do Ato 0 contra o MVP da rota sorteada (Sasquatch nos Campos; Angeling ou Deviling nos Esgotos) e sua escolta temática. Vença para abrir a passagem ao Ato 1: Payon!',
       mapSize: 12,
       weather: isSewers ? 'darkness' : 'clear',
-      layoutId: isSewers ? 'climax_profane' : 'climax_sanctuary',
-      biome: isSewers ? 'climax_profane' : 'climax_sanctuary',
-      primaryObjective: 'Derrotar o MVP de Prontera e destravar o Ato 1 (Payon)!',
+      layoutId: isWoods ? 'prontera_woods' : isSewers ? 'climax_profane' : 'climax_sanctuary',
+      biome: isWoods ? 'prontera_woods' : isSewers ? 'climax_profane' : 'climax_sanctuary',
+      primaryObjective: isWoods
+        ? 'Derrotar o MVP Sasquatch nos Campos de Prontera e destravar o Ato 1 (Payon)!'
+        : 'Derrotar o MVP de Prontera e destravar o Ato 1 (Payon)!',
       secondaryChallengeId: 'no_deaths',
       secondaryChallengeLabel: 'Derrotar o MVP do Ato 0 sem nenhuma baixa.',
       secondaryGoldBonus: 55,
@@ -809,8 +809,14 @@ export function buildAct0CampaignNodes(
         baseBudget: 4,
         minPoolCost: 1,
         bossOutsideBudget: {
-          pickOneOf: ['angeling', 'deviling'],
+          pickOneOf: isWoods ? ['sasquatch'] : ['angeling', 'deviling'],
           escortPoolByBoss: {
+            sasquatch: [
+              { subclass: 'zangao', maxCount: 2 },
+              { subclass: 'caramelo', maxCount: 2 },
+              { subclass: 'creamy', maxCount: 1 },
+              { subclass: 'selvagem', maxCount: 1 },
+            ],
             angeling: [
               { subclass: 'poring', maxCount: 2 },
               { subclass: 'lunatico', maxCount: 2 },
@@ -825,10 +831,15 @@ export function buildAct0CampaignNodes(
             ],
           },
         },
-        pool: [
-          { subclass: 'poring', maxCount: 2 },
-          { subclass: 'lunatico', maxCount: 2 },
-        ],
+        pool: isWoods
+          ? [
+              { subclass: 'zangao', maxCount: 2 },
+              { subclass: 'caramelo', maxCount: 2 },
+            ]
+          : [
+              { subclass: 'poring', maxCount: 2 },
+              { subclass: 'lunatico', maxCount: 2 },
+            ],
         ruleIds: ['act0_mvp_angeling_or_deviling'],
         roomSeedOffset: 77,
       },
@@ -836,14 +847,23 @@ export function buildAct0CampaignNodes(
     seed,
   );
 
+  const act0IsSasquatch = act0MvpCard.enemies.some((e) => e.subclass === 'sasquatch');
   const act0IsDeviling = act0MvpCard.enemies.some((e) => e.subclass === 'deviling');
-  act0MvpCard.biome = act0IsDeviling ? 'climax_profane' : 'climax_sanctuary';
-  act0MvpCard.layoutId = act0IsDeviling ? 'climax_profane' : 'climax_sanctuary';
-  act0MvpCard.weather = act0IsDeviling ? 'darkness' : 'clear';
+  if (act0IsSasquatch) {
+    act0MvpCard.biome = 'prontera_woods';
+    act0MvpCard.layoutId = 'prontera_woods';
+    act0MvpCard.weather = 'clear';
+  } else {
+    act0MvpCard.biome = act0IsDeviling ? 'climax_profane' : 'climax_sanctuary';
+    act0MvpCard.layoutId = act0IsDeviling ? 'climax_profane' : 'climax_sanctuary';
+    act0MvpCard.weather = act0IsDeviling ? 'darkness' : 'clear';
+  }
 
   const act0BossName =
-    act0MvpCard.enemies.find((e) => e.isBoss)?.label.replace(/\s*\[MVP\]$/, '') ??
-    'Angeling / Deviling';
+    route === null
+      ? 'A Revelar na Bifurcação'
+      : act0MvpCard.enemies.find((e) => e.isBoss)?.label.replace(/\s*\[MVP\]$/, '') ??
+        (isWoods ? 'Sasquatch' : 'Angeling / Deviling');
 
   nodes.push({
     index: idx++,
@@ -851,8 +871,11 @@ export function buildAct0CampaignNodes(
     stageCode: 'MVP Ato 0',
     title: `Clímax · Arena do MVP (${act0BossName})`,
     subtitle: 'Chefe do Ato 0 · Libera Checkpoint do Ato 1 (Payon)',
-    description:
-      'Derrote o MVP de Prontera (Angeling ou Deviling) e sua escolta para concluir o Ato 0, reabrir o Baú Espiritual e desbloquear o Ato 1: Payon!',
+    description: isWoods
+      ? 'Derrote o MVP exclusivo dos Campos de Prontera (Sasquatch) e sua escolta para concluir o Ato 0, reabrir o Baú Espiritual e desbloquear o Ato 1: Payon!'
+      : route === null
+        ? 'O MVP final será revelado pela bifurcação do Ato 0 (Sasquatch nos Campos de Prontera; Angeling ou Deviling nos Esgotos). Vença para desbloquear o Ato 1: Payon!'
+        : 'Derrote o MVP de Prontera (Angeling ou Deviling) e sua escolta para concluir o Ato 0, reabrir o Baú Espiritual e desbloquear o Ato 1: Payon!',
     kind: 'boss',
     completed: false,
     arenaCard: act0MvpCard,
@@ -937,17 +960,17 @@ export function buildAct0SideContracts(
       districtId: isSewers ? 'cavern_depths' : 'wind_forest',
       indexInDistrict: 11,
       name: 'Contrato 0.2 — Sabotagem de Ninhada',
-      subtitle: 'H_esp 4 · B_base 10 · Destrua 3 Ovos/Pupas em até 5 rodadas',
+      subtitle: 'H_esp 4 · B_base 10 · Destrua 3 Ovos/Pupas em até 7 rodadas',
       description:
-        'Destrua 3 alvos reais (Ovos de Besouro-Ladrão ou Pupas fortificadas) em até 5 rodadas para enfraquecer diretamente Angeling ou Deviling (-50% Budget de Escolta e -15% PV máx.).',
+        'Destrua 3 alvos reais (Ovos de Besouro-Ladrão ou Pupas fortificadas) em até 7 rodadas para enfraquecer diretamente o MVP do Ato 0 (-50% Budget de Escolta e -15% PV máx.).',
       mapSize: 12,
       weather: isSewers ? 'cave' : 'storm',
       layoutId: 'contract_sabotage',
       biome: isSewers ? 'prontera_sewers' : 'prontera_woods',
       contractArenaTheme: 'sabotage',
-      primaryObjective: 'Destruir os 3 Ovos/Pupas fortificados em até 5 rodadas.',
-      secondaryChallengeId: 'speed_5_rounds',
-      secondaryChallengeLabel: 'Destruir os 3 alvos em até 5 rodadas.',
+      primaryObjective: 'Destruir os 3 Ovos/Pupas fortificados em até 7 rodadas.',
+      secondaryChallengeId: 'speed_7_rounds',
+      secondaryChallengeLabel: 'Destruir os 3 alvos em até 7 rodadas.',
       secondaryGoldBonus: 30,
       guaranteedGold: 65,
       guaranteedLootSlots: 1,
@@ -1008,9 +1031,9 @@ export function buildAct0SideContracts(
       code: '0.2',
       kind: 'sabotage',
       title: 'Sabotagem: Ovos e Pupas Fortificadas',
-      subtitle: 'Destrua 3 alvos reais em até 5 rodadas · Guarda Budget 4+',
+      subtitle: 'Destrua 3 alvos reais em até 7 rodadas · Guarda Budget 4+',
       description:
-        'Abata os 3 Ovos de Besouro-Ladrão ou Pupas fortificadas no mapa em até 5 rodadas enfrentando guarda de Budget 4+ e reforços pelas bordas.',
+        'Abata os 3 Ovos de Besouro-Ladrão ou Pupas fortificadas no mapa em até 7 rodadas enfrentando guarda de Budget 4+ e reforços pelas bordas.',
       rewardSummary: 'MVP do Ato 0: Escolta pela metade (4→2) + -15% PV máx. + Ouro',
       unlockedAtNode: stage2NodeIdx,
       unlockStageLabel: 'Etapa 2 da Rota',

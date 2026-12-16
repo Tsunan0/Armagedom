@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   BookOpen,
   Bot,
+  Box,
   Building2,
   Compass,
   Crosshair,
@@ -12,6 +13,7 @@ import {
   Feather,
   FileSpreadsheet,
   Flame,
+  ImagePlus,
   Layers,
   Mountain,
   Play,
@@ -27,8 +29,15 @@ import {
   X,
 } from 'lucide-react';
 import { ArsenalSheetsModal } from './ArsenalSheetsModal';
-import { WEATHER_META } from '../game/elements';
+import { MissingSpritesTab } from './MissingSpritesTab';
+import { SkillIconTile, UnitAvatarFrame } from './SpriteVisuals';
+import { BOSS_RD_MULTIPLIER } from '../game/combatEngine';
+import { ELEMENT_META, WEATHER_META } from '../game/elements';
 import { ARENA_DENSITY_META, ARENA_DENSITY_ORDER } from '../game/mapGenerator';
+import {
+  getThematicBiomeDisplayName,
+  QUICK_BATTLE_BIOME_OPTIONS,
+} from '../game/thematicMapGenerator';
 import {
   getArchetypeColorHex,
   getDefaultSubclassForFamily,
@@ -40,6 +49,13 @@ import {
 import { PROFESSION_DEFINITIONS, PROFESSION_ORDER } from '../game/professions';
 import { SKILL_TREES } from '../game/skillTree';
 import {
+  getBiomeSpriteKey,
+  getHeroSpriteKey,
+  getMonsterSpriteKey,
+} from '../game/spriteCatalog';
+import { useSpriteStore } from '../game/spriteStore';
+import {
+  ArenaBiome,
   ArenaDensitySelection,
   MapDimensions,
   MapSizePreset,
@@ -55,6 +71,7 @@ import {
 interface SetupOverlayProps {
   mapSizePreset: MapSizePreset;
   mapDimensions: MapDimensions;
+  arenaBiome: ArenaBiome;
   arenaDensity: ArenaDensitySelection;
   arenaSpawnMode: 'standard' | 'scattered';
   weather: WeatherType;
@@ -66,6 +83,7 @@ interface SetupOverlayProps {
   towerRecord: TowerRecord;
   metaProgress: MetaProgressState;
   onChangeMapSizePreset: (preset: MapSizePreset) => void;
+  onChangeArenaBiome: (biome: ArenaBiome) => void;
   onChangeArenaDensity: (density: ArenaDensitySelection) => void;
   onChangeArenaSpawnMode: (mode: 'standard' | 'scattered') => void;
   onChangeWeather: (weather: WeatherType) => void;
@@ -142,6 +160,7 @@ function getArchetypeQuickStats(classId: UnitClassId): string {
 export const SetupOverlay: React.FC<SetupOverlayProps> = ({
   mapSizePreset,
   mapDimensions,
+  arenaBiome,
   arenaDensity,
   arenaSpawnMode,
   weather,
@@ -153,6 +172,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
   towerRecord,
   metaProgress,
   onChangeMapSizePreset,
+  onChangeArenaBiome,
   onChangeArenaDensity,
   onChangeArenaSpawnMode,
   onChangeWeather,
@@ -172,32 +192,53 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
   onOpenVillage,
   onToggleMute,
 }) => {
-  const [tab, setTab] = useState<'setup' | 'proficiencies' | 'bestiary'>('setup');
+  const [tab, setTab] = useState<
+    'setup' | 'proficiencies' | 'bestiary' | 'missing_sprites'
+  >('setup');
+  const [missingSpriteJumpQuery, setMissingSpriteJumpQuery] = useState<string>('');
   const [inspectArena, setInspectArena] = useState(false);
   const [showAutoPrompt, setShowAutoPrompt] = useState(false);
   const [showArsenalModal, setShowArsenalModal] = useState(false);
+
+  const {
+    stats: spriteStats,
+    arenaRenderMode,
+    toggleArenaRenderMode,
+    hasSprite,
+    resolve: resolveSprite,
+  } = useSpriteStore();
 
   const blueTotal = blueSlots.length;
   const redTotal = redSlots.length;
   const canStart = blueTotal >= 1 && redTotal >= 1;
 
+  const jumpToMissingSprite = (searchQuery: string) => {
+    setMissingSpriteJumpQuery(searchQuery);
+    setTab('missing_sprites');
+  };
+
   if (inspectArena) {
     return (
       <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4">
-        <div className="pointer-events-auto self-center flex items-center gap-3 rounded-lg border border-[#4a3723] bg-[#14100d]/95 px-4 py-2 shadow-xl">
-          <span className="text-xs font-medium text-[#d6cbb8]">
-            Arena {mapDimensions.width}×{mapDimensions.height} · Campo: {ARENA_DENSITY_META[arenaDensity].name} · Botão direito arrasta · Q/E gira · C centraliza
+        <div className="pointer-events-auto self-center flex items-center gap-3 rounded-xl ro-hud-bar px-4 py-2">
+          <span className="text-xs font-medium text-[#d8e7ff]">
+            Arena {mapDimensions.width}×{mapDimensions.height} ·{' '}
+            {getThematicBiomeDisplayName(arenaBiome)}
+            {arenaBiome === 'default'
+              ? ` (${ARENA_DENSITY_META[arenaDensity].name})`
+              : ''}{' '}
+            · Botão direito arrasta · Q/E gira · C centraliza
           </span>
           <button
             onClick={onRerollMap}
-            className="flex items-center gap-1.5 rounded bg-[#211a14] px-3 py-1.5 text-xs font-semibold text-amber-300 border border-amber-600/40 hover:bg-[#2c221a] transition cursor-pointer whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 rounded-lg border border-[#4c73b0] bg-[#16284a] px-3 py-1.5 text-xs font-semibold text-[#f4cc6c] hover:bg-[#1f3763] transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Novo Mapa
           </button>
           <button
             onClick={() => setInspectArena(false)}
-            className="flex items-center gap-1.5 rounded bg-amber-600 px-3 py-1.5 text-xs font-semibold text-[#140e09] hover:bg-amber-500 transition cursor-pointer whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 rounded-lg ro-btn-gold px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <EyeOff className="w-3.5 h-3.5" />
             Voltar ao Painel
@@ -209,13 +250,13 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center p-4">
-      <div className="pointer-events-auto w-full max-w-5xl rounded-xl border border-[#4a3723] bg-[#120f0d]/94 shadow-2xl overflow-hidden">
-        {/* Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#36281b] bg-[#191410]/95 px-5 py-3.5">
+      <div className="pointer-events-auto w-full max-w-6xl rounded-2xl ro-window overflow-hidden">
+        {/* Classic Ragnarok Royal-Cobalt Header Bar */}
+        <div className="ro-header flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
           <div className="flex items-center gap-3">
             <svg
-              width="34"
-              height="34"
+              width="36"
+              height="36"
               viewBox="0 0 36 36"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
@@ -223,89 +264,132 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
             >
               <polygon
                 points="18,2 33,10 33,26 18,34 3,26 3,10"
-                fill="#191410"
-                stroke="#d97706"
+                fill="#112447"
+                stroke="#f4cc6c"
                 strokeWidth="2"
               />
               <polygon
                 points="18,7 27,12 27,23 18,28 9,23 9,12"
-                fill="#241c15"
-                stroke="#f59e0b"
+                fill="#1d3b73"
+                stroke="#7cb2ff"
                 strokeWidth="1.2"
               />
-              <path d="M18 10L22 18L18 26L14 18L18 10Z" fill="#fbbf24" />
+              <path d="M18 9.5L22.5 18L18 26.5L13.5 18L18 9.5Z" fill="#f6d378" />
             </svg>
             <div>
-              <h1 className="font-display text-lg font-bold tracking-wider text-[#f7f1e3]">
+              <h1 className="font-display text-lg font-bold tracking-wider text-[#fff7e0] drop-shadow-sm">
                 BASTION GRID
               </h1>
-              <p className="text-xs text-[#b7ab98]">
-                Crônicas Táticas de Heróis, Magias Elementais, Feitos e Bestiário
+              <p className="text-xs text-[#c7dcf7]">
+                Crônicas Táticas de Midgard · 8 Profissões, Conjuntos, Bestiário &amp; Sprites 2.5D
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-lg border border-[#3a2b1d] bg-[#0e0b09] p-0.5 text-xs">
+            {/* Segmented Classic RPG Tabs — "Sprites em falta" directly after "Bestiário" */}
+            <div className="flex flex-wrap rounded-xl border border-[#5d87c9]/70 bg-[#0d1a33]/90 p-0.5 text-xs shadow-inner">
               <button
                 onClick={() => setTab('setup')}
-                className={`rounded-md px-3 py-1.5 font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                   tab === 'setup'
-                    ? 'bg-amber-600 text-[#140e09]'
-                    : 'text-[#b7ab98] hover:text-[#f4efe6]'
+                    ? 'ro-btn-gold'
+                    : 'text-[#c2d7f5] hover:text-white'
                 }`}
               >
                 Arena &amp; Grupos
               </button>
               <button
                 onClick={() => setTab('proficiencies')}
-                className={`rounded-md px-3 py-1.5 font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                   tab === 'proficiencies'
-                    ? 'bg-amber-600 text-[#140e09]'
-                    : 'text-[#b7ab98] hover:text-[#f4efe6]'
+                    ? 'ro-btn-gold'
+                    : 'text-[#c2d7f5] hover:text-white'
                 }`}
               >
                 Profissões &amp; Habilidades (8)
               </button>
               <button
                 onClick={() => setTab('bestiary')}
-                className={`rounded-md px-3 py-1.5 font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
                   tab === 'bestiary'
-                    ? 'bg-amber-600 text-[#140e09]'
-                    : 'text-[#b7ab98] hover:text-[#f4efe6]'
+                    ? 'ro-btn-gold'
+                    : 'text-[#c2d7f5] hover:text-white'
                 }`}
               >
                 Bestiário
               </button>
+              <button
+                onClick={() => {
+                  setMissingSpriteJumpQuery('');
+                  setTab('missing_sprites');
+                }}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  tab === 'missing_sprites'
+                    ? 'ro-btn-gold'
+                    : 'text-[#c2d7f5] hover:text-white'
+                }`}
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+                Sprites em falta
+                <span
+                  className={`font-mono text-[10px] font-bold tabular-nums ${
+                    tab === 'missing_sprites' ? 'text-[#2b1c03]' : 'text-[#f4cc6c]'
+                  }`}
+                >
+                  ({spriteStats.missing})
+                </span>
+              </button>
             </div>
+
+            <button
+              onClick={toggleArenaRenderMode}
+              title={
+                arenaRenderMode === 'billboard_25d'
+                  ? 'Modo Arena 2.5D ativo (sprites estilo Ragnarok com fallback 3D). Clique para alternar para Modelos 3D.'
+                  : 'Modo Modelos 3D ativo. Clique para alternar para Billboard 2.5D.'
+              }
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                arenaRenderMode === 'billboard_25d'
+                  ? 'border-[#f4cc6c]/75 bg-[#203c70] text-[#fde8a8] hover:bg-[#294c8c]'
+                  : 'border-[#547bb8] bg-[#132547] text-[#cfe1fa] hover:bg-[#1b3361]'
+              }`}
+            >
+              {arenaRenderMode === 'billboard_25d' ? (
+                <Layers className="w-3.5 h-3.5 text-[#f4cc6c]" />
+              ) : (
+                <Box className="w-3.5 h-3.5 text-sky-300" />
+              )}
+              {arenaRenderMode === 'billboard_25d' ? '2.5D' : '3D'}
+            </button>
 
             <button
               onClick={() => setShowArsenalModal(true)}
               title="Abrir Catálogo do Arsenal e exportar para Google Sheets"
-              className="flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-950/35 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/45 transition cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 rounded-lg border border-emerald-400/55 bg-emerald-950/45 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/55 transition cursor-pointer whitespace-nowrap shrink-0"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-              Arsenal &amp; Sheets
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
+              Arsenal
             </button>
 
             <button
               onClick={() => setInspectArena(true)}
               title="Inspecionar Arena 3D"
-              className="flex items-center gap-1.5 rounded-lg border border-[#4a3723] bg-[#1e1813] px-2.5 py-1.5 text-xs font-medium text-[#e7ded0] hover:bg-[#29211a] transition cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 rounded-lg border border-[#567dba] bg-[#14274a] px-2.5 py-1.5 text-xs font-medium text-[#e4f0ff] hover:bg-[#1e396b] transition cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Eye className="w-3.5 h-3.5 text-amber-400" />
-              Ver Mapa
+              <Eye className="w-3.5 h-3.5 text-[#f4cc6c]" />
+              Mapa
             </button>
 
             <button
               onClick={onToggleMute}
               title={muted ? 'Ativar Efeitos Sonoros' : 'Silenciar Efeitos Sonoros'}
-              className="rounded-lg border border-[#4a3723] bg-[#1e1813] p-1.5 text-[#e7ded0] hover:bg-[#29211a] transition cursor-pointer shrink-0"
+              className="rounded-lg border border-[#567dba] bg-[#14274a] p-1.5 text-[#e4f0ff] hover:bg-[#1e396b] transition cursor-pointer shrink-0"
             >
               {muted ? (
-                <VolumeX className="w-4 h-4 text-rose-400" />
+                <VolumeX className="w-4 h-4 text-rose-300" />
               ) : (
-                <Volume2 className="w-4 h-4 text-emerald-400" />
+                <Volume2 className="w-4 h-4 text-emerald-300" />
               )}
             </button>
           </div>
@@ -313,135 +397,153 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
 
         {tab === 'setup' && (
           <div className="p-5 space-y-4 max-h-[78vh] overflow-y-auto tactical-scroll">
-            {/* Ato 1: Campanha Roguelike Tática & Vila dos Fragmentos de Glória */}
-            <div className="rounded-xl border border-amber-700/50 bg-[#1a140f] p-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-0.5 min-w-[240px] flex-1">
-                <div className="flex items-center gap-2">
-                  <BookOpen className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span className="font-display text-sm font-bold tracking-wide text-amber-200">
-                    Ato 1 · Campanha Roguelike Tática (4 Distritos)
-                  </span>
-                </div>
-                {savedRun && savedRun.active && !savedRun.completedRun && !savedRun.failedRun ? (
-                  <p className="text-xs text-[#d6cbb8]">
-                    Expedição em curso: <strong className="text-amber-300">{savedRun.act1Stats.arenasCompleted}/24 Arenas</strong> · Distritos: {savedRun.clearedDistrictsCount}/4 (Nível Global {savedRun.globalTier}) · {savedRun.reserveSquad.length} heróis · {savedRun.gold} Ouro.
-                  </p>
-                ) : (
-                  <p className="text-xs text-[#b7ab98]">
-                    Começa com 2 heróis neutros aleatórios e bônus da Vila. Escolha 1 Distrito por vez (10 Atos até o Mini-Chefe) — vencer um distrito libera e fortalece os demais!
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={onOpenVillage}
-                  title="Melhorar edifícios permanentes com Fragmentos de Glória"
-                  className="flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-[#241b13] px-3 py-2 text-xs font-bold text-amber-200 hover:bg-[#312418] transition cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Building2 className="w-3.5 h-3.5 text-amber-300" />
-                  Vila ({metaProgress.gloryShards} Frag.)
-                </button>
-
-                {savedRun && savedRun.active && !savedRun.completedRun && !savedRun.failedRun ? (
-                  <>
-                    <button
-                      onClick={onContinueRun}
-                      className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-bold text-[#140e09] hover:bg-amber-500 transition cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      {savedRun.awaitingReward
-                        ? 'Abrir Recompensa da Arena'
-                        : `Continuar Ato 1 (${savedRun.act1Stats.arenasCompleted}/24)`}
-                    </button>
-                    <button
-                      onClick={onAbandonRun}
-                      title="Abandonar Run salva"
-                      className="flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/30 px-2.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-900/40 transition cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Abandonar
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    onClick={onStartNewRun}
-                    className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-bold text-[#140e09] hover:bg-amber-500 transition cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Compass className="w-3.5 h-3.5" />
-                    Iniciar Nova Run (Ato 1)
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Torre Infinita · Modo Endless ("Subir a Torre") */}
-            <div className="rounded-xl border border-indigo-500/45 bg-[#15131c] p-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-0.5 min-w-[240px] flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Layers className="w-4 h-4 text-indigo-300 shrink-0" />
-                  <span className="font-display text-sm font-bold tracking-wide text-indigo-200">
-                    Torre Infinita · Modo Endless
-                  </span>
-                  {towerRecord.highestFloorCleared > 0 && (
-                    <span className="text-[11px] font-mono font-semibold text-indigo-300/90 tabular-nums">
-                      Recorde: Andar {towerRecord.highestFloorCleared} vencido ({towerRecord.totalBossesDefeated} chefes)
+            {/* Primary Campaign & Endless Cards Side-by-Side / Stacked */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {/* Ato 1: Campanha Roguelike Tática */}
+              <div className="rounded-xl border border-[#e0b24c]/65 bg-gradient-to-br from-[#1c3259] via-[#152645] to-[#111e38] p-4 flex flex-col justify-between gap-3 shadow-lg">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-[#f4cc6c] shrink-0" />
+                    <span className="font-display text-sm font-bold tracking-wide text-[#fff2cc]">
+                      Ato 1 · Campanha de Midgard (4 Distritos)
                     </span>
+                  </div>
+                  {savedRun && savedRun.active && !savedRun.completedRun && !savedRun.failedRun ? (
+                    <p className="text-xs text-[#d6e6ff]">
+                      Expedição em curso:{' '}
+                      <strong className="text-[#f4cc6c] font-mono tabular-nums">
+                        {savedRun.act1Stats.arenasCompleted}/24 Arenas
+                      </strong>{' '}
+                      · Distritos: {savedRun.clearedDistrictsCount}/4 (Nível Global{' '}
+                      {savedRun.globalTier}) · {savedRun.reserveSquad.length} heróis ·{' '}
+                      {savedRun.gold} Ouro.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-[#b7cde8] leading-relaxed">
+                      Inicie com 2 heróis e bônus permanentes da Vila. Avance pelos 4 Distritos até os Mini-Chefes, recrutando aliados e forjando conjuntos raros.
+                    </p>
                   )}
                 </div>
-                {savedTower && savedTower.active && !savedTower.failed ? (
-                  <p className="text-xs text-[#d6cbb8]">
-                    Escalada em curso: <strong className="text-indigo-300">Andar {savedTower.floor}</strong> · {savedTower.roster.length} heróis vivos ({savedTower.fallenHeroes.length} caídos) · {savedTower.gold} Ouro · {savedTower.potions} Poções{savedTower.pauseActive ? ' · Pausa de Mercador/Ferreiro ativa' : ''}.
-                  </p>
-                ) : (
-                  <p className="text-xs text-[#b7ab98]">
-                    Inicia automaticamente com 3 heróis aleatórios (profissões, equipamentos e habilidades sorteados) e dificuldade inicial calibrada ao grupo, com salas procedurais, posições aleatórias, morte permanente (permadeath), PV persistente, XP compartilhado com a reserva, recrutas periódicos e pausas de Mercador/Ferreiro a cada 3 andares (Chefe a cada 5).
-                  </p>
-                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={onOpenVillage}
+                    title="Melhorar edifícios permanentes com Fragmentos de Glória"
+                    className="flex items-center gap-1.5 rounded-lg border border-[#e0b24c]/60 bg-[#1a2f57] px-3 py-2 text-xs font-bold text-[#fae09e] hover:bg-[#233f73] transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Building2 className="w-3.5 h-3.5 text-[#f4cc6c]" />
+                    Vila ({metaProgress.gloryShards} Frag.)
+                  </button>
+
+                  {savedRun && savedRun.active && !savedRun.completedRun && !savedRun.failedRun ? (
+                    <>
+                      <button
+                        onClick={onContinueRun}
+                        className="flex items-center gap-1.5 rounded-lg ro-btn-gold px-3.5 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        {savedRun.awaitingReward
+                          ? 'Abrir Recompensa'
+                          : `Continuar (${savedRun.act1Stats.arenasCompleted}/24)`}
+                      </button>
+                      <button
+                        onClick={onAbandonRun}
+                        title="Abandonar Run salva"
+                        className="flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-950/40 px-2.5 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-900/55 transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Abandonar
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      onClick={onStartNewRun}
+                      className="flex items-center gap-1.5 rounded-lg ro-btn-gold px-4 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Compass className="w-3.5 h-3.5" />
+                      Iniciar Nova Run (Ato 1)
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {savedTower && savedTower.active && !savedTower.failed ? (
-                  <>
+              {/* Torre Infinita · Modo Endless */}
+              <div className="rounded-xl border border-sky-400/55 bg-gradient-to-br from-[#192b54] via-[#142245] to-[#111b36] p-4 flex flex-col justify-between gap-3 shadow-lg">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Layers className="w-4 h-4 text-sky-300 shrink-0" />
+                      <span className="font-display text-sm font-bold tracking-wide text-sky-100">
+                        Torre Infinita · Modo Endless
+                      </span>
+                    </div>
+                    {towerRecord.highestFloorCleared > 0 && (
+                      <span className="text-[11px] font-mono font-semibold text-sky-300 tabular-nums">
+                        Recorde: Andar {towerRecord.highestFloorCleared} ·{' '}
+                        {towerRecord.totalBossesDefeated} chefes
+                      </span>
+                    )}
+                  </div>
+                  {savedTower && savedTower.active && !savedTower.failed ? (
+                    <p className="text-xs text-[#d6e6ff]">
+                      Escalada em curso:{' '}
+                      <strong className="text-sky-300 font-mono tabular-nums">
+                        Andar {savedTower.floor}
+                      </strong>{' '}
+                      · {savedTower.roster.length} heróis vivos ({savedTower.fallenHeroes.length}{' '}
+                      caídos) · {savedTower.gold} Ouro · {savedTower.potions} Poções
+                      {savedTower.pauseActive ? ' · Pausa ativa' : ''}.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-[#b7cde8] leading-relaxed">
+                      Subida procedural com 3 heróis iniciais, permadeath, PV persistente, pausas de Mercador/Ferreiro a cada 3 andares e Chefes a cada 5 andares.
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {savedTower && savedTower.active && !savedTower.failed ? (
+                    <>
+                      <button
+                        onClick={onContinueTower}
+                        className="flex items-center gap-1.5 rounded-lg ro-btn-royal px-3.5 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        {savedTower.awaitingSummary
+                          ? `Resumo do Andar ${savedTower.floor - 1}`
+                          : `Continuar Andar ${savedTower.floor}`}
+                      </button>
+                      <button
+                        onClick={onAbandonTower}
+                        title="Abandonar escalada salva da Torre"
+                        className="flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-950/40 px-2.5 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-900/55 transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Abandonar
+                      </button>
+                    </>
+                  ) : (
                     <button
-                      onClick={onContinueTower}
-                      className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-bold text-[#0e0c18] hover:bg-indigo-400 transition cursor-pointer whitespace-nowrap shrink-0"
+                      onClick={onStartNewTower}
+                      className="flex items-center gap-1.5 rounded-lg ro-btn-royal px-4 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      <Play className="w-3.5 h-3.5" />
-                      {savedTower.awaitingSummary
-                        ? `Resumo do Andar ${savedTower.floor - 1}`
-                        : `Continuar Andar ${savedTower.floor}`}
+                      <Layers className="w-3.5 h-3.5" />
+                      Subir a Torre
                     </button>
-                    <button
-                      onClick={onAbandonTower}
-                      title="Abandonar escalada salva da Torre"
-                      className="flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/30 px-2.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-900/40 transition cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Abandonar
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    onClick={onStartNewTower}
-                    className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-2 text-xs font-bold text-[#0e0c18] hover:bg-indigo-400 transition cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    Subir a Torre
-                  </button>
-                )}
+                  )}
+                </div>
               </div>
             </div>
 
             {/* Map Size, Field Density & Procedural Generator */}
-            <div className="rounded-lg border border-[#3a2b1d] bg-[#18130f]/90 p-3.5 space-y-3">
+            <div className="ro-subpanel rounded-xl p-4 space-y-3">
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
                 <div className="md:col-span-5">
                   <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#b7ab98]">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#9bb6de]">
                       Tamanho da Arena
                     </span>
-                    <span className="text-[11px] font-mono font-semibold text-amber-300 tabular-nums">
+                    <span className="text-[11px] font-mono font-semibold text-[#f4cc6c] tabular-nums">
                       Atual: {mapDimensions.width} × {mapDimensions.height}
                     </span>
                   </div>
@@ -452,14 +554,14 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                         onClick={() => onChangeMapSizePreset(preset)}
                         className={`rounded-lg border px-2.5 py-2 text-left transition cursor-pointer ${
                           mapSizePreset === preset
-                            ? 'border-amber-500 bg-amber-600/15 text-[#f7f1e3]'
-                            : 'border-[#3a2b1d] bg-[#100d0b] text-[#b7ab98] hover:border-[#5e4730]'
+                            ? 'border-[#f4cc6c] bg-[#1e396b] text-white shadow'
+                            : 'border-[#2f4b7a] bg-[#0e1a30] text-[#b4cbe9] hover:border-[#4f78bd]'
                         }`}
                       >
                         <div className="text-xs font-bold font-mono tabular-nums whitespace-nowrap">
                           {preset === 'procedural' ? 'Procedural' : `${preset} × ${preset}`}
                         </div>
-                        <div className="text-[10px] text-[#9f917c] truncate">
+                        <div className="text-[10px] text-[#8ba8d1] truncate">
                           {preset === 'procedural'
                             ? 'Retangular Auto'
                             : preset === 24
@@ -472,25 +574,25 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                 </div>
 
                 <div className="md:col-span-4">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#b7ab98] mb-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#9bb6de] mb-2">
                     Formações &amp; Clima
                   </div>
                   <div className="flex flex-wrap gap-1.5 mb-2">
                     <button
                       onClick={() => onApplyPreset('balanced')}
-                      className="rounded border border-[#4a3723] bg-[#211a14] px-2.5 py-1 text-xs font-medium text-[#e7ded0] hover:bg-[#2d231a] cursor-pointer whitespace-nowrap shrink-0"
+                      className="rounded-md border border-[#3e6099] bg-[#162a4f] px-2.5 py-1 text-xs font-medium text-[#e4efff] hover:bg-[#203b6e] cursor-pointer whitespace-nowrap shrink-0"
                     >
                       3v3 Clássico
                     </button>
                     <button
                       onClick={() => onApplyPreset('skirmish')}
-                      className="rounded border border-[#4a3723] bg-[#211a14] px-2.5 py-1 text-xs font-medium text-[#e7ded0] hover:bg-[#2d231a] cursor-pointer whitespace-nowrap shrink-0"
+                      className="rounded-md border border-[#3e6099] bg-[#162a4f] px-2.5 py-1 text-xs font-medium text-[#e4efff] hover:bg-[#203b6e] cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Duelo 2v2
                     </button>
                     <button
                       onClick={() => onApplyPreset('siege')}
-                      className="rounded border border-[#4a3723] bg-[#211a14] px-2.5 py-1 text-xs font-medium text-[#e7ded0] hover:bg-[#2d231a] cursor-pointer whitespace-nowrap shrink-0"
+                      className="rounded-md border border-[#3e6099] bg-[#162a4f] px-2.5 py-1 text-xs font-medium text-[#e4efff] hover:bg-[#203b6e] cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Cerco 4v4
                     </button>
@@ -499,7 +601,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                     value={weather}
                     onChange={(e) => onChangeWeather(e.target.value as WeatherType)}
                     title={WEATHER_META[weather].desc}
-                    className="w-full rounded border border-[#4a3723] bg-[#0f0c0a] px-2.5 py-1.5 text-xs font-semibold text-[#f4efe6]"
+                    className="w-full rounded-lg border border-[#3e6099] bg-[#0b1526] px-2.5 py-1.5 text-xs font-semibold text-[#eef4ff]"
                   >
                     {(Object.keys(WEATHER_META) as WeatherType[]).map((w) => (
                       <option key={w} value={w}>
@@ -511,17 +613,17 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
 
                 <div className="md:col-span-3 flex flex-col justify-end gap-2">
                   <div>
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#b7ab98] mb-1.5">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#9bb6de] mb-1.5">
                       Posicionamento
                     </div>
-                    <div className="grid grid-cols-2 gap-1 rounded-lg border border-[#3a2b1d] bg-[#100d0b] p-0.5 text-[11px]">
+                    <div className="grid grid-cols-2 gap-1 rounded-lg border border-[#355382] bg-[#0b1526] p-0.5 text-[11px]">
                       <button
                         type="button"
                         onClick={() => onChangeArenaSpawnMode('standard')}
                         className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer whitespace-nowrap ${
                           arenaSpawnMode === 'standard'
-                            ? 'bg-amber-600 text-[#140e09]'
-                            : 'text-[#b7ab98] hover:text-[#f4efe6]'
+                            ? 'ro-btn-gold'
+                            : 'text-[#a3bde0] hover:text-white'
                         }`}
                       >
                         Padrão
@@ -531,8 +633,8 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                         onClick={() => onChangeArenaSpawnMode('scattered')}
                         className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer whitespace-nowrap ${
                           arenaSpawnMode === 'scattered'
-                            ? 'bg-amber-600 text-[#140e09]'
-                            : 'text-[#b7ab98] hover:text-[#f4efe6]'
+                            ? 'ro-btn-gold'
+                            : 'text-[#a3bde0] hover:text-white'
                         }`}
                       >
                         Aleatório
@@ -541,7 +643,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                   </div>
                   <button
                     onClick={onRerollMap}
-                    className="flex items-center justify-center gap-2 rounded-lg border border-amber-600/45 bg-[#241b13] px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-[#302418] transition cursor-pointer whitespace-nowrap shrink-0"
+                    className="flex items-center justify-center gap-2 rounded-lg border border-[#e0b24c]/55 bg-[#182d52] px-3 py-1.5 text-xs font-semibold text-[#f7d883] hover:bg-[#213d6e] transition cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     Gerar Novo Mapa
@@ -549,14 +651,70 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                 </div>
               </div>
 
-              {/* Field Density Type Selector */}
-              <div className="border-t border-[#2d2217] pt-2.5">
+              {/* Thematic Environment Selector (Clássico + Prontera & Payon) */}
+              <div className="border-t border-[#294470] pt-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#b7ab98]">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#9bb6de]">
+                    Ambiente da Arena (Prontera &amp; Payon)
+                  </span>
+                  <span className="text-[11px] text-[#f4cc6c] font-medium">
+                    {QUICK_BATTLE_BIOME_OPTIONS.find((b) => b.id === arenaBiome)?.shortDesc ??
+                      'Padrão clássico'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+                  {QUICK_BATTLE_BIOME_OPTIONS.map((opt) => {
+                    const active = arenaBiome === opt.id;
+                    const biomeBanner = resolveSprite(getBiomeSpriteKey(opt.id)).url;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeArenaBiome(opt.id)}
+                        title={`${opt.name} (${opt.group}) — ${opt.shortDesc}`}
+                        className={`relative overflow-hidden rounded-lg border px-2.5 py-1.5 text-left transition cursor-pointer ${
+                          active
+                            ? 'border-[#f4cc6c] bg-[#1e3a6e] text-white shadow'
+                            : 'border-[#2f4b7a] bg-[#0e1a30] text-[#b4cbe9] hover:border-[#4f78bd]'
+                        }`}
+                      >
+                        {biomeBanner && (
+                          <img
+                            src={biomeBanner}
+                            alt=""
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-25"
+                          />
+                        )}
+                        <div className="relative z-10 flex items-center justify-between gap-1">
+                          <span className="text-xs font-bold truncate">{opt.name}</span>
+                          <span className="text-[9px] font-mono text-[#9bb6de] shrink-0">
+                            {opt.densityLabel}
+                          </span>
+                        </div>
+                        <div className="relative z-10 text-[10px] text-[#8ba8d1] truncate">
+                          {opt.group}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Field Density Type Selector */}
+              <div
+                className={`border-t border-[#294470] pt-2.5 ${
+                  arenaBiome !== 'default' ? 'opacity-65' : ''
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#9bb6de]">
                     Tipo de Campo (Densidade de Obstáculos)
                   </span>
-                  <span className="text-[11px] text-[#9f917c]">
-                    {ARENA_DENSITY_META[arenaDensity].shortDesc}
+                  <span className="text-[11px] text-[#8ba8d1]">
+                    {arenaBiome !== 'default'
+                      ? 'Densidade automática no bioma temático (selecione Arena Clássica p/ personalizar)'
+                      : ARENA_DENSITY_META[arenaDensity].shortDesc}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
@@ -570,12 +728,12 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                         title={meta.shortDesc}
                         className={`rounded-lg border px-2.5 py-1.5 text-left transition cursor-pointer ${
                           active
-                            ? 'border-amber-500 bg-amber-600/15 text-[#f7f1e3]'
-                            : 'border-[#3a2b1d] bg-[#100d0b] text-[#b7ab98] hover:border-[#5e4730]'
+                            ? 'border-[#f4cc6c] bg-[#1e3a6e] text-white'
+                            : 'border-[#2f4b7a] bg-[#0e1a30] text-[#b4cbe9] hover:border-[#4f78bd]'
                         }`}
                       >
                         <div className="text-xs font-bold">{meta.name}</div>
-                        <div className="text-[10px] text-[#9f917c] truncate">
+                        <div className="text-[10px] text-[#8ba8d1] truncate">
                           {meta.shortDesc}
                         </div>
                       </button>
@@ -585,7 +743,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
               </div>
             </div>
 
-            {/* Team Builders: Size Stepper (- N/6 +) + Numbered Dropdown Rows */}
+            {/* Team Builders */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {(['blue', 'red'] as const).map((team) => {
                 const isBlue = team === 'blue';
@@ -595,43 +753,43 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                 return (
                   <div
                     key={team}
-                    className={`rounded-lg border p-4 ${
+                    className={`rounded-xl border p-4 ${
                       isBlue
-                        ? 'border-sky-600/40 bg-sky-950/15'
-                        : 'border-rose-600/40 bg-rose-950/15'
+                        ? 'border-sky-400/50 bg-gradient-to-b from-[#13294d]/90 to-[#0e1c36]/95'
+                        : 'border-rose-400/50 bg-gradient-to-b from-[#30192b]/85 to-[#1a1120]/95'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 mb-3">
                       <div>
                         <h2
                           className={`font-display text-sm font-bold tracking-wide ${
-                            isBlue ? 'text-sky-300' : 'text-rose-300'
+                            isBlue ? 'text-sky-200' : 'text-rose-200'
                           }`}
                         >
                           {isBlue ? 'Companhia Azul — Heróis' : 'Hoste Vermelha — Adversários'}
                         </h2>
-                        <p className="text-[11px] text-[#9f917c]">
+                        <p className="text-[11px] text-[#9ab4da]">
                           Escolha o tamanho (1–6) e selecione Combatentes ou Monstros
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0 rounded-lg border border-[#4a3723] bg-[#14100d] p-1">
+                      <div className="flex items-center gap-1 shrink-0 rounded-lg border border-[#4568a1] bg-[#0c172b] p-1">
                         <button
                           onClick={() => onChangeTeamSize(team, -1)}
                           disabled={total <= 1}
                           title="Diminuir tamanho do time"
-                          className="h-6 w-6 rounded bg-[#231c15] text-xs font-bold text-[#f4efe6] hover:bg-[#31271e] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                          className="h-6 w-6 rounded bg-[#1a3057] text-xs font-bold text-white hover:bg-[#26457a] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
                         >
                           -
                         </button>
-                        <span className="px-1.5 text-xs font-mono font-bold tabular-nums text-[#f7f1e3]">
+                        <span className="px-1.5 text-xs font-mono font-bold tabular-nums text-[#fff5d6]">
                           {total}/6
                         </span>
                         <button
                           onClick={() => onChangeTeamSize(team, 1)}
                           disabled={total >= 6}
                           title="Aumentar tamanho do time"
-                          className="h-6 w-6 rounded bg-[#231c15] text-xs font-bold text-[#f4efe6] hover:bg-[#31271e] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                          className="h-6 w-6 rounded bg-[#1a3057] text-xs font-bold text-white hover:bg-[#26457a] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
                         >
                           +
                         </button>
@@ -642,28 +800,43 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                       {slots.map((slotClassId, idx) => {
                         const colorHex = getArchetypeColorHex(slotClassId);
                         const monsterFlag = isMonsterArchetype(slotClassId);
+                        const defaultSub = monsterFlag
+                          ? getDefaultSubclassForFamily(slotClassId)
+                          : undefined;
                         return (
                           <div
                             key={idx}
-                            className="flex items-center justify-between gap-2.5 rounded-lg border border-[#36281b] bg-[#15110e] px-3 py-2"
+                            className="flex items-center justify-between gap-2.5 rounded-lg border border-[#314f80]/75 bg-[#0e192e]/90 px-3 py-2"
                           >
-                            <div className="flex items-center gap-2 min-w-0 flex-1">
-                              <span className="w-5 text-xs font-mono font-bold tabular-nums text-[#8b7d69] shrink-0">
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <span className="w-5 text-xs font-mono font-bold tabular-nums text-[#7fa0cf] shrink-0">
                                 #{idx + 1}
                               </span>
-                              <div
-                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#4a3723]"
-                                style={{ backgroundColor: `${colorHex}22`, color: colorHex }}
-                              >
-                                <ArchetypeIcon classId={slotClassId} className="w-3.5 h-3.5" />
-                              </div>
+                              {monsterFlag && defaultSub ? (
+                                <UnitAvatarFrame
+                                  isMonster
+                                  monsterSubclass={defaultSub}
+                                  team={team}
+                                  size="xs"
+                                />
+                              ) : (
+                                <div
+                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#4d75b5]"
+                                  style={{
+                                    backgroundColor: `${colorHex}26`,
+                                    color: colorHex,
+                                  }}
+                                >
+                                  <ArchetypeIcon classId={slotClassId} className="w-3.5 h-3.5" />
+                                </div>
+                              )}
                               <div className="min-w-0 flex-1">
                                 <select
                                   value={slotClassId}
                                   onChange={(e) =>
                                     onChangeTeamSlot(team, idx, e.target.value as UnitClassId)
                                   }
-                                  className="w-full rounded border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1 text-xs font-semibold text-[#f4efe6] cursor-pointer"
+                                  className="w-full rounded border border-[#3d6099] bg-[#0a1426] px-2.5 py-1 text-xs font-semibold text-[#eef4ff] cursor-pointer"
                                 >
                                   <optgroup label="Herói / Combatente (1ª Classe)">
                                     <option value="combatant">
@@ -678,7 +851,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                                     ))}
                                   </optgroup>
                                 </select>
-                                <div className="mt-0.5 text-[10px] text-[#9f917c] truncate">
+                                <div className="mt-0.5 text-[10px] text-[#8fadcf] truncate">
                                   {monsterFlag ? 'Bestiário · ' : ''}
                                   {getArchetypeQuickStats(slotClassId)}
                                 </div>
@@ -695,14 +868,14 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
 
             {/* Footer / Start CTA */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="text-xs text-[#9f917c]">
-                Muros = Cobertura Total · Carroças, Caixas, Feno &amp; Barris = Meia Cobertura (+4 ESQ) · Barris Laranja = Explosão 3x3
+              <div className="text-xs text-[#8fadcf]">
+                Muros = Cobertura Total · Carroças, Caixas, Feno &amp; Barris = Meia Cobertura (+4 ESQ) · Barris Laranja = Explosão 3×3
               </div>
               <div className="flex flex-wrap items-center gap-2 ml-auto">
                 <button
                   onClick={onRandomCombat}
                   title="Gera times equilibrados com níveis sorteados, pontos de habilidade distribuídos, armas coerentes e posições aleatórias"
-                  className="flex items-center gap-2 rounded-lg border border-amber-600/55 bg-[#241b13] px-4 py-2.5 text-sm font-bold text-amber-300 shadow-lg hover:bg-[#312418] transition cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex items-center gap-2 rounded-lg border border-[#e0b24c]/60 bg-[#182d54] px-4 py-2.5 text-sm font-bold text-[#fae09e] shadow-lg hover:bg-[#223f73] transition cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Shuffle className="w-4 h-4" />
                   Combate Aleatório
@@ -710,7 +883,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                 <button
                   onClick={() => setShowAutoPrompt(true)}
                   title="Executa combate de exibição com a IA comandando ambos os lados"
-                  className="flex items-center gap-2 rounded-lg border border-emerald-600/50 bg-emerald-950/35 px-4 py-2.5 text-sm font-bold text-emerald-300 shadow-lg hover:bg-emerald-900/45 transition cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex items-center gap-2 rounded-lg border border-emerald-400/55 bg-emerald-950/45 px-4 py-2.5 text-sm font-bold text-emerald-200 shadow-lg hover:bg-emerald-900/55 transition cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Bot className="w-4 h-4" />
                   Combate Automático
@@ -718,7 +891,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                 <button
                   onClick={onStartCombat}
                   disabled={!canStart}
-                  className="flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-sm font-bold text-[#140e09] shadow-lg hover:bg-amber-500 disabled:opacity-40 transition cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  className="flex items-center gap-2 rounded-lg ro-btn-gold px-5 py-2.5 text-sm font-bold shadow-lg disabled:opacity-40 transition cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                 >
                   <Dices className="w-4 h-4" />
                   Preparar &amp; Combater ({blueTotal}v{redTotal})
@@ -731,60 +904,89 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
         {tab === 'proficiencies' && (
           <div className="p-5 space-y-5 max-h-[78vh] overflow-y-auto tactical-scroll">
             <div className="space-y-2.5">
-              <h2 className="font-display text-sm font-bold tracking-wider uppercase text-amber-300">
+              <h2 className="font-display text-sm font-bold tracking-wider uppercase text-[#f4cc6c]">
                 Profissões da 1ª Classe &amp; Árvores de Habilidades
               </h2>
-              <p className="text-xs text-[#b7ab98]">
+              <p className="text-xs text-[#b7cde8]">
                 Todo combatente inicia no Nv 1 com 1 Ponto de Habilidade e ganha +1 ponto por nível para distribuir livremente respeitando os pré-requisitos da profissão.
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {PROFESSION_ORDER.map((pid) => {
                   const prof = PROFESSION_DEFINITIONS[pid];
                   const tree = SKILL_TREES[pid] ?? [];
+                  const hasHeroArt = hasSprite(getHeroSpriteKey(pid));
                   return (
                     <div
                       key={pid}
-                      className="rounded-xl border border-[#3a2b1d] bg-[#18130f] p-4 space-y-2.5 text-xs"
+                      className="ro-subpanel rounded-xl p-4 space-y-2.5 text-xs"
                     >
-                      <div className="flex items-start justify-between gap-2 border-b border-[#2e2217] pb-2">
-                        <div className="flex items-center gap-2">
-                          <span style={{ color: prof.colorHex }}>
-                            <AptitudeIcon aptitude={pid} className="w-4 h-4" />
-                          </span>
+                      <div className="flex items-start justify-between gap-2.5 border-b border-[#2b4570] pb-2.5">
+                        <div className="flex items-center gap-3">
+                          <UnitAvatarFrame
+                            profession={pid}
+                            team="blue"
+                            size="md"
+                            name={prof.name}
+                          />
                           <div>
-                            <div className="font-display text-sm font-bold text-[#f4efe6]">
+                            <div className="font-display text-sm font-bold text-[#fff5d6]">
                               {prof.name}
                             </div>
-                            <div className="text-[11px] font-semibold text-amber-300">
+                            <div className="text-[11px] font-semibold text-sky-300">
                               {prof.roleBadge}
                             </div>
+                            {!hasHeroArt && (
+                              <button
+                                type="button"
+                                onClick={() => jumpToMissingSprite(pid)}
+                                className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#f4cc6c] hover:underline cursor-pointer"
+                              >
+                                <ImagePlus className="w-3 h-3" />
+                                Adicionar sprite
+                              </button>
+                            )}
                           </div>
                         </div>
-                        <div className="text-right font-mono text-[10px] text-[#cbbfa9] tabular-nums">
+                        <div className="text-right font-mono text-[10px] text-[#cde0fa] tabular-nums">
                           <div>
                             PV {prof.baseHp + prof.baseAttributes.VIG * 6} · PM {prof.basePm}
                           </div>
-                          <div className="text-[#9f917c]">
-                            FOR {prof.baseAttributes.FOR} DEX {prof.baseAttributes.DEX} AGI {prof.baseAttributes.AGI} INT {prof.baseAttributes.INT} VIG {prof.baseAttributes.VIG}
+                          <div className="text-[#8fadcf]">
+                            FOR {prof.baseAttributes.FOR} DEX {prof.baseAttributes.DEX} AGI{' '}
+                            {prof.baseAttributes.AGI} INT {prof.baseAttributes.INT} VIG{' '}
+                            {prof.baseAttributes.VIG}
                           </div>
                         </div>
                       </div>
 
-                      <p className="text-[11px] text-[#b7ab98] leading-snug">
+                      <p className="text-[11px] text-[#b9d0ef] leading-snug">
                         {prof.description}
                       </p>
-                      <div className="text-[10px] font-medium text-sky-300/90">
+                      <div className="text-[10px] font-medium text-sky-300">
                         Armas: {prof.weaponRuleSummary}
                       </div>
 
-                      <div className="space-y-1 border-t border-[#2b2016] pt-2">
+                      <div className="space-y-1.5 border-t border-[#253c63] pt-2">
                         {tree.map((node) => (
-                          <div key={node.id} className="text-[11px] text-[#d6cbb8]">
-                            <span className="font-semibold text-amber-200">{node.name}</span>{' '}
-                            <span className="font-mono text-[10px] text-[#9f917c]">
-                              ({node.kind === 'passive' ? 'Passiva' : `${node.paCost ?? 1}PA`}, máx Nv{node.maxLevel})
-                            </span>
-                            <span className="text-[#9f917c]"> — {node.summary}</span>
+                          <div
+                            key={node.id}
+                            className="flex items-start gap-2 text-[11px] text-[#d6e6ff]"
+                          >
+                            <SkillIconTile
+                              skillId={node.id}
+                              name={node.name}
+                              accentHex={prof.colorHex}
+                              isPassive={node.kind === 'passive'}
+                              size="sm"
+                            />
+                            <div className="min-w-0 flex-1 leading-snug">
+                              <span className="font-semibold text-[#fae09e]">{node.name}</span>{' '}
+                              <span className="font-mono text-[10px] text-[#8fadcf]">
+                                ({node.kind === 'passive' ? 'Passiva' : `${node.paCost ?? 1}PA`}, máx Nv
+                                {node.maxLevel})
+                              </span>
+                              <div className="text-[10px] text-[#9eb8db]">{node.summary}</div>
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -803,74 +1005,110 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
               return (
                 <div
                   key={fid}
-                  className="rounded-lg border border-[#3a2b1d] bg-[#18130f] p-4 space-y-3"
+                  className="ro-subpanel rounded-xl p-4 space-y-3"
                 >
                   <div className="flex items-center gap-2.5">
                     <div
-                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#4a3723]"
-                      style={{ backgroundColor: `${fam.colorHex}25`, color: fam.colorHex }}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#4a6ea6]"
+                      style={{ backgroundColor: `${fam.colorHex}26`, color: fam.colorHex }}
                     >
                       <ArchetypeIcon classId={fid} className="w-5 h-5" />
                     </div>
                     <div>
-                      <h3 className="font-display text-base font-bold text-[#f7f1e3]">
+                      <h3 className="font-display text-base font-bold text-[#fff5d6]">
                         {fam.name}
                       </h3>
-                      <p className="text-[11px] text-[#9f917c]">{fam.subtitle}</p>
+                      <p className="text-[11px] text-[#9bb6de]">{fam.subtitle}</p>
                     </div>
                   </div>
 
-                  <p className="text-xs text-[#d6cbb8]">{fam.description}</p>
+                  <p className="text-xs text-[#c7daf5]">{fam.description}</p>
 
-                  <div className="space-y-2 border-t border-[#2e2217] pt-2.5">
+                  <div className="space-y-2 border-t border-[#294470] pt-2.5">
                     {fam.subclasses.map((subId) => {
                       const sub = MONSTER_SUBCLASSES[subId];
+                      const hasArt = hasSprite(getMonsterSpriteKey(subId));
+                      const elColor = ELEMENT_META[sub.element]?.colorHex ?? '#f4cc6c';
                       return (
                         <div
                           key={subId}
-                          className="rounded-md border border-[#322519] bg-[#110d0a] p-2.5 space-y-1 text-[11px]"
+                          className="rounded-lg border border-[#2d4875] bg-[#0e1a30]/90 p-2.5 flex items-start gap-2.5 text-[11px]"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-[#f4efe6]">
-                              {sub.name}
-                              {sub.bestiaryLevel ? (
-                                <span className="ml-1.5 text-[10px] font-mono font-normal text-[#b7ab98]">
-                                  Nv {sub.bestiaryLevel}
-                                  {sub.monsterRace ? ` · ${sub.monsterRace}` : ''}
+                          <UnitAvatarFrame
+                            isMonster
+                            monsterSubclass={subId}
+                            team="red"
+                            size="sm"
+                            isBoss={Boolean(sub.isBoss)}
+                            name={sub.name}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-[#f2f7ff] truncate">
+                                {sub.name}
+                                {sub.bestiaryLevel ? (
+                                  <span className="ml-1.5 text-[10px] font-mono font-normal text-[#9bb6de]">
+                                    Nv {sub.bestiaryLevel}
+                                    {sub.monsterRace ? ` · ${sub.monsterRace}` : ''}
+                                  </span>
+                                ) : null}
+                                {typeof sub.budget === 'number' ? (
+                                  <span className="ml-1.5 text-[10px] font-mono font-semibold text-sky-300">
+                                    · Budget {sub.budget}
+                                  </span>
+                                ) : sub.isBoss ? (
+                                  <span className="ml-1.5 text-[10px] font-mono font-semibold text-[#f4cc6c]">
+                                    · MVP
+                                  </span>
+                                ) : null}
+                              </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span
+                                  className="text-[10px] font-bold"
+                                  style={{ color: elColor }}
+                                >
+                                  {sub.element}
                                 </span>
-                              ) : null}
-                              {typeof sub.budget === 'number' ? (
-                                <span className="ml-1.5 text-[10px] font-mono font-semibold text-sky-300">
-                                  · Budget {sub.budget}
-                                </span>
-                              ) : sub.isBoss ? (
-                                <span className="ml-1.5 text-[10px] font-mono font-semibold text-amber-300">
-                                  · MVP
-                                </span>
-                              ) : null}
-                            </span>
-                            <span className="text-[10px] font-semibold text-amber-300">
-                              {sub.element}
-                            </span>
-                          </div>
-                          <div className="text-[10px] font-mono text-[#9f917c] tabular-nums">
-                            PV {sub.maxHp} · PM {sub.maxPm} · RD {sub.physicalRd}/{sub.magicRd} · DC{' '}
-                            {sub.attackDc} · ESQ +{sub.baseFlee} · Desloc {sub.speed}
-                          </div>
-                          {sub.passives && sub.passives.length > 0 && (
-                            <div className="text-[10px] text-emerald-300/90">
-                              <span className="font-semibold">Passivas:</span> {sub.passives.join(' · ')}
-                            </div>
-                          )}
-                          {sub.skills
-                            .filter((s) => s.id !== 'dodge')
-                            .map((sk) => (
-                              <div key={sk.id} className="text-[10px] text-[#d6cbb8]">
-                                <span className="font-semibold text-amber-300">{sk.name}</span> ({sk.paCost} PA
-                                {sk.pmCost > 0 ? ` · ${sk.pmCost} PM` : ''}
-                                {sk.cooldown > 0 ? ` · CD ${sk.cooldown}r` : ''}): {sk.description}
+                                {!hasArt && (
+                                  <button
+                                    type="button"
+                                    onClick={() => jumpToMissingSprite(subId)}
+                                    title="Ir para Sprites em falta para enviar o sprite desta criatura"
+                                    className="text-[#f4cc6c] hover:text-white transition cursor-pointer"
+                                  >
+                                    <ImagePlus className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
-                            ))}
+                            </div>
+                            <div className="text-[10px] font-mono text-[#8fadcf] tabular-nums">
+                              PV {sub.maxHp} · PM {sub.maxPm} · RD{' '}
+                              {sub.isBoss
+                                ? Math.round(sub.physicalRd * BOSS_RD_MULTIPLIER)
+                                : sub.physicalRd}
+                              /
+                              {sub.isBoss
+                                ? Math.round(sub.magicRd * BOSS_RD_MULTIPLIER)
+                                : sub.magicRd}{' '}
+                              · DC {sub.attackDc} · ESQ +{sub.baseFlee} · Desloc {sub.speed}
+                            </div>
+                            {sub.passives && sub.passives.length > 0 && (
+                              <div className="text-[10px] text-emerald-300">
+                                <span className="font-semibold">Passivas:</span>{' '}
+                                {sub.passives.join(' · ')}
+                              </div>
+                            )}
+                            {sub.skills
+                              .filter((s) => s.id !== 'dodge')
+                              .map((sk) => (
+                                <div key={sk.id} className="text-[10px] text-[#c7daf5]">
+                                  <span className="font-semibold text-[#f4cc6c]">{sk.name}</span> (
+                                  {sk.paCost} PA
+                                  {sk.pmCost > 0 ? ` · ${sk.pmCost} PM` : ''}
+                                  {sk.cooldown > 0 ? ` · CD ${sk.cooldown}r` : ''}): {sk.description}
+                                </div>
+                              ))}
+                          </div>
                         </div>
                       );
                     })}
@@ -880,28 +1118,35 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
             })}
           </div>
         )}
+
+        {tab === 'missing_sprites' && (
+          <MissingSpritesTab
+            key={missingSpriteJumpQuery}
+            initialSearch={missingSpriteJumpQuery}
+          />
+        )}
       </div>
 
       {/* Auto Combat Mode Choice Prompt */}
       {showAutoPrompt && (
         <div
-          className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#090706]/82 p-4"
+          className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#060c18]/82 p-4"
           onClick={() => setShowAutoPrompt(false)}
         >
           <div
-            className="w-full max-w-md rounded-xl border border-[#4a3723] bg-[#16110d] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl ro-window p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-400/50 bg-emerald-500/15 text-emerald-300">
                   <Bot className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-display text-base font-bold text-[#f7f1e3]">
+                  <h3 className="font-display text-base font-bold text-[#fff5d6]">
                     Combate Automático (IA vs. IA)
                   </h3>
-                  <p className="text-xs text-[#b7ab98]">
+                  <p className="text-xs text-[#a5bfe0]">
                     Escolha como montar os times e o mapa para a exibição:
                   </p>
                 </div>
@@ -909,7 +1154,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
               <button
                 onClick={() => setShowAutoPrompt(false)}
                 aria-label="Fechar"
-                className="rounded-lg p-1 text-[#b7ab98] hover:bg-[#241c15] hover:text-white transition cursor-pointer"
+                className="rounded-lg p-1 text-[#a5bfe0] hover:bg-[#1e355e] hover:text-white transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -922,18 +1167,18 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                   onAutoCombat('normal');
                 }}
                 disabled={!canStart}
-                className="w-full rounded-lg border border-sky-500/45 bg-sky-950/25 p-3.5 text-left hover:bg-sky-950/40 disabled:opacity-40 transition cursor-pointer disabled:cursor-not-allowed"
+                className="w-full rounded-xl border border-sky-400/55 bg-sky-950/35 p-3.5 text-left hover:bg-sky-900/45 disabled:opacity-40 transition cursor-pointer disabled:cursor-not-allowed"
               >
                 <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-2 text-sm font-bold text-sky-300">
+                  <span className="flex items-center gap-2 text-sm font-bold text-sky-200">
                     <Dices className="w-4 h-4" />
                     Normal ({blueTotal}v{redTotal})
                   </span>
-                  <span className="text-[10px] font-semibold text-[#b7ab98]">
+                  <span className="text-[10px] font-semibold text-[#a5bfe0]">
                     Configuração Atual
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-[#d6cbb8]">
+                <p className="mt-1 text-xs text-[#cde0fa]">
                   Usa os times, heróis, monstros e mapa configurados na tela, com a IA no controle dos dois lados.
                 </p>
               </button>
@@ -943,18 +1188,18 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                   setShowAutoPrompt(false);
                   onAutoCombat('random');
                 }}
-                className="w-full rounded-lg border border-amber-500/45 bg-amber-950/25 p-3.5 text-left hover:bg-amber-950/40 transition cursor-pointer"
+                className="w-full rounded-xl border border-[#e0b24c]/55 bg-[#1b2f54]/75 p-3.5 text-left hover:bg-[#243e6e] transition cursor-pointer"
               >
                 <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-2 text-sm font-bold text-amber-300">
+                  <span className="flex items-center gap-2 text-sm font-bold text-[#f4cc6c]">
                     <Shuffle className="w-4 h-4" />
                     Aleatório
                   </span>
-                  <span className="text-[10px] font-semibold text-[#b7ab98]">
+                  <span className="text-[10px] font-semibold text-[#a5bfe0]">
                     Equilibrado &amp; Espalhado
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-[#d6cbb8]">
+                <p className="mt-1 text-xs text-[#cde0fa]">
                   Gera quantidades, heróis/monstros equilibrados, armas coerentes e posições aleatórias pela arena.
                 </p>
               </button>
@@ -963,7 +1208,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
             <div className="flex justify-end pt-1">
               <button
                 onClick={() => setShowAutoPrompt(false)}
-                className="rounded-lg border border-[#4a3723] bg-[#211a14] px-4 py-1.5 text-xs font-semibold text-[#e7ded0] hover:bg-[#2d231a] transition cursor-pointer"
+                className="rounded-lg border border-[#42649c] bg-[#16294a] px-4 py-1.5 text-xs font-semibold text-[#dce9fc] hover:bg-[#203b6b] transition cursor-pointer"
               >
                 Cancelar
               </button>

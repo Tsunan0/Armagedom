@@ -13,7 +13,10 @@ import { computeDerivedUnitStats } from '../game/classes';
 import { sanitizeLoadoutForCombatant } from '../game/equipment';
 import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions';
 import {
+  applyDexCooldownReduction,
   canInvestSkillPoint,
+  computeDexCooldownReduction,
+  getScaledSkillPmCost,
   getSkillLevel,
   getSkillTreeForProfession,
   getSkillTreeNode,
@@ -28,6 +31,7 @@ import {
   SkillTreeNode,
   UnitCustomizationDraft,
 } from '../game/types';
+import { SkillIconTile } from './SpriteVisuals';
 
 interface SkillTreePanelProps {
   draft: UnitCustomizationDraft;
@@ -58,7 +62,7 @@ const ATTRIBUTE_META: Array<{
   { key: 'FOR', label: 'FOR', hint: 'Dano Corpo a Corpo · PA Máx (3 FOR)', accent: 'text-rose-300' },
   { key: 'AGI', label: 'AGI', hint: 'Esquiva · Iniciativa · Rec PA (5 AGI)', accent: 'text-emerald-300' },
   { key: 'VIG', label: 'VIG', hint: 'PV Máx (+8) · Resistência Física', accent: 'text-amber-300' },
-  { key: 'DEX', label: 'DEX', hint: 'Acerto · Dano à Distância', accent: 'text-sky-300' },
+  { key: 'DEX', label: 'DEX', hint: 'Acerto · Dano à Distância · -1t Rec (5 DEX)', accent: 'text-sky-300' },
   { key: 'INT', label: 'INT', hint: 'PM Máx (+4) · Poder Arcano', accent: 'text-violet-300' },
 ];
 
@@ -97,6 +101,7 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
     draft.skills,
     draft.allocatedAttributes,
   );
+  const dexCdReduction = computeDexCooldownReduction(derived.attributes.DEX);
 
   const tiers: Array<{ tier: 1 | 2 | 3; list: SkillTreeNode[] }> = (
     [1, 2, 3] as const
@@ -229,6 +234,13 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
             PA: <strong className="text-amber-200">Máx {derived.maxPa} · +{derived.paRegen}/t</strong>
           </span>
           <span>
+            Recarga DEX:{' '}
+            <strong className={dexCdReduction > 0 ? 'text-emerald-300' : 'text-[#e7ded0]'}>
+              -{dexCdReduction}t
+            </strong>{' '}
+            (mín 2t · 5 DEX)
+          </span>
+          <span>
             Regra: +1 pt de Habilidade e +1 pt de Atributo a cada nível alcançado (Redistribuir reseta ambos).
           </span>
         </div>
@@ -236,19 +248,19 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
 
       {/* Primary Attributes Allocation Section */}
       {onInvestAttribute && (
-        <div className="rounded-xl border border-[#3a2b1d] bg-[#15110d] p-3.5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a2016] pb-2">
+        <div className="ro-subpanel rounded-xl p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#294470] pb-2">
             <div className="flex items-center gap-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-emerald-300">
                 Atributos Primários
               </h4>
-              <span className="font-mono text-[11px] text-[#9f917c] tabular-nums">
+              <span className="font-mono text-[11px] text-[#9bb6de] tabular-nums">
                 · PV {derived.maxHp} · PM {derived.maxPm} · Esq {derived.baseFlee} · Ini {derived.initMod >= 0 ? `+${derived.initMod}` : derived.initMod}
               </span>
             </div>
             <span
               className={`font-mono text-[11px] font-bold tabular-nums ${
-                availableAttrPoints > 0 ? 'text-emerald-300' : 'text-[#8b7d69]'
+                availableAttrPoints > 0 ? 'text-emerald-300' : 'text-[#89a5c7]'
               }`}
             >
               {availableAttrPoints > 0
@@ -267,8 +279,8 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                   key={item.key}
                   className={`flex flex-col justify-between rounded-lg border px-2.5 py-2 transition ${
                     canBump
-                      ? 'border-emerald-500/45 bg-[#131914]'
-                      : 'border-[#2f2318] bg-[#100d0a]'
+                      ? 'border-emerald-400/55 bg-[#122b33]'
+                      : 'border-[#2c4673] bg-[#0e1a30]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -276,15 +288,15 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                       {item.label}
                     </span>
                     <div className="flex items-baseline gap-1 font-mono tabular-nums">
-                      <span className="text-sm font-bold text-[#f7f1e3]">{totalVal}</span>
+                      <span className="text-sm font-bold text-[#fff5d6]">{totalVal}</span>
                       {allocatedVal > 0 && (
-                        <span className="text-[10px] font-semibold text-emerald-400">
+                        <span className="text-[10px] font-semibold text-emerald-300">
                           (+{allocatedVal})
                         </span>
                       )}
                     </div>
                   </div>
-                  <p className="mt-1 text-[10px] leading-tight text-[#9f917c]">
+                  <p className="mt-1 text-[10px] leading-tight text-[#8fadcf]">
                     {item.hint}
                   </p>
                   <button
@@ -298,8 +310,8 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                     }
                     className={`mt-2 flex w-full items-center justify-center gap-1 rounded border py-1 font-mono text-[11px] font-bold transition ${
                       canBump
-                        ? 'border-emerald-400/70 bg-emerald-600 text-[#0d140f] hover:bg-emerald-500 cursor-pointer'
-                        : 'border-[#2d2217] bg-[#18130e] text-[#6d6253] opacity-55 cursor-not-allowed'
+                        ? 'border-emerald-300/80 bg-emerald-500 text-[#091712] hover:bg-emerald-400 cursor-pointer'
+                        : 'border-[#2b446e] bg-[#13223d] text-[#6d89b3] opacity-55 cursor-not-allowed'
                     }`}
                   >
                     <Plus className="w-3 h-3" />
@@ -316,11 +328,11 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
       <div className="space-y-4">
         {tiers.map(({ tier, list }) => (
           <div key={tier} className="space-y-2.5">
-            <div className="flex items-center justify-between border-b border-[#2e2217] pb-1.5">
-              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-amber-300">
+            <div className="flex items-center justify-between border-b border-[#294470] pb-1.5">
+              <h4 className="font-display text-xs font-bold uppercase tracking-wider text-[#f4cc6c]">
                 {TIER_TITLES[tier]}
               </h4>
-              <span className="text-[10px] font-mono text-[#8b7d69]">
+              <span className="text-[10px] font-mono text-[#8fadcf]">
                 {list.length} habilidades
               </span>
             </div>
@@ -340,27 +352,77 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                   ? getSkillTreeNode(profession, node.prerequisite.skillId)
                   : undefined;
 
+                const scalableBasePm =
+                  node.kind === 'active' && node.maxLevel > 1
+                    ? node.goldCostInRun && isRunMode
+                      ? 0
+                      : node.arenaPmCostOverride && !isRunMode
+                        ? node.arenaPmCostOverride
+                        : (node.pmCost ?? 0)
+                    : 0;
+
                 const costParts: string[] = [];
                 if (node.kind === 'active') {
                   if (node.paCost !== undefined) costParts.push(`${node.paCost} PA`);
                   if (node.goldCostInRun && isRunMode) {
                     costParts.push(`${node.goldCostInRun} Ouro`);
                   } else if (node.arenaPmCostOverride && !isRunMode) {
-                    costParts.push(`${node.arenaPmCostOverride} PM (Arena)`);
+                    if (curLvl > 0) {
+                      costParts.push(
+                        `${getScaledSkillPmCost(node.arenaPmCostOverride, curLvl)} PM (Arena)`,
+                      );
+                    } else if (node.maxLevel > 1) {
+                      costParts.push(
+                        `${node.arenaPmCostOverride}–${getScaledSkillPmCost(node.arenaPmCostOverride, node.maxLevel)} PM (Arena)`,
+                      );
+                    } else {
+                      costParts.push(`${node.arenaPmCostOverride} PM (Arena)`);
+                    }
                   } else if (node.pmCost !== undefined) {
-                    costParts.push(`${node.pmCost} PM`);
+                    if (node.pmCost > 0 && node.maxLevel > 1) {
+                      if (curLvl > 0) {
+                        costParts.push(`${getScaledSkillPmCost(node.pmCost, curLvl)} PM`);
+                      } else {
+                        costParts.push(
+                          `${node.pmCost}–${getScaledSkillPmCost(node.pmCost, node.maxLevel)} PM`,
+                        );
+                      }
+                    } else {
+                      costParts.push(`${node.pmCost} PM`);
+                    }
                   }
                   if (node.cooldownByLevel && node.cooldownByLevel.length > 0) {
                     if (curLvl > 0) {
-                      const lvlCd = node.cooldownByLevel[Math.min(curLvl - 1, node.cooldownByLevel.length - 1)];
-                      costParts.push(`Rec ${lvlCd}t`);
-                    } else {
+                      const lvlCd =
+                        node.cooldownByLevel[Math.min(curLvl - 1, node.cooldownByLevel.length - 1)];
+                      const effCd = applyDexCooldownReduction(lvlCd, derived.attributes.DEX);
+                      const saved = Math.max(0, lvlCd - effCd);
                       costParts.push(
-                        `Rec ${node.cooldownByLevel[0]}–${node.cooldownByLevel[node.cooldownByLevel.length - 1]}t`,
+                        saved > 0
+                          ? `Rec ${effCd}t (Base ${lvlCd}t · -${saved} DEX)`
+                          : `Rec ${lvlCd}t`,
+                      );
+                    } else {
+                      const minBase = node.cooldownByLevel[0];
+                      const maxBase = node.cooldownByLevel[node.cooldownByLevel.length - 1];
+                      const minEff = applyDexCooldownReduction(minBase, derived.attributes.DEX);
+                      const maxEff = applyDexCooldownReduction(maxBase, derived.attributes.DEX);
+                      const rangeText =
+                        minEff === maxEff ? `${minEff}t` : `${minEff}–${maxEff}t`;
+                      costParts.push(
+                        minEff < minBase || maxEff < maxBase
+                          ? `Rec ${rangeText} (Base ${minBase}–${maxBase}t)`
+                          : `Rec ${minBase}–${maxBase}t`,
                       );
                     }
                   } else if (node.cooldown && node.cooldown > 0) {
-                    costParts.push(`Rec ${node.cooldown}t`);
+                    const effCd = applyDexCooldownReduction(node.cooldown, derived.attributes.DEX);
+                    const saved = Math.max(0, node.cooldown - effCd);
+                    costParts.push(
+                      saved > 0
+                        ? `Rec ${effCd}t (Base ${node.cooldown}t · -${saved} DEX)`
+                        : `Rec ${node.cooldown}t`,
+                    );
                   }
                   if (node.requiresElementChoice) {
                     costParts.push('Elem: Fogo/Água/Vento/Terra');
@@ -374,34 +436,35 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                     key={node.id}
                     className={`flex flex-col justify-between rounded-xl border p-3.5 space-y-2.5 transition ${
                       curLvl > 0
-                        ? 'border-amber-500/55 bg-[#1b1510]'
+                        ? 'border-[#f4cc6c]/70 bg-gradient-to-b from-[#1c3259] to-[#132340]'
                         : prereqMet
-                          ? 'border-[#3a2b1d] bg-[#15110d]'
-                          : 'border-[#292017] bg-[#110e0b] opacity-80'
+                          ? 'border-[#335182] bg-[#111f38]'
+                          : 'border-[#253b61] bg-[#0d172b] opacity-80'
                     }`}
                   >
                     <div className="space-y-2">
                       {/* Title & Level */}
                       <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2 min-w-0">
-                          <div
-                            className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
-                              node.kind === 'passive'
-                                ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
-                                : 'border-amber-500/40 bg-amber-950/30 text-amber-300'
-                            }`}
-                          >
-                            {node.kind === 'passive' ? (
-                              <Shield className="w-3.5 h-3.5" />
-                            ) : (
-                              <Swords className="w-3.5 h-3.5" />
-                            )}
-                          </div>
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <SkillIconTile
+                            skillId={node.id}
+                            name={node.name}
+                            accentHex={profDef.colorHex}
+                            isPassive={node.kind === 'passive'}
+                            size="md"
+                            fallbackIcon={
+                              node.kind === 'passive' ? (
+                                <Shield className="w-4 h-4" />
+                              ) : (
+                                <Swords className="w-4 h-4" />
+                              )
+                            }
+                          />
                           <div className="min-w-0">
-                            <div className="text-xs sm:text-sm font-bold text-[#f7f1e3] leading-snug">
+                            <div className="text-xs sm:text-sm font-bold text-[#fff5d6] leading-snug">
                               {node.name}
                             </div>
-                            <div className="text-[10px] font-mono text-[#b7ab98] tabular-nums">
+                            <div className="text-[10px] font-mono text-[#9bb6de] tabular-nums">
                               {node.kind === 'passive' ? 'Passiva' : 'Ativa'} ·{' '}
                               {costParts.join(' · ')}
                             </div>
@@ -412,10 +475,10 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                           <span
                             className={`font-mono text-xs font-bold tabular-nums ${
                               isMax
-                                ? 'text-emerald-400'
+                                ? 'text-emerald-300'
                                 : curLvl > 0
-                                  ? 'text-amber-300'
-                                  : 'text-[#8b7d69]'
+                                  ? 'text-[#f4cc6c]'
+                                  : 'text-[#89a5c7]'
                             }`}
                           >
                             Nv {curLvl}/{node.maxLevel}
@@ -427,7 +490,7 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                       {node.prerequisite && (
                         <div
                           className={`flex items-center gap-1.5 text-[11px] font-medium ${
-                            prereqMet ? 'text-emerald-400' : 'text-rose-300'
+                            prereqMet ? 'text-emerald-300' : 'text-rose-300'
                           }`}
                         >
                           {prereqMet ? (
@@ -443,30 +506,40 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                       )}
 
                       {/* Summary */}
-                      <p className="text-xs text-[#d6cbb8] leading-snug">{node.summary}</p>
+                      <p className="text-xs text-[#cde0fa] leading-snug">{node.summary}</p>
 
                       {/* Level Breakdown */}
-                      <div className="space-y-1 rounded-lg border border-[#2a2016] bg-[#100d0a] p-2 text-[11px]">
+                      <div className="space-y-1 rounded-lg border border-[#28426e] bg-[#0b1526] p-2 text-[11px]">
                         {node.levelEffects.map((line, idx) => {
                           const lvlNum = idx + 1;
                           const isActiveLvl = curLvl === lvlNum;
                           const isUnlocked = curLvl >= lvlNum;
                           const isNext = curLvl + 1 === lvlNum;
+                          const showScaledPmTag =
+                            scalableBasePm > 0 && !line.includes('PM');
+                          const lvlPm = showScaledPmTag
+                            ? getScaledSkillPmCost(scalableBasePm, lvlNum)
+                            : 0;
                           return (
                             <div
                               key={lvlNum}
                               className={`leading-snug ${
                                 isActiveLvl
-                                  ? 'font-bold text-amber-200'
+                                  ? 'font-bold text-[#fae09e]'
                                   : isUnlocked
-                                    ? 'text-[#b7ab98]'
+                                    ? 'text-[#b5cae8]'
                                     : isNext && prereqMet
                                       ? 'text-sky-200'
-                                      : 'text-[#7e7160]'
+                                      : 'text-[#738fb8]'
                               }`}
                             >
                               {isActiveLvl ? '▸ ' : isNext && prereqMet ? '◦ ' : '· '}
                               {line}
+                              {showScaledPmTag && (
+                                <span className="ml-1 font-mono text-[10px] text-sky-300/90">
+                                  ({lvlPm} PM)
+                                </span>
+                              )}
                             </div>
                           );
                         })}
@@ -474,8 +547,8 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                     </div>
 
                     {/* Action Button */}
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#2a2016]">
-                      <span className="text-[10px] text-[#9f917c]">
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#263f69]">
+                      <span className="text-[10px] text-[#8fadcf]">
                         {isMax
                           ? 'Maestria máxima alcançada'
                           : !prereqMet
@@ -492,10 +565,10 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                         title={investCheck.reason ?? 'Investir 1 ponto de habilidade'}
                         className={`flex items-center gap-1 rounded-lg border px-3 py-1 text-xs font-bold transition whitespace-nowrap shrink-0 ${
                           investCheck.ok
-                            ? 'border-amber-400 bg-amber-600 text-[#140e09] hover:bg-amber-500 cursor-pointer'
+                            ? 'ro-btn-gold cursor-pointer'
                             : isMax
-                              ? 'border-emerald-600/40 bg-emerald-950/30 text-emerald-300 cursor-default'
-                              : 'border-[#3a2b1d] bg-[#1a1410] text-[#7e7160] opacity-55 cursor-not-allowed'
+                              ? 'border-emerald-400/50 bg-emerald-950/35 text-emerald-300 cursor-default'
+                              : 'border-[#2f4b7a] bg-[#12223d] text-[#6d89b3] opacity-55 cursor-not-allowed'
                         }`}
                       >
                         {isMax ? (

@@ -22,6 +22,7 @@ import {
   AI_PERSONAS,
   AiPersonaId,
   getDefaultPersonaForUnit,
+  personaSupportsTargetAlly,
 } from './game/aiPersonas';
 import { audioEngine } from './game/audioEngine';
 import { CONSUMABLE_ORDER, countConsumablesInBackpack } from './game/backpack';
@@ -76,6 +77,10 @@ import {
 } from './game/pathfinding';
 import { PROFESSION_DEFINITIONS, resolveProfessionId } from './game/professions';
 import {
+  getMonsterSpriteKey,
+} from './game/spriteCatalog';
+import { useSpriteStore } from './game/spriteStore';
+import {
   abortMiniActBetweenStages,
   buildAct1MissionContext,
   buildMiniActCombatContext,
@@ -105,6 +110,7 @@ import {
   prepareCampaignNodeCombatRun,
   recruitOutpostHeroInRun,
   refineItemInBlacksmith,
+  resetMarketOffersInRun,
   resolveAct1Node2Bifurcation,
   resolveDistrictEventChoice,
   resolveRoadEventChoice,
@@ -146,10 +152,14 @@ import {
   loadSavedTower,
   loadTowerRecord,
   refineItemInTower,
+  resetTowerMarketOffers,
   respecHeroInTower,
   saveTowerState,
   sellItemInTowerBlacksmith,
+  setHeroAutoPersonaInTower,
   toggleDeployHeroInTower,
+  transferBackpackEntryInTower,
+  useConsumableOutsideCombatInTower,
   usePotionOutsideCombatInTower,
   useSkillManualInTower,
 } from './game/towerManager';
@@ -158,6 +168,7 @@ import {
   ArenaDensitySelection,
   AssistMode,
   AttributeKey,
+  CombatLogEntry,
   CombatUnit,
   ConsumableId,
   DicePopupEvent,
@@ -232,6 +243,7 @@ export default function App() {
   const sceneRef = useRef<TacticalSceneManager | null>(null);
 
   const [mapSizePreset, setMapSizePreset] = useState<MapSizePreset>('procedural');
+  const [arenaBiome, setArenaBiome] = useState<ArenaBiome>('default');
   const [arenaDensity, setArenaDensity] = useState<ArenaDensitySelection>('random');
   const [arenaSpawnMode, setArenaSpawnMode] = useState<'standard' | 'scattered'>('standard');
   const [mapSeed, setMapSeed] = useState<number>(makeInitialSeed);
@@ -241,6 +253,13 @@ export default function App() {
   const [customDrafts, setCustomDrafts] = useState<UnitCustomizationDraft[]>([]);
   const [muted, setMuted] = useState<boolean>(false);
   const [cameraLocked, setCameraLocked] = useState<boolean>(true);
+  const {
+    arenaRenderMode,
+    spriteSmoothing,
+    resolve: resolveSprite,
+    resolveHeroLayers,
+    version: spriteVersion,
+  } = useSpriteStore();
 
   const [metaProgress, setMetaProgress] = useState<MetaProgressState>(() =>
     loadMetaProgress(),
@@ -301,6 +320,7 @@ export default function App() {
   const [isAnimating, setIsAnimating] = useState<boolean>(false);
   const [exhibitionAiVsAi, setExhibitionAiVsAi] = useState<boolean>(false);
   const [unitAutoPersonas, setUnitAutoPersonas] = useState<Record<string, AiPersonaId>>({});
+  const [unitAutoPersonaTargets, setUnitAutoPersonaTargets] = useState<Record<string, string>>({});
   const [combatPaused, setCombatPaused] = useState<boolean>(false);
   const [combatSpeed, setCombatSpeed] = useState<CombatSpeed>(() => {
     try {
@@ -366,6 +386,8 @@ export default function App() {
   exhibitionAiVsAiRef.current = exhibitionAiVsAi;
   const unitAutoPersonasRef = useRef(unitAutoPersonas);
   unitAutoPersonasRef.current = unitAutoPersonas;
+  const unitAutoPersonaTargetsRef = useRef(unitAutoPersonaTargets);
+  unitAutoPersonaTargetsRef.current = unitAutoPersonaTargets;
   const combatPausedRef = useRef(combatPaused);
   combatPausedRef.current = combatPaused;
   const combatSpeedRef = useRef<CombatSpeed>(combatSpeed);
@@ -970,10 +992,25 @@ export default function App() {
             ) {
               if (inTowerMatchRef.current && towerStateRef.current) {
                 const curTower = towerStateRef.current;
-                const hasStock =
-                  act.item === 'potion' ? curTower.potions > 0 : curTower.antidotes > 0;
+                const towerCountForItem = (it: ConsumableId): number => {
+                  if (it === 'potion') return curTower.potions;
+                  if (it === 'greater_potion') return curTower.greaterPotions ?? 0;
+                  if (it === 'mana_herb') return curTower.manaHerbs ?? 0;
+                  if (it === 'antidote') return curTower.antidotes;
+                  if (it === 'elemental_oil') return curTower.elementalOils ?? 0;
+                  return curTower.wardScrolls ?? 0;
+                };
+                const hasStock = curUnit.backpack
+                  ? countConsumablesInBackpack(curUnit.backpack, act.item) > 0
+                  : towerCountForItem(act.item) > 0;
                 if (hasStock) {
-                  const res = executeConsumableInCombat(st, curUnit.id, act.item, targetUnit.id);
+                  const res = executeConsumableInCombat(
+                    st,
+                    curUnit.id,
+                    act.item,
+                    targetUnit.id,
+                    act.chosenElement,
+                  );
                   if (res.state !== st) {
                     const nextTower: TowerState = {
                       ...curTower,
@@ -981,10 +1018,26 @@ export default function App() {
                         act.item === 'potion'
                           ? Math.max(0, curTower.potions - 1)
                           : curTower.potions,
+                      greaterPotions:
+                        act.item === 'greater_potion'
+                          ? Math.max(0, (curTower.greaterPotions ?? 0) - 1)
+                          : curTower.greaterPotions,
+                      manaHerbs:
+                        act.item === 'mana_herb'
+                          ? Math.max(0, (curTower.manaHerbs ?? 0) - 1)
+                          : curTower.manaHerbs,
                       antidotes:
                         act.item === 'antidote'
                           ? Math.max(0, curTower.antidotes - 1)
                           : curTower.antidotes,
+                      elementalOils:
+                        act.item === 'elemental_oil'
+                          ? Math.max(0, (curTower.elementalOils ?? 0) - 1)
+                          : curTower.elementalOils,
+                      wardScrolls:
+                        act.item === 'ward_scroll'
+                          ? Math.max(0, (curTower.wardScrolls ?? 0) - 1)
+                          : curTower.wardScrolls,
                     };
                     saveTowerState(nextTower);
                     setTowerState(nextTower);
@@ -1132,8 +1185,8 @@ export default function App() {
     sceneRef.current.setWeather(weather);
     sceneRef.current.syncUnits([], undefined);
     sceneRef.current.syncContractObjects(null, []);
-    sceneRef.current.syncBoard(previewGrid, mapSize, true, 'default');
-  }, [gameState.phase, previewGrid, mapSize, weather]);
+    sceneRef.current.syncBoard(previewGrid, mapSize, true, arenaBiome);
+  }, [gameState.phase, previewGrid, mapSize, weather, arenaBiome]);
 
   // Compute grid highlights & path preview during combat
   useEffect(() => {
@@ -1351,6 +1404,46 @@ export default function App() {
     );
   }, [combatSpeed, combatPaused, gameState.phase]);
 
+  // Sync toggleable 2.5D Billboard Sprite Mode + layered hero body/head & monster sprite sheets into Three.js arena
+  useEffect(() => {
+    sceneRef.current?.setSpriteConfig(arenaRenderMode, spriteSmoothing, (u) => {
+      if (u.isEscortNpc) {
+        const npcUrl =
+          resolveSprite('npc:captive_escort').url ??
+          resolveSprite('npc:escort_vip').url ??
+          null;
+        return npcUrl ? { bodyUrl: npcUrl, bodyMode: 'monster' } : null;
+      }
+      if (u.monsterSubclass) {
+        const monsterUrl = resolveSprite(getMonsterSpriteKey(u.monsterSubclass)).url;
+        return monsterUrl ? { bodyUrl: monsterUrl, bodyMode: 'monster' } : null;
+      }
+      const profId = resolveProfessionId(u.profession);
+      const layers = resolveHeroLayers(
+        profId,
+        u.gender ?? 'male',
+        u.headSpriteId,
+        u.draftId ?? u.id,
+      );
+      if (!layers.bodyUrl) return null;
+      return {
+        bodyUrl: layers.bodyUrl,
+        bodyMode: 'body',
+        headUrl: layers.headUrl,
+        headAtlasRow: layers.headAtlasRow,
+        headOffset: layers.headOffset,
+        headOffsetsByAnim: layers.headOffsetsByAnim,
+      };
+    });
+  }, [
+    arenaRenderMode,
+    spriteSmoothing,
+    resolveSprite,
+    resolveHeroLayers,
+    spriteVersion,
+    gameState.phase,
+  ]);
+
   // Keep camera centered on the active unit on turn change, dash/teleport, or when re-locking camera
   useEffect(() => {
     if (cameraLocked && gameState.phase === 'combat' && activeUnit) {
@@ -1416,7 +1509,47 @@ export default function App() {
 
       const aiExecOptions =
         latestUnit.team === 'blue' ? skillExecOptionsRef.current : undefined;
-      const step = decideNextAiStep(latestState, latestUnit, aiExecOptions, latestPersona);
+      const step = decideNextAiStep(latestState, latestUnit, aiExecOptions, latestPersona, {
+        unitAutoPersonas: unitAutoPersonasRef.current,
+        unitAutoPersonaTargets: unitAutoPersonaTargetsRef.current,
+      });
+
+      const withTeamTacticalLog = (
+        resolution: ActionResolution,
+        reason?: string,
+      ): ActionResolution => {
+        if (
+          !reason ||
+          latestUnit.team !== 'blue' ||
+          latestUnit.isMonster ||
+          latestUnit.isEscortNpc ||
+          resolution.state === latestState
+        ) {
+          return resolution;
+        }
+        const now = new Date();
+        const timestamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+        const noteEntry: CombatLogEntry = {
+          id: `team_ai_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          timestamp,
+          round: resolution.state.round,
+          actorId: latestUnit.id,
+          actorName: latestUnit.name,
+          actorTeam: latestUnit.team,
+          actorClass: latestUnit.unitClass,
+          category: 'synergy',
+          title: `[Equipe] ${latestUnit.name}`,
+          summary: reason,
+        };
+        return {
+          ...resolution,
+          state: {
+            ...resolution.state,
+            logs: [...resolution.state.logs, noteEntry],
+          },
+        };
+      };
+
       if (step.type === 'retreat_contract') {
         const res = retreatFromContractCombat(latestState);
         applyResolution(res.state === latestState ? endUnitTurn(latestState) : res);
@@ -1429,6 +1562,7 @@ export default function App() {
           latestUnit.id,
           step.item,
           step.targetId,
+          step.chosenElement,
         );
         if (res.state === latestState) {
           applyResolution(endUnitTurn(latestState));
@@ -1440,10 +1574,26 @@ export default function App() {
                 ...curTower,
                 potions:
                   step.item === 'potion' ? Math.max(0, curTower.potions - 1) : curTower.potions,
+                greaterPotions:
+                  step.item === 'greater_potion'
+                    ? Math.max(0, (curTower.greaterPotions ?? 0) - 1)
+                    : curTower.greaterPotions,
+                manaHerbs:
+                  step.item === 'mana_herb'
+                    ? Math.max(0, (curTower.manaHerbs ?? 0) - 1)
+                    : curTower.manaHerbs,
                 antidotes:
                   step.item === 'antidote'
                     ? Math.max(0, curTower.antidotes - 1)
                     : curTower.antidotes,
+                elementalOils:
+                  step.item === 'elemental_oil'
+                    ? Math.max(0, (curTower.elementalOils ?? 0) - 1)
+                    : curTower.elementalOils,
+                wardScrolls:
+                  step.item === 'ward_scroll'
+                    ? Math.max(0, (curTower.wardScrolls ?? 0) - 1)
+                    : curTower.wardScrolls,
               };
               saveTowerState(nextTower);
               setTowerState(nextTower);
@@ -1453,20 +1603,40 @@ export default function App() {
                 ...curRun,
                 potions:
                   step.item === 'potion' ? Math.max(0, curRun.potions - 1) : curRun.potions,
+                greaterPotions:
+                  step.item === 'greater_potion'
+                    ? Math.max(0, (curRun.greaterPotions ?? 0) - 1)
+                    : curRun.greaterPotions,
+                manaHerbs:
+                  step.item === 'mana_herb'
+                    ? Math.max(0, (curRun.manaHerbs ?? 0) - 1)
+                    : curRun.manaHerbs,
                 antidotes:
                   step.item === 'antidote'
                     ? Math.max(0, curRun.antidotes - 1)
                     : curRun.antidotes,
+                elementalOils:
+                  step.item === 'elemental_oil'
+                    ? Math.max(0, (curRun.elementalOils ?? 0) - 1)
+                    : curRun.elementalOils,
+                wardScrolls:
+                  step.item === 'ward_scroll'
+                    ? Math.max(0, (curRun.wardScrolls ?? 0) - 1)
+                    : curRun.wardScrolls,
               };
               saveRunState(nextRun);
               setRunState(nextRun);
             }
           }
-          applyResolution(res);
+          applyResolution(withTeamTacticalLog(res, step.tacticalReason));
         }
       } else if (step.type === 'move') {
         const res = executeMove(latestState, latestUnit.id, step.x, step.z);
-        applyResolution(res.state === latestState ? endUnitTurn(latestState) : res);
+        applyResolution(
+          res.state === latestState
+            ? endUnitTurn(latestState)
+            : withTeamTacticalLog(res, step.tacticalReason),
+        );
       } else if (step.type === 'skill') {
         const skillOpts =
           step.chosenElement || step.assistMode
@@ -1524,7 +1694,7 @@ export default function App() {
           }
           applyResolution(fallbackRes ?? endUnitTurn(latestState));
         } else {
-          applyResolution(res);
+          applyResolution(withTeamTacticalLog(res, step.tacticalReason));
         }
       } else {
         const res = endUnitTurn(latestState);
@@ -1660,10 +1830,12 @@ export default function App() {
     density: ArenaDensitySelection,
     entityCount: number,
     seed: number,
+    biome: ArenaBiome = arenaBiome,
   ) => {
     const dims = resolveArenaDimensions(preset, entityCount, seed);
-    const nextGrid = generateProceduralMap(dims, seed, density);
-    setMapSize(Math.max(dims.width, dims.height));
+    const nextGrid = generateProceduralMap(dims, seed, density, biome);
+    const actualDims = getGridDimensions(nextGrid);
+    setMapSize(Math.max(actualDims.width, actualDims.height));
     setPreviewGrid(nextGrid);
   };
 
@@ -1672,7 +1844,21 @@ export default function App() {
     const seed = makeInitialSeed();
     setMapSizePreset(preset);
     setMapSeed(seed);
-    regeneratePreviewForConfig(preset, arenaDensity, blueSlots.length + redSlots.length, seed);
+    regeneratePreviewForConfig(preset, arenaDensity, blueSlots.length + redSlots.length, seed, arenaBiome);
+  };
+
+  const handleChangeArenaBiome = (nextBiome: ArenaBiome) => {
+    audioEngine.play('select');
+    const seed = makeInitialSeed();
+    setArenaBiome(nextBiome);
+    setMapSeed(seed);
+    regeneratePreviewForConfig(
+      mapSizePreset,
+      arenaDensity,
+      blueSlots.length + redSlots.length,
+      seed,
+      nextBiome,
+    );
   };
 
   const handleChangeArenaDensity = (nextDensity: ArenaDensitySelection) => {
@@ -1685,6 +1871,7 @@ export default function App() {
       nextDensity,
       blueSlots.length + redSlots.length,
       seed,
+      arenaBiome,
     );
   };
 
@@ -1703,6 +1890,7 @@ export default function App() {
       arenaDensity,
       blueSlots.length + redSlots.length,
       seed,
+      arenaBiome,
     );
   };
 
@@ -1801,20 +1989,34 @@ export default function App() {
       drafts.map((d) => [d.draftId, d]),
     );
     const autoMap: Record<string, AiPersonaId> = {};
+    const targetMap: Record<string, string> = {};
+    const blueUnitIdByDraftId = new Map<string, string>();
+    for (const u of res.state.units) {
+      if (u.team === 'blue' && !u.isEscortNpc && u.draftId) {
+        blueUnitIdByDraftId.set(u.draftId, u.id);
+      }
+    }
     for (const u of res.state.units) {
       if (u.team !== 'blue' || u.isEscortNpc) continue;
       if (isExhibitionAiVsAi) {
         autoMap[u.id] = getDefaultPersonaForUnit(u);
       } else {
-        const presetPersona = u.draftId
-          ? draftById.get(u.draftId)?.defaultAutoPersona
-          : undefined;
+        const presetDraft = u.draftId ? draftById.get(u.draftId) : undefined;
+        const presetPersona = presetDraft?.defaultAutoPersona;
         if (presetPersona) {
           autoMap[u.id] = presetPersona;
+          const targetDraftId = presetDraft?.defaultAutoPersonaTargetDraftId;
+          if (targetDraftId && personaSupportsTargetAlly(presetPersona)) {
+            const resolvedTargetUnitId = blueUnitIdByDraftId.get(targetDraftId);
+            if (resolvedTargetUnitId && resolvedTargetUnitId !== u.id) {
+              targetMap[u.id] = resolvedTargetUnitId;
+            }
+          }
         }
       }
     }
     setUnitAutoPersonas(autoMap);
+    setUnitAutoPersonaTargets(targetMap);
     setGameState(res.state);
 
     if (sceneRef.current) {
@@ -1857,6 +2059,7 @@ export default function App() {
     audioEngine.play('select');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(false);
     setInTowerMatch(false);
     const drafts = buildUnitDraftsFromSlotLists(blueSlots, redSlots, false);
@@ -1876,15 +2079,25 @@ export default function App() {
         generateBalancedRandomMatchDrafts(sizeHint);
       const newSeed = makeInitialSeed();
       const dims = resolveArenaDimensions(mapSizePreset, randomDrafts.length, newSeed);
-      const newGrid = generateProceduralMap(dims, newSeed, arenaDensity);
-      const maxDim = Math.max(dims.width, dims.height);
+      const newGrid = generateProceduralMap(dims, newSeed, arenaDensity, arenaBiome);
+      const actualDims = getGridDimensions(newGrid);
+      const maxDim = Math.max(actualDims.width, actualDims.height);
       setBlueSlots(rBlue);
       setRedSlots(rRed);
       setMapSize(maxDim);
       setMapSeed(newSeed);
       setPreviewGrid(newGrid);
       setCustomDrafts(randomDrafts);
-      startMatchWithGrid(newGrid, maxDim, newSeed, weather, randomDrafts, 'scattered', undefined, true);
+      startMatchWithGrid(
+        newGrid,
+        maxDim,
+        newSeed,
+        weather,
+        randomDrafts,
+        'scattered',
+        { biome: arenaBiome },
+        true,
+      );
     } else {
       const drafts = buildUnitDraftsFromSlotLists(blueSlots, redSlots, false);
       setCustomDrafts(drafts);
@@ -1897,6 +2110,7 @@ export default function App() {
     audioEngine.play('select');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(false);
     setInTowerMatch(false);
     const sizeHint = mapSizePreset === 'procedural' ? 24 : mapSizePreset;
@@ -1904,15 +2118,25 @@ export default function App() {
       generateBalancedRandomMatchDrafts(sizeHint);
     const newSeed = makeInitialSeed();
     const dims = resolveArenaDimensions(mapSizePreset, randomDrafts.length, newSeed);
-    const newGrid = generateProceduralMap(dims, newSeed, arenaDensity);
-    const maxDim = Math.max(dims.width, dims.height);
+    const newGrid = generateProceduralMap(dims, newSeed, arenaDensity, arenaBiome);
+    const actualDims = getGridDimensions(newGrid);
+    const maxDim = Math.max(actualDims.width, actualDims.height);
     setBlueSlots(rBlue);
     setRedSlots(rRed);
     setMapSize(maxDim);
     setMapSeed(newSeed);
     setPreviewGrid(newGrid);
     setCustomDrafts(randomDrafts);
-    startMatchWithGrid(newGrid, maxDim, newSeed, weather, randomDrafts, 'scattered', undefined, false);
+    startMatchWithGrid(
+      newGrid,
+      maxDim,
+      newSeed,
+      weather,
+      randomDrafts,
+      'scattered',
+      { biome: arenaBiome },
+      false,
+    );
   };
 
   // =========================================================================
@@ -1931,6 +2155,7 @@ export default function App() {
     audioEngine.play('select');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(false);
     setInTowerMatch(true);
 
@@ -1959,6 +2184,7 @@ export default function App() {
     audioEngine.play('dice');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(false);
     setInTowerMatch(false);
     const seed = Math.floor(Math.random() * 899999) + 100000;
@@ -1978,6 +2204,7 @@ export default function App() {
     audioEngine.play('select');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(false);
     setInTowerMatch(true);
     if (towerState.awaitingSummary) {
@@ -2062,6 +2289,7 @@ export default function App() {
     audioEngine.play('dice');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(false);
     setInTowerMatch(false);
     setDeploymentDistrict(null);
@@ -2131,6 +2359,7 @@ export default function App() {
     audioEngine.play('select');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(true);
     setDeploymentDistrict(null);
 
@@ -2214,10 +2443,11 @@ export default function App() {
   const handleSetHeroAutoPersonaInRun = (
     draftId: string,
     personaId: AiPersonaId | null,
+    targetDraftId?: string | null,
   ) => {
     if (!runState) return;
     audioEngine.play('select');
-    setRunState(setHeroAutoPersonaInRun(runState, draftId, personaId));
+    setRunState(setHeroAutoPersonaInRun(runState, draftId, personaId, targetDraftId));
   };
 
   const handleCampShortRest = () => {
@@ -2402,6 +2632,7 @@ export default function App() {
     setContractFailureReason(null);
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(false);
     setInTowerMatch(false);
     setDeploymentDistrict(null);
@@ -2435,6 +2666,7 @@ export default function App() {
     audioEngine.play('select');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(true);
     setInTowerMatch(false);
 
@@ -2488,6 +2720,7 @@ export default function App() {
     audioEngine.play('select');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(true);
     setInTowerMatch(false);
 
@@ -2593,6 +2826,7 @@ export default function App() {
     audioEngine.play('select');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(true);
     setInTowerMatch(false);
 
@@ -2673,6 +2907,15 @@ export default function App() {
     const nextRun = buyMarketOfferInRun(runState, offerId, undefined, mercenaryCombats);
     if (nextRun !== runState) {
       audioEngine.play('buff');
+      setRunState(nextRun);
+    }
+  };
+
+  const handleResetMarketOffersInRun = () => {
+    if (!runState || !runState.active) return;
+    const nextRun = resetMarketOffersInRun(runState, metaProgress);
+    if (nextRun !== runState) {
+      audioEngine.play('dice');
       setRunState(nextRun);
     }
   };
@@ -2797,6 +3040,7 @@ export default function App() {
     audioEngine.play('select');
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setInRunMatch(true);
 
     const { card, grid } = deploymentContext;
@@ -2874,16 +3118,41 @@ export default function App() {
     if (!inCampaignOrTower || !activeUnit || activeUnit.team !== 'blue') return;
 
     if (inTowerMatch && towerState) {
-      if (item === 'potion' && towerState.potions <= 0) return;
-      if (item === 'antidote' && towerState.antidotes <= 0) return;
-      if (item !== 'potion' && item !== 'antidote') return;
+      const towerCountForItem = (it: ConsumableId): number => {
+        if (it === 'potion') return towerState.potions;
+        if (it === 'greater_potion') return towerState.greaterPotions ?? 0;
+        if (it === 'mana_herb') return towerState.manaHerbs ?? 0;
+        if (it === 'antidote') return towerState.antidotes;
+        if (it === 'elemental_oil') return towerState.elementalOils ?? 0;
+        return towerState.wardScrolls ?? 0;
+      };
+      const hasTowerConsumable = activeUnit.backpack
+        ? countConsumablesInBackpack(activeUnit.backpack, item) > 0
+        : towerCountForItem(item) > 0;
+      if (!hasTowerConsumable) return;
       const res = executeConsumableInCombat(gameState, activeUnit.id, item, undefined, chosenElement);
       if (res.state === gameState) return;
       const nextTower: TowerState = {
         ...towerState,
         potions: item === 'potion' ? Math.max(0, towerState.potions - 1) : towerState.potions,
+        greaterPotions:
+          item === 'greater_potion'
+            ? Math.max(0, (towerState.greaterPotions ?? 0) - 1)
+            : towerState.greaterPotions,
+        manaHerbs:
+          item === 'mana_herb'
+            ? Math.max(0, (towerState.manaHerbs ?? 0) - 1)
+            : towerState.manaHerbs,
         antidotes:
           item === 'antidote' ? Math.max(0, towerState.antidotes - 1) : towerState.antidotes,
+        elementalOils:
+          item === 'elemental_oil'
+            ? Math.max(0, (towerState.elementalOils ?? 0) - 1)
+            : towerState.elementalOils,
+        wardScrolls:
+          item === 'ward_scroll'
+            ? Math.max(0, (towerState.wardScrolls ?? 0) - 1)
+            : towerState.wardScrolls,
       };
       saveTowerState(nextTower);
       setTowerState(nextTower);
@@ -2980,8 +3249,9 @@ export default function App() {
     let sizeToUse = maxSide;
     if (minSide < customDrafts.length || minSide * 2 <= maxSide) {
       const safeDims = resolveArenaDimensions(mapSizePreset, customDrafts.length, mapSeed);
-      gridToUse = generateProceduralMap(safeDims, mapSeed, arenaDensity);
-      sizeToUse = Math.max(safeDims.width, safeDims.height);
+      gridToUse = generateProceduralMap(safeDims, mapSeed, arenaDensity, arenaBiome);
+      const actualSafe = getGridDimensions(gridToUse);
+      sizeToUse = Math.max(actualSafe.width, actualSafe.height);
       setMapSize(sizeToUse);
       setPreviewGrid(gridToUse);
     }
@@ -2992,6 +3262,7 @@ export default function App() {
       weather,
       customDrafts,
       arenaSpawnMode,
+      { biome: arenaBiome },
     );
   };
 
@@ -3019,8 +3290,9 @@ export default function App() {
         ? lastDraftsRef.current
         : buildUnitDraftsFromSlotLists(blueSlots, redSlots, false);
     const dims = resolveArenaDimensions(mapSizePreset, drafts.length, newSeed);
-    const newGrid = generateProceduralMap(dims, newSeed, arenaDensity);
-    const maxDim = Math.max(dims.width, dims.height);
+    const newGrid = generateProceduralMap(dims, newSeed, arenaDensity, lastBiomeRef.current);
+    const actualDims = getGridDimensions(newGrid);
+    const maxDim = Math.max(actualDims.width, actualDims.height);
     setMapSize(maxDim);
     setMapSeed(newSeed);
     setPreviewGrid(newGrid);
@@ -3042,6 +3314,7 @@ export default function App() {
     setIsAnimating(false);
     setExhibitionAiVsAi(false);
     setUnitAutoPersonas({});
+    setUnitAutoPersonaTargets({});
     setCombatPaused(false);
     setAutoMenuOpen(false);
     setDeploymentDistrict(null);
@@ -3090,17 +3363,40 @@ export default function App() {
     }
   };
 
-  const handleSelectUnitAutoPersona = (unitId: string, personaId: AiPersonaId) => {
+  const handleSelectUnitAutoPersona = (
+    unitId: string,
+    personaId: AiPersonaId,
+    targetAllyId?: string | null,
+  ) => {
     audioEngine.play('select');
     if (getActiveUnit(gameStateRef.current)?.id === unitId) {
       setSelectedAction(null);
     }
     setUnitAutoPersonas((prev) => ({ ...prev, [unitId]: personaId }));
+    setUnitAutoPersonaTargets((prev) => {
+      const next = { ...prev };
+      if (
+        personaSupportsTargetAlly(personaId) &&
+        targetAllyId &&
+        targetAllyId !== unitId
+      ) {
+        next[unitId] = targetAllyId;
+      } else {
+        delete next[unitId];
+      }
+      return next;
+    });
   };
 
   const handleDisableUnitAuto = (unitId: string) => {
     audioEngine.play('select');
     setUnitAutoPersonas((prev) => {
+      if (!(unitId in prev)) return prev;
+      const next = { ...prev };
+      delete next[unitId];
+      return next;
+    });
+    setUnitAutoPersonaTargets((prev) => {
       if (!(unitId in prev)) return prev;
       const next = { ...prev };
       delete next[unitId];
@@ -3662,6 +3958,7 @@ export default function App() {
         <SetupOverlay
           mapSizePreset={mapSizePreset}
           mapDimensions={mapDimensions}
+          arenaBiome={arenaBiome}
           arenaDensity={arenaDensity}
           arenaSpawnMode={arenaSpawnMode}
           weather={weather}
@@ -3673,6 +3970,7 @@ export default function App() {
           towerRecord={towerRecord}
           metaProgress={metaProgress}
           onChangeMapSizePreset={handleChangeMapSizePreset}
+          onChangeArenaBiome={handleChangeArenaBiome}
           onChangeArenaDensity={handleChangeArenaDensity}
           onChangeArenaSpawnMode={(mode) => {
             audioEngine.play('select');
@@ -3729,6 +4027,7 @@ export default function App() {
           onRespecHero={handleRespecHeroInRun}
           onUseSkillManual={handleUseSkillManualInRun}
           onBuyMarketOffer={handleBuyMarketOfferInRun}
+          onResetMarketOffers={handleResetMarketOffersInRun}
           onSellItem={handleSellItemInBlacksmith}
           onImbueItem={handleImbueItemInBlacksmith}
           onRefineItem={handleRefineItemInBlacksmith}
@@ -3811,6 +4110,10 @@ export default function App() {
             audioEngine.play('select');
             setTowerState(toggleDeployHeroInTower(towerState, id));
           }}
+          onSetHeroAutoPersona={(id, personaId, targetId) => {
+            audioEngine.play('select');
+            setTowerState(setHeroAutoPersonaInTower(towerState, id, personaId, targetId));
+          }}
           onInvestSkill={(id, sk) => {
             const next = investSkillPointInTower(towerState, id, sk);
             if (next !== towerState) {
@@ -3843,6 +4146,20 @@ export default function App() {
             audioEngine.play('select');
             setTowerState(equipItemInTower(towerState, id, slot, targetUidOrNone));
           }}
+          onTransferBackpackEntry={(fromId, toId, entryId) => {
+            const next = transferBackpackEntryInTower(towerState, fromId, toId, entryId);
+            if (next !== towerState) {
+              audioEngine.play('select');
+              setTowerState(next);
+            }
+          }}
+          onUseConsumableOutside={(id, consumableId) => {
+            const next = useConsumableOutsideCombatInTower(towerState, id, consumableId);
+            if (next !== towerState) {
+              audioEngine.play('heal');
+              setTowerState(next);
+            }
+          }}
           onUsePotion={(id) => {
             const next = usePotionOutsideCombatInTower(towerState, id);
             if (next !== towerState) {
@@ -3854,6 +4171,13 @@ export default function App() {
             const next = buyTowerMarketOffer(towerState, offerId);
             if (next !== towerState) {
               audioEngine.play('buff');
+              setTowerState(next);
+            }
+          }}
+          onResetMarketOffers={() => {
+            const next = resetTowerMarketOffers(towerState);
+            if (next !== towerState) {
+              audioEngine.play('dice');
               setTowerState(next);
             }
           }}
@@ -3987,6 +4311,7 @@ export default function App() {
             showLog={showLog}
             showAutoToggle={true}
             unitAutoPersonas={unitAutoPersonas}
+            unitAutoPersonaTargets={unitAutoPersonaTargets}
             onFocusUnit={(u: CombatUnit) => {
               sceneRef.current?.focusTile(u.x, u.z, u.footprintSize);
               setPinnedUnitId(u.id);
@@ -4027,9 +4352,6 @@ export default function App() {
                     <span>
                       Minérios Extraídos: {gameState.contractRuntime.cargoExtracted ?? 0}/
                       {gameState.contractRuntime.cargoTarget ?? 4}
-                      {(gameState.contractRuntime.cargoNodes ?? []).some((n) => n.destroyed)
-                        ? ` · Saqueados: ${(gameState.contractRuntime.cargoNodes ?? []).filter((n) => n.destroyed).length}`
-                        : ''}
                     </span>
                     <span className="text-amber-300/85">
                       Carregando: 2 slots · Diminuir Agilidade (-1 AGI / -1 ESQ)
@@ -4155,6 +4477,7 @@ export default function App() {
             skillPreview={hoverSkillPreview}
             biome={gameState.biome}
             unitAutoPersonas={unitAutoPersonas}
+            unitAutoPersonaTargets={unitAutoPersonaTargets}
             onSelectUnitAutoPersona={handleSelectUnitAutoPersona}
             onDisableUnitAuto={handleDisableUnitAuto}
             onAiMenuOpenChange={setTooltipAutoMenuOpen}
@@ -4177,7 +4500,21 @@ export default function App() {
                 isActiveUnitAutonomousNpc
                   ? 'Fuga Automática (Batedor)'
                   : activeUnitAutoPersona
-                    ? AI_PERSONAS[activeUnitAutoPersona].name
+                    ? (() => {
+                        const baseName = AI_PERSONAS[activeUnitAutoPersona].name;
+                        const linkedId =
+                          activeUnit && personaSupportsTargetAlly(activeUnitAutoPersona)
+                            ? unitAutoPersonaTargets[activeUnit.id]
+                            : undefined;
+                        const linkedUnit = linkedId
+                          ? gameState.units.find((u) => u.id === linkedId)
+                          : undefined;
+                        if (!linkedUnit) return baseName;
+                        const cleanLinked = linkedUnit.name
+                          .replace(' (Azul)', '')
+                          .replace(' (Vermelho)', '');
+                        return `${baseName} (${cleanLinked})`;
+                      })()
                     : undefined
               }
               isCombatPaused={combatPaused}
@@ -4198,7 +4535,9 @@ export default function App() {
               onChangeSelectedAssistMode={setSelectedAssistMode}
               potions={
                 inTowerMatch
-                  ? (towerState?.potions ?? 0)
+                  ? activeUnit?.backpack
+                    ? countConsumablesInBackpack(activeUnit.backpack, 'potion')
+                    : (towerState?.potions ?? 0)
                   : inRunMatch
                     ? runState?.campaignMode && activeUnit?.backpack
                       ? countConsumablesInBackpack(activeUnit.backpack, 'potion')
@@ -4207,7 +4546,9 @@ export default function App() {
               }
               antidotes={
                 inTowerMatch
-                  ? (towerState?.antidotes ?? 0)
+                  ? activeUnit?.backpack
+                    ? countConsumablesInBackpack(activeUnit.backpack, 'antidote')
+                    : (towerState?.antidotes ?? 0)
                   : inRunMatch
                     ? runState?.campaignMode && activeUnit?.backpack
                       ? countConsumablesInBackpack(activeUnit.backpack, 'antidote')
@@ -4215,11 +4556,25 @@ export default function App() {
                     : 0
               }
               consumableCounts={
-                inTowerMatch
-                  ? {
-                      potion: towerState?.potions ?? 0,
-                      antidote: towerState?.antidotes ?? 0,
-                    }
+                inTowerMatch && towerState
+                  ? Object.fromEntries(
+                      CONSUMABLE_ORDER.map((cId) => [
+                        cId,
+                        activeUnit?.backpack
+                          ? countConsumablesInBackpack(activeUnit.backpack, cId)
+                          : cId === 'potion'
+                            ? towerState.potions
+                            : cId === 'greater_potion'
+                              ? (towerState.greaterPotions ?? 0)
+                              : cId === 'mana_herb'
+                                ? (towerState.manaHerbs ?? 0)
+                                : cId === 'antidote'
+                                  ? towerState.antidotes
+                                  : cId === 'elemental_oil'
+                                    ? (towerState.elementalOils ?? 0)
+                                    : (towerState.wardScrolls ?? 0),
+                      ]),
+                    )
                   : inRunMatch && runState
                     ? Object.fromEntries(
                         CONSUMABLE_ORDER.map((cId) => [

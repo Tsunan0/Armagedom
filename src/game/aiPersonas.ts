@@ -124,7 +124,26 @@ export const AI_PERSONA_LIST: AiPersonaDefinition[] = [
     retreatHpThreshold: 0.25,
     recommendedProfessions: ['merchant', 'acolyte'],
   },
+  {
+    id: 'ally_follower',
+    order: 11,
+    name: 'O Seguidor',
+    shortName: 'Seguidor',
+    focus: 'Acompanhamento de Líder & Fogo Concentrado',
+    directive:
+      'Onde meu líder avançar, eu acompanho; adoto sua postura e concentro fogo no mesmo alvo.',
+    retreatHpThreshold: 0.25,
+    recommendedProfessions: [],
+  },
 ];
+
+export function personaSupportsTargetAlly(personaId?: AiPersonaId | null): boolean {
+  return personaId === 'protective_bulwark' || personaId === 'ally_follower';
+}
+
+export function personaRequiresTargetAlly(personaId?: AiPersonaId | null): boolean {
+  return personaId === 'ally_follower';
+}
 
 export const AI_PERSONAS: Record<AiPersonaId, AiPersonaDefinition> = AI_PERSONA_LIST.reduce(
   (acc, item) => {

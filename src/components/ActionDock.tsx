@@ -15,6 +15,7 @@ import {
 import {
   getAuraPhysicalRdBonus,
   getAvailableMoveTiles,
+  getEffectiveSkillCooldown,
   getEffectiveSkillPmCost,
   getUnitEffectivePaEconomy,
 } from '../game/combatEngine';
@@ -28,6 +29,7 @@ import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions
 import { RACE_DEFINITIONS } from '../game/races';
 import { getHeroPassiveSummaries } from '../game/skillTree';
 import { AssistMode, CombatUnit, ConsumableId, SkillDefinition } from '../game/types';
+import { ConsumableIconTile, SkillIconTile, UnitAvatarFrame } from './SpriteVisuals';
 
 export type SelectedActionMode =
   | { type: 'move' }
@@ -185,27 +187,13 @@ export const ActionDock: React.FC<ActionDockProps> = ({
       return { ok: true };
     }
 
-    // Correr (grantsFullMove) checks
-    if (sk.grantsFullMove) {
-      if (activeUnit.usedSprintThisTurn) {
-        return { ok: false, reason: 'Limite: Correr só pode ser usado 1 vez por turno' };
-      }
-      if (
-        activeUnit.status.rootedTurns > 0 ||
-        activeUnit.status.paralyzedTurns > 0 ||
-        activeUnit.status.petrifiedTurns > 0
-      ) {
-        return { ok: false, reason: 'Imobilizado: não pode correr' };
-      }
-      if (getAvailableMoveTiles(activeUnit) > 0) {
-        return { ok: false, reason: 'Use seu movimento livre antes de Correr' };
-      }
-    }
-
     // Prepare (Reaction) checks
     if (sk.isPrepareAction) {
       if (taunterName) {
         return { ok: false, reason: 'Provocado: avance e ataque o provocante' };
+      }
+      if (activeUnit.usedBasicAttackThisTurn || activeUnit.usedSkillThisTurn) {
+        return { ok: false, reason: 'Indisponível após usar habilidade ou ataque básico no turno' };
       }
       if (activeUnit.status.preparedReaction) {
         return { ok: false, reason: 'Reação já preparada neste turno' };
@@ -217,9 +205,16 @@ export const ActionDock: React.FC<ActionDockProps> = ({
       return { ok: true };
     }
 
-    // Strict Taunt enforcement: only offensive actions, Stand Up, Reload, or Correr/advance
+    if (
+      activeUnit.status.preparedReaction &&
+      (sk.isBasicAttack || sk.category === 'class_skill' || sk.category === 'monster')
+    ) {
+      return { ok: false, reason: 'Em postura Preparar: não pode atacar nem usar habilidades' };
+    }
+
+    // Strict Taunt enforcement: only offensive actions, Stand Up, Reload, or movement advances
     if (taunterName && !sk.isStandUpAction && !sk.isReloadAction) {
-      const isAdvanceSprint = Boolean(sk.grantsFullMove || sk.grantsMoveTiles);
+      const isAdvanceSkill = Boolean(sk.grantsMoveTiles);
       const isNonOffensive =
         Boolean(sk.appliesHiddenTurns) ||
         sk.isAssistManeuver ||
@@ -227,7 +222,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
         sk.targetType === 'area_3x3_ally' ||
         sk.targetType === 'tile_barrier' ||
         sk.targetType === 'ground_pillars' ||
-        (sk.targetType === 'self' && !isAdvanceSprint);
+        (sk.targetType === 'self' && !isAdvanceSkill);
       if (isNonOffensive) {
         return { ok: false, reason: 'Provocado: apenas ataque ou avance' };
       }
@@ -307,25 +302,25 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     <div className="pointer-events-none fixed bottom-3 left-1/2 z-20 w-fit max-w-[98vw] -translate-x-1/2 flex flex-col items-center">
       {/* Upward Popover Menu */}
       {!collapsed && isPlayerTurn && openMenu && (
-        <div className="pointer-events-auto mb-2 w-full max-w-3xl rounded-xl border border-[#4d3924] bg-[#14100d]/96 p-3 shadow-2xl">
+        <div className="pointer-events-auto ro-window mb-2 w-full max-w-3xl rounded-xl p-3">
           {openMenu === 'maneuvers' && (
             <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2e2217] pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b446e] pb-2">
                 <div className="flex items-center gap-2">
-                  <Shield className="w-4 h-4 text-amber-300" />
-                  <span className="font-display text-xs font-bold uppercase tracking-wider text-amber-300">
+                  <Shield className="w-4 h-4 text-[#f4cc6c]" />
+                  <span className="font-display text-xs font-bold uppercase tracking-wider text-[#f4cc6c]">
                     Manobras &amp; Ações Básicas
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px]">
-                  <span className="text-[#9f917c]">Ajudar concede:</span>
+                  <span className="text-[#9eb6db]">Ajudar concede:</span>
                   <button
                     type="button"
                     onClick={() => onChangeSelectedAssistMode('flee')}
                     className={`rounded border px-2 py-0.5 font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                       selectedAssistMode === 'flee'
-                        ? 'border-sky-400 bg-sky-950/55 text-sky-200'
-                        : 'border-[#3a2b1d] bg-[#1b1511] text-[#b7ab98] hover:text-white'
+                        ? 'border-sky-400 bg-sky-900/55 text-sky-200'
+                        : 'border-[#2b446e] bg-[#13223b] text-[#a7c0e3] hover:text-white'
                     }`}
                   >
                     +2 ESQ
@@ -335,8 +330,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                     onClick={() => onChangeSelectedAssistMode('dc')}
                     className={`rounded border px-2 py-0.5 font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                       selectedAssistMode === 'dc'
-                        ? 'border-amber-400 bg-amber-950/55 text-amber-200'
-                        : 'border-[#3a2b1d] bg-[#1b1511] text-[#b7ab98] hover:text-white'
+                        ? 'border-[#f4cc6c] bg-[#2a3f66] text-[#fde6a8]'
+                        : 'border-[#2b446e] bg-[#13223b] text-[#a7c0e3] hover:text-white'
                     }`}
                   >
                     +2 DC
@@ -363,30 +358,38 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                         onSelectAction({ type: 'skill', skillId: sk.id });
                         setOpenMenu(null);
                       }}
-                      className={`rounded-lg border p-2.5 text-left transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`rounded-lg border p-2.5 text-left transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-start gap-2.5 ${
                         isSel
-                          ? 'border-amber-400 bg-amber-600/20 text-white'
+                          ? 'border-[#f4cc6c] bg-[#1e3766] text-white'
                           : isUrgent
-                            ? 'border-rose-400/80 bg-rose-950/35 text-rose-100 hover:bg-rose-950/55'
-                            : 'border-[#3a2b1d] bg-[#1b1511] text-[#e7ded0] hover:border-amber-500/60'
+                            ? 'border-rose-400/80 bg-[#3a1626] text-rose-100 hover:bg-[#4c1c31]'
+                            : 'border-[#2b446e] bg-[#13223b] text-[#e8f0ff] hover:border-[#f4cc6c]/65'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold truncate">{sk.name}</span>
-                        <span className="font-mono text-[10px] font-bold text-amber-300 tabular-nums shrink-0">
-                          {sk.isStandUpAction || sk.consumesAllMove
-                            ? 'Todo Mov'
-                            : `${sk.paCost} PA`}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-[10px] text-[#b7ab98] leading-snug line-clamp-2">
-                        {sk.description}
-                      </p>
-                      {!usable.ok && usable.reason && (
-                        <div className="mt-1 text-[10px] font-semibold text-rose-300">
-                          {usable.reason}
+                      <SkillIconTile
+                        skillId={sk.id}
+                        name={sk.name}
+                        accentHex={isUrgent ? '#fb7185' : '#f4cc6c'}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold truncate">{sk.name}</span>
+                          <span className="font-mono text-[10px] font-bold text-[#f4cc6c] tabular-nums shrink-0">
+                            {sk.isStandUpAction || sk.consumesAllMove
+                              ? 'Todo Mov'
+                              : `${sk.paCost} PA`}
+                          </span>
                         </div>
-                      )}
+                        <p className="mt-1 text-[10px] text-[#9eb6db] leading-snug line-clamp-2">
+                          {sk.description}
+                        </p>
+                        {!usable.ok && usable.reason && (
+                          <div className="mt-1 text-[10px] font-semibold text-rose-300">
+                            {usable.reason}
+                          </div>
+                        )}
+                      </div>
                     </button>
                   );
                 })}
@@ -396,16 +399,16 @@ export const ActionDock: React.FC<ActionDockProps> = ({
 
           {openMenu === 'skills' && (
             <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2e2217] pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b446e] pb-2">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-amber-300" />
-                  <span className="font-display text-xs font-bold uppercase tracking-wider text-amber-300">
+                  <Sparkles className="w-4 h-4 text-[#f4cc6c]" />
+                  <span className="font-display text-xs font-bold uppercase tracking-wider text-[#f4cc6c]">
                     Habilidades Aprendidas ({classSkills.length})
                   </span>
                 </div>
                 {needsElementChoice && (
                   <div className="flex items-center gap-1 text-[11px]">
-                    <span className="text-[#9f917c] mr-1">Elemento:</span>
+                    <span className="text-[#9eb6db] mr-1">Elemento:</span>
                     {CHOICE_ELEMENTS.map((el) => (
                       <button
                         key={el}
@@ -413,8 +416,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                         onClick={() => onChangeSelectedElement(el)}
                         className={`rounded border px-2 py-0.5 font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                           selectedElement === el
-                            ? 'border-amber-400 bg-amber-600/25 text-amber-200'
-                            : 'border-[#3a2b1d] bg-[#1b1511] text-[#b7ab98] hover:text-white'
+                            ? 'border-[#f4cc6c] bg-[#2a3f66] text-[#fde6a8]'
+                            : 'border-[#2b446e] bg-[#13223b] text-[#a7c0e3] hover:text-white'
                         }`}
                       >
                         {el}
@@ -425,7 +428,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
               </div>
 
               {classSkills.length === 0 ? (
-                <div className="rounded-lg border border-[#2f2318] bg-[#100d0a] p-3 text-center text-xs text-[#9f917c]">
+                <div className="ro-subpanel rounded-lg p-3 text-center text-xs text-[#9eb6db]">
                   Nenhuma habilidade ativa aprendida na árvore ainda. Distribua pontos na aba Habilidades!
                 </div>
               ) : (
@@ -434,6 +437,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                     const usable = checkSkillUsable(sk);
                     const cd = activeUnit.cooldowns[sk.id] ?? 0;
                     const effPm = getEffectiveSkillPmCost(activeUnit, sk, inRunMode);
+                    const effCd = getEffectiveSkillCooldown(activeUnit, sk);
+                    const dexCdSaved = Math.max(0, sk.cooldown - effCd);
                     const isSel =
                       selectedAction?.type === 'skill' && selectedAction.skillId === sk.id;
 
@@ -444,48 +449,66 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                         : effPm > 0
                           ? `${effPm} PM`
                           : null,
-                      cd > 0 ? `Rec ${cd}t` : sk.cooldown > 0 ? `Rec ${sk.cooldown}t` : null,
+                      cd > 0 ? `Rec ${cd}t` : effCd > 0 ? `Rec ${effCd}t` : null,
                     ]
                       .filter(Boolean)
                       .join(' · ');
+
+                    const tooltipText =
+                      usable.reason ??
+                      (dexCdSaved > 0
+                        ? `${sk.description} [Recarga efetiva: ${effCd}t · Base ${sk.cooldown}t · -${dexCdSaved}t por DEX]`
+                        : sk.description);
 
                     return (
                       <button
                         key={sk.id}
                         type="button"
                         disabled={!usable.ok}
-                        title={usable.reason ?? sk.description}
+                        title={tooltipText}
                         onClick={() => {
                           onSelectAction({ type: 'skill', skillId: sk.id });
                           setOpenMenu(null);
                         }}
-                        className={`rounded-lg border p-2.5 text-left transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        className={`rounded-lg border p-2.5 text-left transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-start gap-2.5 ${
                           isSel
-                            ? 'border-amber-400 bg-amber-600/20 text-white'
-                            : 'border-[#3a2b1d] bg-[#1b1511] text-[#e7ded0] hover:border-amber-500/60'
+                            ? 'border-[#f4cc6c] bg-[#1e3766] text-white'
+                            : 'border-[#2b446e] bg-[#13223b] text-[#e8f0ff] hover:border-[#f4cc6c]/65'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold truncate">
-                            {sk.name}
-                            {sk.skillLevel ? (
-                              <span className="ml-1 font-mono text-[10px] text-amber-300">
-                                Nv{sk.skillLevel}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className="font-mono text-[10px] font-bold text-sky-300 tabular-nums shrink-0">
-                            {costText}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[10px] text-[#b7ab98] leading-snug line-clamp-2">
-                          {sk.description}
-                        </p>
-                        {!usable.ok && usable.reason && (
-                          <div className="mt-1 text-[10px] font-semibold text-rose-300">
-                            {usable.reason}
+                        <SkillIconTile
+                          skillId={sk.id}
+                          name={sk.name}
+                          accentHex={PROFESSION_DEFINITIONS[profId].colorHex}
+                          cooldown={cd}
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold truncate">
+                              {sk.name}
+                              {sk.skillLevel ? (
+                                <span className="ml-1 font-mono text-[10px] text-[#f4cc6c]">
+                                  Nv{sk.skillLevel}
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="font-mono text-[10px] font-bold text-sky-300 tabular-nums shrink-0">
+                              {costText}
+                              {cd === 0 && dexCdSaved > 0 ? (
+                                <span className="ml-1 text-emerald-300">(-{dexCdSaved} DEX)</span>
+                              ) : null}
+                            </span>
                           </div>
-                        )}
+                          <p className="mt-1 text-[10px] text-[#9eb6db] leading-snug line-clamp-2">
+                            {sk.description}
+                          </p>
+                          {!usable.ok && usable.reason && (
+                            <div className="mt-1 text-[10px] font-semibold text-rose-300">
+                              {usable.reason}
+                            </div>
+                          )}
+                        </div>
                       </button>
                     );
                   })}
@@ -493,7 +516,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
               )}
 
               {passives.length > 0 && (
-                <div className="border-t border-[#2e2217] pt-2 text-[11px] text-[#b7ab98]">
+                <div className="border-t border-[#2b446e] pt-2 text-[11px] text-[#a7c0e3]">
                   <span className="font-bold text-emerald-300 mr-1.5">Passivas Ativas:</span>
                   {passives.map((p) => `${p.name} Nv${p.level}`).join(' · ')}
                 </div>
@@ -503,14 +526,14 @@ export const ActionDock: React.FC<ActionDockProps> = ({
 
           {openMenu === 'items' && hasItems && (
             <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2e2217] pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b446e] pb-2">
                 <div className="flex items-center gap-2">
                   <FlaskConical className="w-4 h-4 text-emerald-300" />
                   <span className="font-display text-xs font-bold uppercase tracking-wider text-emerald-300">
                     Consumíveis da Mochila (1 PA · Alc 0–1)
                   </span>
                 </div>
-                <span className="text-[11px] text-[#9f917c]">
+                <span className="text-[11px] text-[#9eb6db]">
                   {cleanTaunterName
                     ? `Provocado por ${cleanTaunterName}: consumíveis bloqueados!`
                     : 'Use em si mesmo ou clique em um aliado adjacente na grade.'}
@@ -529,27 +552,28 @@ export const ActionDock: React.FC<ActionDockProps> = ({
 
                   const accentBorder =
                     cId === 'potion' || cId === 'greater_potion'
-                      ? 'border-emerald-600/45 bg-[#171e19]'
+                      ? 'border-emerald-400/50 bg-[#11282c]'
                       : cId === 'mana_herb'
-                        ? 'border-indigo-500/45 bg-[#141724]'
+                        ? 'border-sky-400/50 bg-[#122544]'
                         : cId === 'elemental_oil'
-                          ? 'border-amber-500/45 bg-[#1e1810]'
+                          ? 'border-[#f4cc6c]/50 bg-[#252436]'
                           : cId === 'ward_scroll'
-                            ? 'border-violet-500/45 bg-[#1a1522]'
-                            : 'border-sky-600/45 bg-[#131a21]';
+                            ? 'border-violet-400/50 bg-[#1c1e42]'
+                            : 'border-cyan-400/50 bg-[#11273d]';
 
                   return (
                     <div
                       key={cId}
                       className={`rounded-lg border p-2.5 flex flex-col justify-between gap-2 ${accentBorder}`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-[#f4efe6]">
+                      <div className="flex items-start gap-2.5">
+                        <ConsumableIconTile consumableId={cId} count={qty} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-[#f4f7ff]">
                             {meta.name}{' '}
-                            <span className="font-mono text-amber-300 tabular-nums">×{qty}</span>
+                            <span className="font-mono text-[#f4cc6c] tabular-nums">×{qty}</span>
                           </div>
-                          <div className="text-[10px] text-[#b7ab98] leading-snug">
+                          <div className="text-[10px] text-[#a7c0e3] leading-snug">
                             1 PA · {meta.effectText}
                           </div>
                         </div>
@@ -569,7 +593,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                                 }
                                 setOpenMenu(null);
                               }}
-                              className="rounded border border-amber-400/55 bg-amber-950/45 px-2 py-1 text-[10px] font-bold text-amber-100 hover:bg-amber-800/50 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                              className="rounded border border-[#f4cc6c]/55 bg-[#2a3b5c] px-2 py-1 text-[10px] font-bold text-[#fde6a8] hover:bg-[#354b75] disabled:opacity-40 cursor-pointer whitespace-nowrap"
                             >
                               Imbuir {el}
                             </button>
@@ -585,7 +609,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                               });
                               setOpenMenu(null);
                             }}
-                            className="rounded border border-[#4a3723] bg-[#211a14] px-2 py-1 text-[10px] font-bold text-amber-200 hover:border-amber-400 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                            className="ro-btn-royal rounded px-2 py-1 text-[10px] font-bold disabled:opacity-40 cursor-pointer whitespace-nowrap"
                           >
                             Aliado ({selectedElement})
                           </button>
@@ -600,7 +624,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                                 onUseConsumableSelf(cId);
                                 setOpenMenu(null);
                               }}
-                              className="rounded border border-emerald-400/70 bg-emerald-700/40 px-2.5 py-1 text-[11px] font-bold text-emerald-100 hover:bg-emerald-600/50 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                              className="rounded border border-emerald-400/70 bg-emerald-600/35 px-2.5 py-1 text-[11px] font-bold text-emerald-100 hover:bg-emerald-500/45 disabled:opacity-40 cursor-pointer whitespace-nowrap"
                             >
                               Em Si
                             </button>
@@ -612,7 +636,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                               onSelectAction({ type: 'consumable', item: cId });
                               setOpenMenu(null);
                             }}
-                            className="rounded border border-[#4a3723] bg-[#211a14] px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:border-amber-400 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                            className="ro-btn-royal rounded px-2.5 py-1 text-[11px] font-bold disabled:opacity-40 cursor-pointer whitespace-nowrap"
                           >
                             Aliado
                           </button>
@@ -628,15 +652,31 @@ export const ActionDock: React.FC<ActionDockProps> = ({
       )}
 
       {/* Full-Width Stretched Action Bar (Zero Horizontal Scrollbar) */}
-      <div className="pointer-events-auto w-fit max-w-full rounded-xl border border-[#4a3723] bg-[#14100d]/96 px-3.5 py-2 shadow-2xl">
+      <div className="pointer-events-auto ro-hud-bar w-fit max-w-full rounded-xl px-3.5 py-2">
         <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
-          {/* Left: Compact Active Unit Readout */}
+          {/* Left: Compact Active Unit Readout with Sprite Portrait */}
           <div className="flex items-center gap-2.5 shrink-0 min-w-0">
-            <div className="min-w-0 max-w-[200px]">
+            <UnitAvatarFrame
+              isMonster={activeUnit.isMonster}
+              profession={profId}
+              gender={activeUnit.gender}
+              headSpriteId={activeUnit.headSpriteId}
+              monsterSubclass={activeUnit.monsterSubclass}
+              team={activeUnit.team}
+              size="sm"
+              active
+              isBoss={Boolean(
+                activeUnit.isMonster &&
+                  activeUnit.monsterSubclass &&
+                  MONSTER_SUBCLASSES[activeUnit.monsterSubclass]?.isBoss,
+              )}
+              name={activeUnit.name}
+            />
+            <div className="min-w-0 max-w-[190px]">
               <div className="flex items-center gap-1.5">
                 <span
                   className={`font-display text-xs font-bold truncate ${
-                    activeUnit.team === 'blue' ? 'text-sky-300' : 'text-rose-300'
+                    activeUnit.team === 'blue' ? 'text-sky-200' : 'text-rose-300'
                   }`}
                 >
                   {activeUnit.name.replace(' (Azul)', '').replace(' (Vermelho)', '')}
@@ -647,26 +687,26 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                   </span>
                 )}
                 {!postureAlert && activeUnit.status.preparedReaction && (
-                  <span className="font-mono text-[10px] font-bold text-amber-300 whitespace-nowrap shrink-0">
+                  <span className="font-mono text-[10px] font-bold text-[#f4cc6c] whitespace-nowrap shrink-0">
                     [Preparado]
                   </span>
                 )}
               </div>
-              <div className="text-[10px] text-[#9f917c] truncate">{subtitle}</div>
+              <div className="text-[10px] text-[#9eb6db] truncate">{subtitle}</div>
             </div>
 
             {!collapsed && (
-              <div className="hidden md:flex items-center gap-2 border-l border-[#342619] pl-2.5 font-mono text-[11px] tabular-nums whitespace-nowrap shrink-0">
+              <div className="hidden md:flex items-center gap-2 border-l border-[#2b446e] pl-2.5 font-mono text-[11px] tabular-nums whitespace-nowrap shrink-0">
                 <span className="text-emerald-400 font-bold">
                   PV {activeUnit.hp}/{activeUnit.maxHp}
                 </span>
-                <span className="text-[#5e4730]">·</span>
-                <span className="text-indigo-300 font-bold">
+                <span className="text-[#4a6a9b]">·</span>
+                <span className="text-sky-300 font-bold">
                   PM {activeUnit.pm}/{activeUnit.maxPm}
                 </span>
-                <span className="text-[#5e4730]">·</span>
+                <span className="text-[#4a6a9b]">·</span>
                 <span
-                  className="text-amber-300 font-bold"
+                  className="text-[#f4cc6c] font-bold"
                   title={
                     activeUnit.isMonster
                       ? 'Monstros mantêm 2 PA fixos por turno'
@@ -675,16 +715,16 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                 >
                   PA {activeUnit.pa}/{getUnitEffectivePaEconomy(activeUnit).maxPa}
                   {!activeUnit.isMonster && (
-                    <span className="text-amber-200/75 font-normal">
+                    <span className="text-[#fde6a8]/75 font-normal">
                       {' '}
                       (+{getUnitEffectivePaEconomy(activeUnit).paRegen}/t)
                     </span>
                   )}
                 </span>
-                <span className="text-[#5e4730]">·</span>
-                <span className="text-[#e7ded0]">Mov {availMove}</span>
-                <span className="text-[#5e4730]">·</span>
-                <span className="text-[#b7ab98]">
+                <span className="text-[#4a6a9b]">·</span>
+                <span className="text-[#eef4ff]">Mov {availMove}</span>
+                <span className="text-[#4a6a9b]">·</span>
+                <span className="text-[#a7c0e3]">
                   RD {effectivePhysRd}/{activeUnit.magicRd} · ESQ {activeUnit.baseFlee}
                 </span>
               </div>
@@ -708,8 +748,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                     }}
                     className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
                       selectedAction?.type === 'move'
-                        ? 'border-sky-400 bg-sky-600/25 text-sky-200'
-                        : 'border-[#3d2e20] bg-[#1e1813] text-[#e7ded0] hover:border-sky-500/60'
+                        ? 'border-sky-300 bg-sky-600/35 text-sky-100'
+                        : 'border-[#33507f] bg-[#162745] text-[#e8f0ff] hover:border-sky-400'
                     }`}
                   >
                     <Footprints className="w-3.5 h-3.5 text-sky-300" />
@@ -723,13 +763,13 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                     onClick={() => toggleMenu('maneuvers')}
                     className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 ${
                       openMenu === 'maneuvers' || isManeuverSelected
-                        ? 'border-amber-400 bg-amber-600/25 text-amber-100'
+                        ? 'border-[#f4cc6c] bg-[#243d6b] text-[#fde6a8]'
                         : postureAlert
-                          ? 'border-rose-400/75 bg-rose-950/35 text-rose-200 hover:bg-rose-950/55'
-                          : 'border-[#3d2e20] bg-[#1e1813] text-[#e7ded0] hover:border-amber-500/60'
+                          ? 'border-rose-400/80 bg-[#3a1626] text-rose-200 hover:bg-[#4c1c31]'
+                          : 'border-[#33507f] bg-[#162745] text-[#e8f0ff] hover:border-[#f4cc6c]/70'
                     }`}
                   >
-                    <Swords className="w-3.5 h-3.5 text-amber-300" />
+                    <Swords className="w-3.5 h-3.5 text-[#f4cc6c]" />
                     {isManeuverSelected && activeSkillSelected
                       ? activeSkillSelected.name
                       : 'Manobras'}
@@ -747,11 +787,11 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                     onClick={() => toggleMenu('skills')}
                     className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 ${
                       openMenu === 'skills' || isClassSkillSelected
-                        ? 'border-amber-400 bg-amber-600/25 text-amber-100'
-                        : 'border-[#3d2e20] bg-[#1e1813] text-[#e7ded0] hover:border-amber-500/60'
+                        ? 'border-[#f4cc6c] bg-[#243d6b] text-[#fde6a8]'
+                        : 'border-[#33507f] bg-[#162745] text-[#e8f0ff] hover:border-[#f4cc6c]/70'
                     }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                    <Sparkles className="w-3.5 h-3.5 text-[#f4cc6c]" />
                     {isClassSkillSelected && activeSkillSelected
                       ? activeSkillSelected.name
                       : `Habilidades (${classSkills.length})`}
@@ -770,8 +810,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                       onClick={() => toggleMenu('items')}
                       className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 ${
                         openMenu === 'items' || isConsumableSelected
-                          ? 'border-emerald-400 bg-emerald-600/25 text-emerald-100'
-                          : 'border-[#3d2e20] bg-[#1e1813] text-[#e7ded0] hover:border-emerald-500/60'
+                          ? 'border-emerald-400 bg-emerald-600/30 text-emerald-100'
+                          : 'border-[#33507f] bg-[#162745] text-[#e8f0ff] hover:border-emerald-400/70'
                       }`}
                     >
                       <FlaskConical className="w-3.5 h-3.5 text-emerald-300" />
@@ -803,15 +843,15 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                       setOpenMenu(null);
                       onEndTurn();
                     }}
-                    className="flex items-center gap-1.5 rounded-lg border border-amber-500/65 bg-amber-600 px-3 py-1.5 text-xs font-bold text-[#140e09] hover:bg-amber-500 disabled:opacity-40 transition cursor-pointer whitespace-nowrap shrink-0"
+                    className="ro-btn-gold flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-40 transition cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <SkipForward className="w-3.5 h-3.5" />
                     Encerrar Turno
                   </button>
                 </>
               ) : isCombatPaused ? (
-                <div className="flex items-center gap-2.5 text-xs font-semibold text-amber-200 whitespace-nowrap shrink-0 px-2">
-                  <Pause className="w-4 h-4 shrink-0 text-amber-300" />
+                <div className="flex items-center gap-2.5 text-xs font-semibold text-[#fde6a8] whitespace-nowrap shrink-0 px-2">
+                  <Pause className="w-4 h-4 shrink-0 text-[#f4cc6c]" />
                   <span>
                     Combate pausado ·{' '}
                     {activeUnit.name.replace(' (Azul)', '').replace(' (Vermelho)', '')}
@@ -820,15 +860,15 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                     <button
                       type="button"
                       onClick={onResumeCombat}
-                      className="flex items-center gap-1 rounded-md border border-amber-400/70 bg-amber-500/25 px-2.5 py-1 text-xs font-bold text-amber-100 hover:bg-amber-500/35 transition cursor-pointer whitespace-nowrap shrink-0"
+                      className="ro-btn-gold flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      <Play className="w-3 h-3 text-amber-300" />
+                      <Play className="w-3 h-3" />
                       Retomar
                     </button>
                   )}
                 </div>
               ) : (
-                <div className="flex items-center gap-2 text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0 px-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#f4cc6c] whitespace-nowrap shrink-0 px-2">
                   <Bot className="w-4 h-4 shrink-0" />
                   {isAutoCombat
                     ? autoPersonaName
@@ -841,7 +881,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           )}
 
           {/* Right: Compact Collapse Control (Camera controls moved to dedicated bottom-right box) */}
-          <div className="flex items-center gap-1 border-l border-[#342619] pl-2 shrink-0">
+          <div className="flex items-center gap-1 border-l border-[#2b446e] pl-2 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -850,7 +890,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
               }}
               title={collapsed ? 'Expandir Barra' : 'Recolher Barra'}
               aria-label={collapsed ? 'Expandir Barra de Ações' : 'Recolher Barra de Ações'}
-              className="rounded border border-[#3a2b1d] bg-[#1b1511] p-1.5 text-[#d6cbb8] hover:text-amber-300 transition cursor-pointer"
+              className="rounded border border-[#33507f] bg-[#162745] p-1.5 text-[#cfe0f8] hover:text-[#f4cc6c] transition cursor-pointer"
             >
               {collapsed ? (
                 <ChevronUp className="w-3.5 h-3.5" />

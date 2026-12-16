@@ -39,27 +39,27 @@ export const CombatLogDrawer: React.FC<CombatLogDrawerProps> = ({
   if (!open) return null;
 
   return (
-    <div className="pointer-events-auto fixed top-16 right-3 bottom-28 z-20 w-[340px] max-w-[92vw] flex flex-col rounded-xl border border-[#4a3723] bg-[#14100d]/95 shadow-2xl overflow-hidden">
+    <div className="pointer-events-auto ro-window fixed top-16 right-3 bottom-28 z-20 w-[340px] max-w-[92vw] flex flex-col rounded-xl overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-[#36281b] bg-[#1a1410] px-3.5 py-2.5">
+      <div className="ro-header flex items-center justify-between px-3.5 py-2.5">
         <div className="flex items-center gap-2">
-          <ScrollText className="w-4 h-4 text-amber-400" />
-          <span className="font-display text-xs font-bold uppercase tracking-wider text-[#f7f1e3]">
+          <ScrollText className="w-4 h-4 text-[#f4cc6c]" />
+          <span className="font-display text-xs font-bold uppercase tracking-wider text-[#f8f0dc]">
             Crônica de Combate
           </span>
         </div>
         <button
           onClick={onClose}
           title="Recolher Crônica"
-          className="rounded p-1 text-[#9f917c] hover:bg-[#241c15] hover:text-white cursor-pointer"
+          className="rounded p-1 text-[#b7cde9] hover:bg-white/10 hover:text-white cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Filters */}
-      <div className="flex items-center gap-1 border-b border-[#36281b] bg-[#17120e] px-2.5 py-1.5 text-[11px]">
-        <Filter className="w-3 h-3 text-[#8b7d69] mr-1 shrink-0" />
+      <div className="flex items-center gap-1 border-b border-[#2b446e] bg-[#101d34] px-2.5 py-1.5 text-[11px]">
+        <Filter className="w-3 h-3 text-[#7f9bc7] mr-1 shrink-0" />
         {(
           [
             { id: 'all', label: 'Todos' },
@@ -73,8 +73,8 @@ export const CombatLogDrawer: React.FC<CombatLogDrawerProps> = ({
             onClick={() => setFilter(f.id)}
             className={`rounded px-2 py-0.5 font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
               filter === f.id
-                ? 'bg-amber-600/25 text-amber-300 border border-amber-500/45'
-                : 'text-[#9f917c] hover:text-[#f4efe6]'
+                ? 'bg-[#264273] text-[#f4cc6c] border border-[#f4cc6c]/55'
+                : 'text-[#90abd1] hover:text-[#f4f7ff]'
             }`}
           >
             {f.label}
@@ -85,32 +85,32 @@ export const CombatLogDrawer: React.FC<CombatLogDrawerProps> = ({
       {/* Log Entries */}
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto tactical-scroll p-2.5 space-y-2 text-xs"
+        className="flex-1 overflow-y-auto tactical-scroll p-2.5 space-y-2 text-xs bg-[#0d182b]"
       >
         {filtered.length === 0 ? (
-          <div className="py-8 text-center text-[#8b7d69] text-xs">
+          <div className="py-8 text-center text-[#7f9bc7] text-xs">
             Nenhum registro para este filtro ainda.
           </div>
         ) : (
           filtered.map((entry) => {
             const teamBorder =
               entry.actorTeam === 'blue'
-                ? 'border-sky-600/45'
+                ? 'border-sky-400/50'
                 : entry.actorTeam === 'red'
-                  ? 'border-rose-600/45'
-                  : 'border-[#3a2b1d]';
+                  ? 'border-rose-400/50'
+                  : 'border-[#2b446e]';
             const dodge = entry.dodgeRoll;
 
             return (
               <div
                 key={entry.id}
-                className={`rounded-lg border ${teamBorder} bg-[#1a1410]/90 p-2.5 space-y-1.5`}
+                className={`rounded-lg border ${teamBorder} bg-[#13223b] p-2.5 space-y-1.5`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="font-semibold text-[#f4efe6] leading-snug">
+                  <div className="font-semibold text-[#f4f7ff] leading-snug">
                     {entry.title}
                   </div>
-                  <span className="shrink-0 text-[10px] font-mono text-[#8b7d69] tabular-nums">
+                  <span className="shrink-0 text-[10px] font-mono text-[#8ca6cf] tabular-nums">
                     R{entry.round}
                   </span>
                 </div>

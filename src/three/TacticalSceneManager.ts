@@ -35,6 +35,31 @@ import {
   buildSewerCanalRimMesh,
   buildThematicPropMesh,
 } from './thematicProps';
+import {
+  AnalyzedSpriteSheet,
+  analyzeSpriteSheetUrl,
+  CameraDir8,
+  getCachedAnalyzedSheet,
+  getCachedLoadedImage,
+  resolveDirectionFromAngles,
+  selectSpriteSheetFrame,
+  SpriteAnimState,
+  SpriteFrameBox,
+} from '../game/spriteSheetAnalyzer';
+
+export interface UnitBillboardSpriteSpec {
+  bodyUrl: string | null;
+  bodyMode: 'body' | 'monster';
+  headUrl?: string | null;
+  headAtlasRow?: number;
+  headOffset?: { x: number; y: number; scale: number };
+  headOffsetsByAnim?: Partial<
+    Record<
+      SpriteAnimState,
+      Partial<Record<CameraDir8, { x: number; y: number; scale: number }>>
+    >
+  >;
+}
 
 export interface HighlightState {
   moveTiles: Set<string>;
@@ -230,6 +255,10 @@ export class TacticalSceneManager {
   private hitFlashTimers = new Map<string, { left: number; color: THREE.Color }>();
   private unitReactions = new Map<string, UnitReaction>();
   private attackerLunges = new Map<string, AttackerLunge>();
+  private unitActionAnims = new Map<
+    string,
+    { state: 'attack' | 'skill'; elapsed: number; duration: number }
+  >();
   private dyingUnits = new Map<string, DyingUnitAnim>();
   private moveAnim: MoveAnimState | null = null;
   private currentWeather: WeatherType = 'clear';
@@ -256,6 +285,14 @@ export class TacticalSceneManager {
   private timeScale: 1 | 2 | 4 = 1;
   private combatPaused = false;
   private simElapsed = 0;
+
+  // Toggleable 2.5D Ragnarok-style Billboard Sprite Mode (falls back seamlessly to 3D when missing)
+  private arenaRenderMode: 'billboard_25d' | 'models_3d' = 'billboard_25d';
+  private spriteSmoothing: 'pixelated' | 'smooth' = 'pixelated';
+  private spriteResolver: ((unit: CombatUnit) => UnitBillboardSpriteSpec | null) | null = null;
+  private spriteTextureLoader = new THREE.TextureLoader();
+  private spriteTextureCache = new Map<string, THREE.Texture>();
+  private lastActiveUnitId: string | undefined = undefined;
 
   // Input state
   private keysHeld = new Set<string>();
@@ -1295,6 +1332,7 @@ export class TacticalSceneManager {
         if (tile.isBridge && tile.obstacle === 'floor') {
           const bridge = buildSewerBridgeMesh(this.textures);
           bridge.position.copy(worldPos);
+          bridge.rotation.y = tile.rotation;
           this.obstacleGroup.add(bridge);
           this.obstacleMeshes.set(`${key}_bridge`, bridge);
         }
@@ -1324,7 +1362,18 @@ export class TacticalSceneManager {
         if (tile.obstacle === 'floor' || tile.destroyed) continue;
 
         if (tile.obstacle === 'water_canal') {
-          const canalRim = buildSewerCanalRimMesh(this.textures);
+          const isWaterOrBridge = (nx: number, nz: number): boolean => {
+            if (nx < 0 || nz < 0 || nx >= this.mapWidth || nz >= this.mapHeight) return true;
+            const nt = grid[nz][nx];
+            return nt.obstacle === 'water_canal' || Boolean(nt.isBridge);
+          };
+          const bankSides = {
+            n: !isWaterOrBridge(x, z - 1),
+            s: !isWaterOrBridge(x, z + 1),
+            e: !isWaterOrBridge(x + 1, z),
+            w: !isWaterOrBridge(x - 1, z),
+          };
+          const canalRim = buildSewerCanalRimMesh(this.textures, bankSides);
           canalRim.position.set(worldPos.x, worldPos.y - 0.05, worldPos.z);
           this.obstacleGroup.add(canalRim);
           this.obstacleMeshes.set(key, canalRim);
@@ -1332,13 +1381,45 @@ export class TacticalSceneManager {
         }
 
         if (tile.propVariant) {
-          const prop = buildThematicPropMesh(tile.propVariant, this.textures, biome);
+          const isStructuralWall =
+            tile.propVariant === 'sewer_wall' || tile.propVariant === 'temple_wall';
+          let wallNeighbors: { n: boolean; s: boolean; e: boolean; w: boolean } | undefined;
+          let accentTorch = false;
+          if (isStructuralWall) {
+            const connectsWall = (nx: number, nz: number): boolean => {
+              if (nx < 0 || nz < 0 || nx >= this.mapWidth || nz >= this.mapHeight) return false;
+              const nt = grid[nz][nx];
+              if (nt.destroyed) return false;
+              return (
+                nt.propVariant === 'sewer_wall' ||
+                nt.propVariant === 'temple_wall' ||
+                nt.propVariant === 'sewer_pillar' ||
+                nt.propVariant === 'temple_pillar' ||
+                nt.obstacle === 'wall' ||
+                nt.obstacle === 'pillar'
+              );
+            };
+            wallNeighbors = {
+              n: connectsWall(x, z - 1),
+              s: connectsWall(x, z + 1),
+              e: connectsWall(x + 1, z),
+              w: connectsWall(x - 1, z),
+            };
+            accentTorch = (x * 3 + z * 5) % 5 === 0;
+          }
+          const prop = buildThematicPropMesh(
+            tile.propVariant,
+            this.textures,
+            biome,
+            wallNeighbors,
+            accentTorch,
+          );
           if (tile.propVariant === 'tree_2x2_origin') {
             prop.position.set(worldPos.x + 0.5, worldPos.y, worldPos.z + 0.5);
           } else {
             prop.position.copy(worldPos);
           }
-          prop.rotation.y = tile.rotation;
+          prop.rotation.y = isStructuralWall ? 0 : tile.rotation;
           this.obstacleGroup.add(prop);
           this.obstacleMeshes.set(key, prop);
           continue;
@@ -1456,8 +1537,431 @@ export class TacticalSceneManager {
     }
   }
 
+  public setSpriteConfig(
+    mode: 'billboard_25d' | 'models_3d',
+    smoothing: 'pixelated' | 'smooth',
+    resolver: (unit: CombatUnit) => UnitBillboardSpriteSpec | null,
+  ): void {
+    const smoothingChanged = this.spriteSmoothing !== smoothing;
+    this.arenaRenderMode = mode;
+    this.spriteSmoothing = smoothing;
+    this.spriteResolver = resolver;
+
+    if (smoothingChanged) {
+      for (const tex of this.spriteTextureCache.values()) {
+        tex.magFilter =
+          smoothing === 'pixelated' ? THREE.NearestFilter : THREE.LinearFilter;
+        tex.minFilter =
+          smoothing === 'pixelated'
+            ? THREE.NearestFilter
+            : THREE.LinearMipmapLinearFilter;
+        tex.generateMipmaps = smoothing !== 'pixelated';
+        tex.needsUpdate = true;
+      }
+    }
+
+    if (this.trackedUnits.length > 0) {
+      this.syncUnits(this.trackedUnits, this.lastActiveUnitId);
+    }
+  }
+
+  private getOrLoadSpriteTexture(url: string): THREE.Texture {
+    const cached = this.spriteTextureCache.get(url);
+    if (cached) return cached;
+
+    const tex = this.spriteTextureLoader.load(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.magFilter =
+      this.spriteSmoothing === 'pixelated'
+        ? THREE.NearestFilter
+        : THREE.LinearFilter;
+    tex.minFilter =
+      this.spriteSmoothing === 'pixelated'
+        ? THREE.NearestFilter
+        : THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = this.spriteSmoothing !== 'pixelated';
+    tex.needsUpdate = true;
+    this.spriteTextureCache.set(url, tex);
+    return tex;
+  }
+
+  private applyFrameToBillboardMesh(
+    mesh: THREE.Mesh,
+    frame: SpriteFrameBox,
+    flipX: boolean,
+    width: number,
+    height: number,
+  ): void {
+    const uLeft = flipX ? frame.u1 : frame.u0;
+    const uRight = flipX ? frame.u0 : frame.u1;
+    const uvAttr = mesh.geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    if (uvAttr) {
+      uvAttr.setXY(0, uLeft, frame.vTop);
+      uvAttr.setXY(1, uRight, frame.vTop);
+      uvAttr.setXY(2, uLeft, frame.vBottom);
+      uvAttr.setXY(3, uRight, frame.vBottom);
+      uvAttr.needsUpdate = true;
+    }
+    mesh.scale.set(Math.max(0.05, width), Math.max(0.05, height), 1);
+  }
+
+  private updateBillboardTokenVisual(
+    token: THREE.Group,
+    state: SpriteAnimState,
+    animTime: number,
+    progress01?: number,
+    breathPhase = 0,
+  ): void {
+    const billboardPivot = token.userData.billboardPivot as THREE.Object3D | null | undefined;
+    if (!billboardPivot) return;
+
+    // Keep 2.5D Ragnarok billboard facing the isometric camera regardless of unit facing or Q/E rotation
+    billboardPivot.rotation.y = this.camYaw - token.rotation.y;
+
+    const bodySheet = token.userData.bodySheet as AnalyzedSpriteSheet | undefined;
+    const bodyMesh = token.userData.billboardMesh as THREE.Mesh | null | undefined;
+    if (!bodySheet || !bodyMesh) return;
+
+    bodyMesh.visible = true;
+    const dir = resolveDirectionFromAngles(token.rotation.y, this.camYaw);
+    const { frame, flipX } = selectSpriteSheetFrame(bodySheet, state, dir, animTime, progress01);
+
+    const baseH = (token.userData.baseBillboardHeight as number | undefined) ?? 1.38;
+    const scaleRatio = Math.max(
+      0.32,
+      Math.min(1.48, frame.h / Math.max(1, bodySheet.baseHeightPx)),
+    );
+    const worldH = baseH * scaleRatio;
+    const worldW = worldH * Math.max(0.25, Math.min(2.4, frame.aspect));
+
+    const bodyBottomY = frame.isFallenPose ? -0.11 : -0.06;
+    const footNorm = flipX ? 1 - frame.footXNorm : frame.footXNorm;
+    // Reduce walk lateral foot-sway displacement by 30% for a steadier, centered stride
+    const lateralDamp = state === 'walk' ? 0.7 : 1;
+    const bodyPosX = (0.5 - footNorm) * worldW * lateralDamp;
+    const bodyPosY = bodyBottomY + worldH * 0.5;
+
+    this.applyFrameToBillboardMesh(bodyMesh, frame, flipX, worldW, worldH);
+    bodyMesh.position.set(bodyPosX, bodyPosY, 0);
+
+    // Subtle idle breathing ONLY when standing still (zero squash during walk/attack/hit/dead)
+    if (state === 'idle') {
+      const breath = Math.sin(animTime * 2.4 + breathPhase);
+      billboardPivot.position.y = Math.max(0, breath) * 0.02;
+      billboardPivot.scale.y = 1 + breath * 0.012;
+    } else {
+      billboardPivot.position.y = 0;
+      billboardPivot.scale.y = 1;
+    }
+
+    // Layered Head / Hair mesh anchored onto the body's collar/neck point
+    const headMesh = token.userData.billboardHeadMesh as THREE.Mesh | null | undefined;
+    const headSheet = token.userData.headSheet as AnalyzedSpriteSheet | undefined;
+    if (headMesh && headSheet) {
+      const hasFallenHeadFrame =
+        headSheet.deadFront[0] !== undefined &&
+        headSheet.deadFront[0] !== headSheet.previewFrame;
+      if (frame.isFallenPose && !hasFallenHeadFrame) {
+        headMesh.visible = false;
+      } else {
+        headMesh.visible = true;
+        const offsetsByAnim = token.userData.headOffsetsByAnim as
+          | Partial<
+              Record<
+                SpriteAnimState,
+                Partial<Record<CameraDir8, { x: number; y: number; scale: number }>>
+              >
+            >
+          | undefined;
+        const fallbackOffset =
+          (token.userData.headOffset as { x: number; y: number; scale: number } | undefined) ?? {
+            x: 0,
+            y: 0,
+            scale: 1,
+          };
+        const headOffset =
+          offsetsByAnim?.[state]?.[dir.dir8] ??
+          offsetsByAnim?.idle?.[dir.dir8] ??
+          fallbackOffset;
+        const headSel = selectSpriteSheetFrame(headSheet, state, dir, animTime, progress01);
+
+        // Preserve exact Ragnarok pixel-to-pixel scale when head & body share pixel density
+        // (and normalize 2x head atlases cleanly onto 1x native RO body sheets like Archer)
+        const headBaseH = Math.max(1, headSheet.baseHeightPx || headSel.frame.h);
+        const bodyBaseH = Math.max(1, bodySheet.baseHeightPx);
+        const rawRatio = headBaseH / bodyBaseH;
+        const is2xHeadOnSmallerBody =
+          bodyBaseH <= 142 && headBaseH >= 52 && rawRatio > 0.46;
+        const isMatchedPixelDensity =
+          !is2xHeadOnSmallerBody && rawRatio >= 0.25 && rawRatio <= 0.76;
+        const pxToWorld = baseH / bodyBaseH;
+        const headScale = isMatchedPixelDensity
+          ? pxToWorld * headOffset.scale
+          : is2xHeadOnSmallerBody
+            ? (baseH / 166) * headOffset.scale
+            : (baseH * 0.44 * headOffset.scale) / headBaseH;
+        const rawHeadH = headSel.frame.h * headScale;
+        const headH = Math.max(baseH * 0.22, Math.min(baseH * 1.05, rawHeadH));
+        const headW = headH * Math.max(0.35, Math.min(2.0, headSel.frame.aspect));
+
+        const neckNormX = flipX ? 1 - frame.neckXNorm : frame.neckXNorm;
+        const neckLocalX = bodyPosX + (neckNormX - 0.5) * worldW;
+        const neckLocalY = bodyBottomY + frame.neckYFromBottomNorm * worldH;
+
+        // Anchor relative to the skull top with 1:1 standing-height screen-space parity with Studio
+        const skullH = Math.min(headH, baseH * 0.44 * headOffset.scale);
+        const headTopY = neckLocalY + skullH * 0.8 + headOffset.y * baseH;
+        const headPosY = frame.isFallenPose
+          ? bodyBottomY + worldH * 0.62 + headOffset.y * baseH
+          : headTopY - headH * 0.5;
+        const headPosX = neckLocalX + headOffset.x * baseH;
+
+        this.applyFrameToBillboardMesh(headMesh, headSel.frame, headSel.flipX, headW, headH);
+        headMesh.position.set(headPosX, headPosY, 0.018);
+      }
+    }
+  }
+
+  private buildBillboardUnitToken(
+    unit: CombatUnit,
+    spec: UnitBillboardSpriteSpec,
+  ): THREE.Group {
+    const root = new THREE.Group();
+    const spriteUrl = spec.bodyUrl!;
+
+    const fpScale = unit.footprintSize === 3 ? 2.35 : unit.footprintSize === 2 ? 1.72 : 1;
+
+    // Soft dark ground contact shadow (classic Ragnarok oval shadow beneath sprite)
+    const shadowGeo = new THREE.CircleGeometry(0.42 * fpScale, 28);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x050811,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+    });
+    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.025;
+    root.add(shadow);
+
+    // Crisp faction ring on the tile floor
+    const ringColor = unit.isBoss
+      ? 0xf59e0b
+      : unit.team === 'blue'
+        ? 0x38bdf8
+        : 0xf43f5e;
+    const ringGeo = new THREE.RingGeometry(0.37 * fpScale, 0.43 * fpScale, 32);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: ringColor,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.035;
+    root.add(ring);
+
+    // Figure container (participates in lunges, hit shake, stealth translucency & death fade)
+    const figureGroup = new THREE.Group();
+    figureGroup.name = 'token_figure';
+    figureGroup.position.y = 0.14;
+
+    const billboardPivot = new THREE.Group();
+    billboardPivot.name = 'billboard_pivot';
+
+    const computeBillboardBaseH = (sheet?: AnalyzedSpriteSheet | null): number => {
+      if (unit.footprintSize === 3) return 2.15;
+      if (unit.footprintSize === 2) {
+        // Wide 2x2 winged/round bosses like Angeling fill their 2x2 footprint majestically
+        const aspect = sheet?.previewFrame.aspect ?? 1;
+        return aspect >= 1.35 ? 1.44 : 1.72;
+      }
+      if (unit.isBoss) return 1.56;
+      if (spec.bodyMode === 'monster' && sheet && sheet.baseHeightPx > 0 && sheet.baseHeightPx <= 58) {
+        return Math.max(0.68, Math.min(1.28, (sheet.baseHeightPx / 70) * 1.38));
+      }
+      return 1.38;
+    };
+
+    const isCompositedVariant = spriteUrl.includes('#');
+    const cachedLoadedImg = isCompositedVariant ? getCachedLoadedImage(spriteUrl) : null;
+    const makeTextureFromImage = (img: HTMLImageElement): THREE.Texture => {
+      const existing = this.spriteTextureCache.get(spriteUrl);
+      if (existing && existing.image === img) return existing;
+      const tex = new THREE.Texture(img);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.magFilter =
+        this.spriteSmoothing === 'pixelated' ? THREE.NearestFilter : THREE.LinearFilter;
+      tex.minFilter =
+        this.spriteSmoothing === 'pixelated'
+          ? THREE.NearestFilter
+          : THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = this.spriteSmoothing !== 'pixelated';
+      tex.needsUpdate = true;
+      this.spriteTextureCache.set(spriteUrl, tex);
+      return tex;
+    };
+
+    const baseHeight = computeBillboardBaseH(
+      getCachedAnalyzedSheet(spriteUrl, spec.bodyMode),
+    );
+    root.userData.baseBillboardHeight = baseHeight;
+    root.userData.headOffset = spec.headOffset ?? { x: 0, y: 0, scale: 1 };
+    root.userData.headOffsetsByAnim = spec.headOffsetsByAnim ?? {};
+
+    const bodyPlaneGeo = new THREE.PlaneGeometry(1, 1);
+    const bodyTex = isCompositedVariant
+      ? cachedLoadedImg
+        ? makeTextureFromImage(cachedLoadedImg)
+        : null
+      : this.getOrLoadSpriteTexture(spriteUrl);
+
+    // MeshStandardMaterial with emissiveMap keeps vibrant RO colors AND natively supports hit-flash emissive tint!
+    const bodyMat = new THREE.MeshStandardMaterial({
+      map: bodyTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: bodyTex,
+      emissiveIntensity: 0.54,
+      roughness: 0.88,
+      metalness: 0.0,
+      transparent: true,
+      alphaTest: 0.22,
+      side: THREE.DoubleSide,
+    });
+
+    const spriteMesh = new THREE.Mesh(bodyPlaneGeo, bodyMat);
+    spriteMesh.name = 'billboard_sprite_mesh';
+    spriteMesh.position.y = baseHeight * 0.5 - 0.06;
+
+    // Slice sprite sheet once (cached globally across all instances of the same URL)
+    const cachedBodySheet = getCachedAnalyzedSheet(spriteUrl, spec.bodyMode);
+    if (cachedBodySheet && bodyTex) {
+      root.userData.bodySheet = cachedBodySheet;
+      const f = cachedBodySheet.previewFrame;
+      const worldH = baseHeight * Math.max(0.35, Math.min(1.45, f.h / Math.max(1, cachedBodySheet.baseHeightPx)));
+      this.applyFrameToBillboardMesh(spriteMesh, f, false, worldH * f.aspect, worldH);
+      spriteMesh.visible = true;
+    } else {
+      // Hide for ~10ms until alpha-island auto-slicer (or Angeling wing compositor) finishes
+      spriteMesh.visible = false;
+      void analyzeSpriteSheetUrl(spriteUrl, spec.bodyMode).then((sheet) => {
+        if (!sheet) return;
+        if (isCompositedVariant) {
+          const compImg = getCachedLoadedImage(spriteUrl);
+          if (compImg) {
+            const compTex = makeTextureFromImage(compImg);
+            bodyMat.map = compTex;
+            bodyMat.emissiveMap = compTex;
+            bodyMat.needsUpdate = true;
+          }
+        }
+        const resolvedBaseH = computeBillboardBaseH(sheet);
+        root.userData.baseBillboardHeight = resolvedBaseH;
+        root.userData.bodySheet = sheet;
+        const f = sheet.previewFrame;
+        const worldH = resolvedBaseH * Math.max(0.35, Math.min(1.45, f.h / Math.max(1, sheet.baseHeightPx)));
+        this.applyFrameToBillboardMesh(spriteMesh, f, false, worldH * f.aspect, worldH);
+        spriteMesh.visible = true;
+      });
+    }
+
+    billboardPivot.add(spriteMesh);
+
+    // Optional layered Head / Hair billboard mesh for heroes
+    if (spec.headUrl && spec.bodyMode === 'body') {
+      const headPlaneGeo = new THREE.PlaneGeometry(1, 1);
+      const headTex = this.getOrLoadSpriteTexture(spec.headUrl);
+      const headMat = new THREE.MeshStandardMaterial({
+        map: headTex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveMap: headTex,
+        emissiveIntensity: 0.54,
+        roughness: 0.88,
+        metalness: 0.0,
+        transparent: true,
+        alphaTest: 0.22,
+        side: THREE.DoubleSide,
+      });
+      const headMesh = new THREE.Mesh(headPlaneGeo, headMat);
+      headMesh.name = 'billboard_head_mesh';
+      headMesh.position.set(0, baseHeight * 0.85, 0.018);
+
+      const cachedHeadSheet = getCachedAnalyzedSheet(
+        spec.headUrl,
+        'head',
+        spec.headAtlasRow,
+      );
+      if (cachedHeadSheet) {
+        root.userData.headSheet = cachedHeadSheet;
+        const hf = cachedHeadSheet.previewFrame;
+        const hScale = baseHeight * 0.42 * (spec.headOffset?.scale ?? 1);
+        this.applyFrameToBillboardMesh(headMesh, hf, false, hScale * hf.aspect, hScale);
+        headMesh.visible = true;
+      } else {
+        headMesh.visible = false;
+        void analyzeSpriteSheetUrl(spec.headUrl, 'head', spec.headAtlasRow).then(
+          (sheet) => {
+            if (!sheet) return;
+            root.userData.headSheet = sheet;
+            const hf = sheet.previewFrame;
+            const hScale = baseHeight * 0.42 * (spec.headOffset?.scale ?? 1);
+            this.applyFrameToBillboardMesh(headMesh, hf, false, hScale * hf.aspect, hScale);
+            headMesh.visible = true;
+          },
+        );
+      }
+
+      billboardPivot.add(headMesh);
+    }
+
+    figureGroup.add(billboardPivot);
+    root.add(figureGroup);
+
+    // Status visual indicators matching 3D token node names
+    const bulwarkGeo = new THREE.TorusGeometry(0.46, 0.032, 8, 28);
+    const bulwarkMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const bulwarkNode = new THREE.Mesh(bulwarkGeo, bulwarkMat);
+    bulwarkNode.name = 'status_bulwark';
+    bulwarkNode.rotation.x = Math.PI / 2;
+    bulwarkNode.position.y = 0.34;
+    bulwarkNode.visible = false;
+    root.add(bulwarkNode);
+
+    const blessedGeo = new THREE.TorusGeometry(0.32, 0.024, 8, 24);
+    const blessedMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.86,
+    });
+    const blessedNode = new THREE.Mesh(blessedGeo, blessedMat);
+    blessedNode.name = 'status_blessed';
+    blessedNode.rotation.x = Math.PI / 2;
+    blessedNode.position.y = baseHeight + 0.14;
+    blessedNode.visible = false;
+    root.add(blessedNode);
+
+    const markedGeo = new THREE.OctahedronGeometry(0.11, 0);
+    const markedMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+    const markedNode = new THREE.Mesh(markedGeo, markedMat);
+    markedNode.name = 'status_marked';
+    markedNode.position.y = baseHeight + 0.28;
+    markedNode.visible = false;
+    root.add(markedNode);
+
+    return root;
+  }
+
   public syncUnits(units: CombatUnit[], activeUnitId?: string): void {
     this.trackedUnits = units;
+    this.lastActiveUnitId = activeUnitId;
     const aliveIds = new Set(units.filter((u) => u.alive).map((u) => u.id));
     const unitById = new Map(units.map((u) => [u.id, u]));
 
@@ -1485,6 +1989,7 @@ export class TacticalSceneManager {
         this.unitMeshes.delete(id);
         this.unitReactions.delete(id);
         this.attackerLunges.delete(id);
+        this.unitActionAnims.delete(id);
         this.hitFlashTimers.delete(id);
 
         const record = unitById.get(id);
@@ -1493,6 +1998,10 @@ export class TacticalSceneManager {
           for (const nodeName of ['status_bulwark', 'status_blessed', 'status_marked']) {
             const node = mesh.getObjectByName(nodeName);
             if (node) node.visible = false;
+          }
+          // Immediately snap 2.5D billboard sprite to its authentic RO fallen/dead pose
+          if (mesh.userData.billboardPivot) {
+            this.updateBillboardTokenVisual(mesh, 'dead', 0, 1, 0);
           }
           const materials: Array<{ mat: THREE.Material; baseOpacity: number }> = [];
           mesh.traverse((obj) => {
@@ -1528,7 +2037,15 @@ export class TacticalSceneManager {
       const unitScale = Math.max(u.visualScale ?? 1, baseFpScale);
       const activeTempImbue =
         (u.status.tempImbueTurns ?? 0) > 0 ? u.status.tempImbueElement : undefined;
-      const meshSig = `${u.unitClass}_${u.team}_${u.profession ?? ''}_${u.loadout.mainHand}_${u.loadout.offHand}_${u.loadout.armor}_${u.loadout.helmet ?? 'none'}_${u.loadout.mainHandRefine ?? 0}_${u.loadout.armorRefine ?? 0}_${u.loadout.mainHandRarity ?? 'common'}_${u.loadout.armorRarity ?? 'common'}_${u.loadout.imbuedElement ?? ''}_${activeTempImbue ?? ''}_${u.monsterSubclass ?? ''}_${unitScale}_${fpSize}`;
+      const resolvedSpec =
+        this.arenaRenderMode === 'billboard_25d' && this.spriteResolver
+          ? this.spriteResolver(u)
+          : null;
+      const hasBillboard = Boolean(resolvedSpec && resolvedSpec.bodyUrl);
+      const renderTag = hasBillboard
+        ? `25d|${this.spriteSmoothing}|${resolvedSpec!.bodyMode}|${resolvedSpec!.bodyUrl}|${resolvedSpec!.headUrl ?? ''}|r${resolvedSpec!.headAtlasRow ?? ''}`
+        : '3d';
+      const meshSig = `${renderTag}_${u.unitClass}_${u.team}_${u.profession ?? ''}_${u.gender ?? 'male'}_${u.headSpriteId ?? ''}_${u.loadout.mainHand}_${u.loadout.offHand}_${u.loadout.armor}_${u.loadout.helmet ?? 'none'}_${u.loadout.mainHandRefine ?? 0}_${u.loadout.armorRefine ?? 0}_${u.loadout.mainHandRarity ?? 'common'}_${u.loadout.armorRarity ?? 'common'}_${u.loadout.imbuedElement ?? ''}_${activeTempImbue ?? ''}_${u.monsterSubclass ?? ''}_${unitScale}_${fpSize}`;
       let token = this.unitMeshes.get(u.id);
       if (token && token.userData.meshSig !== meshSig) {
         this.unitsGroup.remove(token);
@@ -1536,16 +2053,22 @@ export class TacticalSceneManager {
         this.unitMeshes.delete(u.id);
         token = undefined;
       }
+      if (token && hasBillboard && resolvedSpec) {
+        token.userData.headOffset = resolvedSpec.headOffset ?? { x: 0, y: 0, scale: 1 };
+        token.userData.headOffsetsByAnim = resolvedSpec.headOffsetsByAnim ?? {};
+      }
       if (!token) {
-        token = buildUnitTokenMesh(
-          u.unitClass,
-          u.team,
-          this.textures,
-          u.monsterSubclass,
-          u.profession,
-          u.loadout,
-          activeTempImbue,
-        );
+        token = hasBillboard
+          ? this.buildBillboardUnitToken(u, resolvedSpec!)
+          : buildUnitTokenMesh(
+              u.unitClass,
+              u.team,
+              this.textures,
+              u.monsterSubclass,
+              u.profession,
+              u.loadout,
+              activeTempImbue,
+            );
         token.userData.meshSig = meshSig;
         if (unitScale !== 1) {
           token.scale.setScalar(unitScale);
@@ -1559,6 +2082,9 @@ export class TacticalSceneManager {
           phaseSeed = (phaseSeed * 31 + u.id.charCodeAt(i)) % 628;
         }
         token.userData.idlePhase = phaseSeed / 100;
+        token.userData.billboardPivot = token.getObjectByName('billboard_pivot') ?? null;
+        token.userData.billboardMesh = token.getObjectByName('billboard_sprite_mesh') ?? null;
+        token.userData.billboardHeadMesh = token.getObjectByName('billboard_head_mesh') ?? null;
         token.userData.animUpperBody = token.getObjectByName('token_upper_body') ?? null;
         token.userData.animCape = token.getObjectByName('token_cape') ?? null;
         token.userData.animRightArm = token.getObjectByName('token_right_arm') ?? null;
@@ -2357,7 +2883,26 @@ export class TacticalSceneManager {
     for (const ev of events) {
       const toWorld = this.gridToWorld(ev.to.x, ev.to.z, new THREE.Vector3());
 
+      const resolveEventCasterId = (): string | undefined => {
+        if (ev.attackerUnitId) return ev.attackerUnitId;
+        if (ev.from) {
+          const match = this.trackedUnits.find(
+            (u) => u.alive && u.x === ev.from!.x && u.z === ev.from!.z,
+          );
+          if (match) return match.id;
+        }
+        return undefined;
+      };
+
       if (ev.type === 'projectile' && ev.from) {
+        const casterId = resolveEventCasterId();
+        if (casterId) {
+          this.unitActionAnims.set(casterId, {
+            state: ev.style === 'radiant' ? 'skill' : 'attack',
+            elapsed: 0,
+            duration: 0.65,
+          });
+        }
         const fromWorld = this.gridToWorld(ev.from.x, ev.from.z, new THREE.Vector3());
         fromWorld.y = 0.56;
         toWorld.y = 0.44;
@@ -2414,6 +2959,14 @@ export class TacticalSceneManager {
           style: projStyle,
         });
       } else if (ev.type === 'slash') {
+        const slashCasterId = resolveEventCasterId();
+        if (slashCasterId) {
+          this.unitActionAnims.set(slashCasterId, {
+            state: 'attack',
+            elapsed: 0,
+            duration: 0.72,
+          });
+        }
         // Attacker short forward lunge (+30% speed)
         if (ev.attackerUnitId && ev.from) {
           const dx = ev.to.x - ev.from.x;
@@ -2530,6 +3083,14 @@ export class TacticalSceneManager {
           }
         }
       } else if (ev.type === 'heal_ring' || ev.type === 'buff_ring') {
+        const buffCasterId = resolveEventCasterId();
+        if (buffCasterId) {
+          this.unitActionAnims.set(buffCasterId, {
+            state: 'skill',
+            elapsed: 0,
+            duration: 0.7,
+          });
+        }
         const ringGeo = new THREE.RingGeometry(0.28, 0.42, 24);
         ringGeo.rotateX(-Math.PI / 2);
         const mat = new THREE.MeshBasicMaterial({
@@ -2544,6 +3105,14 @@ export class TacticalSceneManager {
         this.vfxGroup.add(mesh);
         this.rings.push({ mesh, elapsed: 0, duration: 1.85, maxScale: 1.85 }); // +30% speed
       } else if (ev.type === 'explosion') {
+        const expCasterId = resolveEventCasterId();
+        if (expCasterId) {
+          this.unitActionAnims.set(expCasterId, {
+            state: 'skill',
+            elapsed: 0,
+            duration: 0.7,
+          });
+        }
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
         const ringGeo = new THREE.RingGeometry(0.3, 0.65, 28);
         ringGeo.rotateX(-Math.PI / 2);
@@ -2753,10 +3322,16 @@ export class TacticalSceneManager {
           const t = this.moveAnim.segProgress;
           token.position.lerpVectors(p0, p1, t);
           const groundY = THREE.MathUtils.lerp(p0.y, p1.y, t);
-          token.position.y = groundY + Math.sin(t * Math.PI) * 0.22;
+          const is25DBillboard = Boolean(token.userData.billboardPivot);
+          // Smooth classic Ragnarok stride for 2.5D animated sprites vs playful hop for 3D figurines
+          token.position.y = groundY + Math.sin(t * Math.PI) * (is25DBillboard ? 0.04 : 0.22);
           const desiredAngle = Math.atan2(p1.x - p0.x, p1.z - p0.z);
           token.rotation.y = desiredAngle;
           token.userData.targetFacing = desiredAngle;
+          if (is25DBillboard) {
+            const walkPhase = (token.userData.idlePhase as number | undefined) ?? 0;
+            this.updateBillboardTokenVisual(token, 'walk', elapsed + walkPhase, undefined, walkPhase);
+          }
           const fpMarkerWalk = this.unitFootprintMarkers.get(this.moveAnim.unitId);
           if (fpMarkerWalk) fpMarkerWalk.position.set(token.position.x, groundY, token.position.z);
           if (this.cameraFollowLocked && !this.setupOrbit) {
@@ -2801,11 +3376,14 @@ export class TacticalSceneManager {
       }
     }
 
-    // 2b. Death fade-out animations (1s fade-out)
+    // 2b. Death fade-out animations (1s fade-out + authentic RO fallen pose for 2.5D billboards)
     for (const [id, dying] of this.dyingUnits.entries()) {
       dying.elapsed += dt;
       const t = Math.min(1, dying.elapsed / dying.duration);
       const alphaFactor = 1 - t;
+      if (dying.mesh.userData.billboardPivot) {
+        this.updateBillboardTokenVisual(dying.mesh, 'dead', elapsed, 1, 0);
+      }
       for (const entry of dying.materials) {
         entry.mat.opacity = entry.baseOpacity * alphaFactor;
       }
@@ -2918,8 +3496,33 @@ export class TacticalSceneManager {
         fig.rotation.x = figTiltX;
       }
 
-      // Subtle zero-GC idle life micro-animations (unique per-unit phase offset)
+      // Advance 2.5D combat action clip (Attack / Skill)
+      const actionAnim = this.unitActionAnims.get(id);
+      if (actionAnim) {
+        actionAnim.elapsed += dt;
+        if (actionAnim.elapsed >= actionAnim.duration) {
+          this.unitActionAnims.delete(id);
+        }
+      }
+
+      // Subtle zero-GC idle life micro-animations + 8-direction 2.5D RO sprite-sheet playback
       const phase = (token.userData.idlePhase as number | undefined) ?? 0;
+      const billboardPivot = token.userData.billboardPivot as THREE.Object3D | null | undefined;
+      if (billboardPivot) {
+        let animState: SpriteAnimState = 'idle';
+        let animProgress: number | undefined = undefined;
+        if (flashInfo) {
+          animState = 'hit';
+          animProgress = Math.max(0, Math.min(1, 1 - flashInfo.left / 0.77));
+        } else if (actionAnim && actionAnim.elapsed < actionAnim.duration) {
+          animState = actionAnim.state;
+          animProgress = Math.max(0, Math.min(1, actionAnim.elapsed / actionAnim.duration));
+        } else if (lunge && lunge.elapsed < lunge.duration) {
+          animState = 'attack';
+          animProgress = Math.max(0, Math.min(1, lunge.elapsed / lunge.duration));
+        }
+        this.updateBillboardTokenVisual(token, animState, elapsed + phase, animProgress, phase);
+      }
       const upperBody = token.userData.animUpperBody as THREE.Object3D | null | undefined;
       if (upperBody) {
         const breath = Math.sin(elapsed * 2.1 + phase);
@@ -3333,6 +3936,7 @@ export class TacticalSceneManager {
     this.weatherFlakeGeo.dispose();
     this.weatherStreakGeo.dispose();
     this.dyingUnits.clear();
+    this.unitActionAnims.clear();
     this.unitFootprintMarkers.clear();
     if (this.tileGeo) {
       this.tileGeo.dispose();
@@ -3340,6 +3944,8 @@ export class TacticalSceneManager {
     }
     this.tileMaterials.forEach((m) => m.dispose());
     this.tileMaterials.clear();
+    this.spriteTextureCache.forEach((tex) => tex.dispose());
+    this.spriteTextureCache.clear();
     this.textures.dispose();
     this.envRenderTarget.dispose();
     this.renderer.dispose();

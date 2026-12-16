@@ -22,6 +22,12 @@ import {
   TileData,
 } from '../game/types';
 import { AutoPersonaDropdown } from './AutoPersonaDropdown';
+import {
+  EquipmentSlotTile,
+  SpriteImage,
+  UnitAvatarFrame,
+} from './SpriteVisuals';
+import { getStatusSpriteKey } from '../game/spriteCatalog';
 
 interface TacticalTooltipProps {
   hoveredTile?: TileData;
@@ -33,7 +39,12 @@ interface TacticalTooltipProps {
   skillPreview?: SkillPreview;
   biome?: ArenaBiome;
   unitAutoPersonas?: Record<string, AiPersonaId>;
-  onSelectUnitAutoPersona?: (unitId: string, personaId: AiPersonaId) => void;
+  unitAutoPersonaTargets?: Record<string, string>;
+  onSelectUnitAutoPersona?: (
+    unitId: string,
+    personaId: AiPersonaId,
+    targetAllyId?: string | null,
+  ) => void;
   onDisableUnitAuto?: (unitId: string) => void;
   onAiMenuOpenChange?: (open: boolean) => void;
 }
@@ -62,6 +73,47 @@ const OBSTACLE_LABELS: Record<TileData['obstacle'], { name: string; info: string
     name: 'Fosso de Espinhos',
     info: 'Terreno intransponível no solo · Empurrões causam +28 Dano e Sangramento',
   },
+  water_canal: {
+    name: 'Canal de Água Suja',
+    info: 'Intransponível a pé (use as pontes) · Voadores e anfíbios atravessam · Não bloqueia Linha de Visão',
+  },
+};
+
+const PROP_VARIANT_LABELS: Record<NonNullable<TileData['propVariant']>, string> = {
+  bush: 'Arbusto / Moita Densa',
+  fence: 'Cerca de Madeira Rústica',
+  stump: 'Toco de Árvore',
+  rock_low: 'Pedra Baixa',
+  tree_thick: 'Árvore Grossa',
+  tree_2x2_origin: 'Árvore Antiga (2×2)',
+  tree_2x2_part: 'Árvore Antiga (2×2)',
+  fallen_log: 'Tronco Caído',
+  sewer_pillar: 'Pilar de Tijolo Úmido',
+  sewer_wall: 'Parede de Alvenaria do Esgoto',
+  rotten_crate: 'Caixote de Suprimentos',
+  rusted_barrel: 'Barril Enferrujado',
+  iron_grate: 'Grade / Ralo de Ferro',
+  broken_marble_pillar: 'Pilar de Mármore Quebrado',
+  brazier_holy: 'Braseiro Sagrado',
+  brazier_dark: 'Braseiro Profano',
+  brazier_blue: 'Braseiro Espiritual Azul',
+  brazier_red: 'Braseiro Carmesim',
+  low_statue: 'Estátua / Mureta Baixa',
+  bamboo: 'Agrupamento de Bambus',
+  pine_tree: 'Pinheiro Oriental',
+  stone_lantern: 'Lanterna de Pedra (Toro)',
+  wood_marker: 'Marco de Madeira',
+  moss_wall: 'Mureta de Pedra com Musgo',
+  fern_bush: 'Samambaia Densa',
+  stalagmite: 'Estalagmite',
+  temple_pillar: 'Pilar do Templo',
+  temple_wall: 'Parede de Pedra do Templo',
+  sarcophagus: 'Sarcófago Antigo',
+  ceramic_urn: 'Urna de Cerâmica',
+  broken_minecart: 'Vagonete Quebrado',
+  cobweb_fence: 'Cerca com Teias',
+  wood_barricade: 'Barricada de Madeira',
+  rescue_cage: 'Jaula de Cativeiro',
 };
 
 function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
@@ -463,11 +515,16 @@ function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
     });
   }
   if ((s.blockRdTurns ?? 0) > 0 && (s.blockRdBonus ?? 0) > 0) {
+    const physOnly = Boolean(s.blockPhysicalOnly);
     items.push({
       id: 'block_rd',
-      label: `Bloqueio (+${s.blockRdBonus} RD · ${s.blockRdTurns}t)`,
+      label: physOnly
+        ? `Bloqueio (+${s.blockRdBonus} RD Fís · ${s.blockRdTurns}t)`
+        : `Bloqueio (+${s.blockRdBonus} RD · ${s.blockRdTurns}t)`,
       badgeClass: 'bg-slate-400/20 text-slate-200 border-slate-400/40',
-      description: `Postura de Bloqueio: concede +${s.blockRdBonus} RD Física e Mágica por ${s.blockRdTurns}t.`,
+      description: physOnly
+        ? `Postura de Bloqueio: concede +${s.blockRdBonus} RD Física por ${s.blockRdTurns}t (não afeta RD Mágica).`
+        : `Postura de Bloqueio: concede +${s.blockRdBonus} RD Física e Mágica por ${s.blockRdTurns}t.`,
     });
   }
   if ((s.meleeReflectTurns ?? 0) > 0 && (s.meleeReflectPct ?? 0) > 0) {
@@ -628,6 +685,7 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
   skillPreview,
   biome,
   unitAutoPersonas = {},
+  unitAutoPersonaTargets = {},
   onSelectUnitAutoPersona,
   onDisableUnitAuto,
   onAiMenuOpenChange,
@@ -675,6 +733,23 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
   const displayPersonaId =
     displayUnit && canConfigureDisplayAi ? unitAutoPersonas[displayUnit.id] : undefined;
   const displayPersona = displayPersonaId ? AI_PERSONAS[displayPersonaId] : undefined;
+  const displayTargetAllyId =
+    displayUnit && canConfigureDisplayAi
+      ? (unitAutoPersonaTargets[displayUnit.id] ?? null)
+      : null;
+  const displayAllyCandidates = displayUnit
+    ? allUnits
+        .filter((u) => u.team === 'blue' && !u.isEscortNpc && u.id !== displayUnit.id)
+        .map((u) => ({
+          id: u.id,
+          name: u.name.replace(' (Azul)', '').replace(' (Vermelho)', ''),
+          professionName: PROFESSION_DEFINITIONS[resolveProfessionId(u.profession)].name,
+          isDefeated: !u.alive,
+        }))
+    : [];
+  const displayTargetAlly = displayTargetAllyId
+    ? displayAllyCandidates.find((a) => a.id === displayTargetAllyId)
+    : undefined;
   const displayCleanName = displayUnit
     ? displayUnit.name.replace(' (Azul)', '').replace(' (Vermelho)', '')
     : '';
@@ -690,14 +765,14 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
       onMouseLeave={() => setIsPanelHovered(false)}
       className={`${
         activePinned ? 'pointer-events-auto' : 'pointer-events-none'
-      } fixed top-16 left-3 z-20 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-[#4a3723] bg-[#14100d]/95 p-3 shadow-2xl space-y-2 text-xs`}
+      } ro-window fixed top-16 left-3 z-20 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl p-3 space-y-2 text-xs`}
     >
       {/* Display Unit Info (Hovered or Pinned) */}
       {displayUnit && (
         <div>
           {isShowingPinned && (
-            <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-[#342619]">
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+            <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-[#2b446e]">
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#f4cc6c]">
                 <Pin className="w-3 h-3" />
                 Painel Fixado
               </span>
@@ -706,7 +781,7 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
                   type="button"
                   onClick={onUnpinUnit}
                   title="Fechar painel de status"
-                  className="inline-flex items-center gap-1 rounded border border-[#4a3723] bg-[#1f1812] px-1.5 py-0.5 text-[10px] font-semibold text-[#d6cbb8] hover:border-amber-500/60 hover:text-white transition cursor-pointer whitespace-nowrap shrink-0"
+                  className="ro-btn-royal inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <X className="w-3 h-3" />
                   Desafixar
@@ -715,53 +790,133 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span
-                className={`font-display font-bold truncate ${
-                  displayUnit.team === 'blue' ? 'text-sky-300' : 'text-rose-300'
-                }`}
-              >
-                {displayUnit.name}
-              </span>
-              {(displayUnit.footprintSize ?? 1) >= 2 && (
-                <span
-                  className={`rounded border px-1 py-0.5 text-[9px] font-bold uppercase tracking-wide shrink-0 ${
-                    displayUnit.footprintSize === 3
-                      ? 'border-amber-400/55 bg-amber-500/20 text-amber-200'
-                      : 'border-rose-400/50 bg-rose-500/20 text-rose-200'
-                  }`}
-                >
-                  {displayUnit.footprintSize === 3 ? 'Enorme 3×3' : 'Grande 2×2'}
+          <div className="flex items-start gap-2.5">
+            <UnitAvatarFrame
+              isMonster={displayUnit.isMonster}
+              profession={displayUnit.profession}
+              gender={displayUnit.gender}
+              headSpriteId={displayUnit.headSpriteId}
+              monsterSubclass={displayUnit.monsterSubclass}
+              team={displayUnit.team}
+              size="md"
+              active={isShowingPinned}
+              isBoss={Boolean(
+                displayUnit.isMonster &&
+                  displayUnit.monsterSubclass &&
+                  MONSTER_SUBCLASSES[displayUnit.monsterSubclass]?.isBoss,
+              )}
+              name={displayUnit.name}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1 min-w-0">
+                  <span
+                    className={`font-display font-bold truncate ${
+                      displayUnit.team === 'blue' ? 'text-sky-200' : 'text-rose-300'
+                    }`}
+                  >
+                    {displayUnit.name}
+                  </span>
+                  {(displayUnit.footprintSize ?? 1) >= 2 && (
+                    <span
+                      className={`rounded border px-1 py-0.5 text-[9px] font-bold uppercase tracking-wide shrink-0 ${
+                        displayUnit.footprintSize === 3
+                          ? 'border-amber-400/55 bg-amber-500/20 text-amber-200'
+                          : 'border-rose-400/50 bg-rose-500/20 text-rose-200'
+                      }`}
+                    >
+                      {displayUnit.footprintSize === 3 ? '3×3' : '2×2'}
+                    </span>
+                  )}
+                </div>
+                <span className="font-mono text-[11px] font-bold text-emerald-300 tabular-nums shrink-0">
+                  PV {displayUnit.hp}/{displayUnit.maxHp}
                 </span>
+              </div>
+              <div className="text-[11px] text-[#9eb6db] mt-0.5 leading-snug">
+                {displayUnit.isMonster && displayUnit.monsterSubclass
+                  ? `${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].bestiaryLevel ? `Nv ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].bestiaryLevel} · ` : ''}${typeof MONSTER_SUBCLASSES[displayUnit.monsterSubclass].budget === 'number' ? `Budget ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].budget} · ` : ''}${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].monsterRace ? `${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].monsterRace} · ` : ''}${MONSTER_FAMILIES[MONSTER_SUBCLASSES[displayUnit.monsterSubclass].familyId].name} · ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].name}${
+                      displayUnit.equippedArmorName ? ` (${displayUnit.equippedArmorName})` : ''
+                    } · ${displayUnit.element}`
+                  : `${RACE_DEFINITIONS[displayUnit.race]?.name ?? 'Humano'} · ${PROFESSION_DEFINITIONS[resolveProfessionId(displayUnit.profession)].name} · ${formatRefinedName(
+                      MAIN_HAND_WEAPONS[displayUnit.loadout.mainHand]?.name ?? 'Arma',
+                      displayUnit.loadout.mainHandRefine,
+                    )}${
+                      displayUnit.loadout.offHand !== 'none' && OFF_HAND_ITEMS[displayUnit.loadout.offHand]
+                        ? ` + ${formatRefinedName(
+                            OFF_HAND_ITEMS[displayUnit.loadout.offHand].name,
+                            displayUnit.loadout.offHandRefine,
+                          )}`
+                        : ''
+                    }${
+                      (displayUnit.loadout.armorRefine ?? 0) > 0
+                        ? ` · Armadura +${displayUnit.loadout.armorRefine}`
+                        : ''
+                    } · ${displayUnit.element}`}
+              </div>
+            </div>
+          </div>
+
+          {!displayUnit.isMonster && (
+            <div className="mt-2 flex items-center gap-1.5">
+              <EquipmentSlotTile
+                slot="mainHand"
+                itemId={displayUnit.loadout.mainHand}
+                rarity={displayUnit.loadout.mainHandRarity}
+                refineLevel={displayUnit.loadout.mainHandRefine}
+                imbuedElement={displayUnit.loadout.imbuedElement}
+                size="xs"
+                title={MAIN_HAND_WEAPONS[displayUnit.loadout.mainHand]?.name}
+              />
+              {displayUnit.loadout.offHand !== 'none' && (
+                <EquipmentSlotTile
+                  slot="offHand"
+                  itemId={displayUnit.loadout.offHand}
+                  rarity={displayUnit.loadout.offHandRarity}
+                  refineLevel={displayUnit.loadout.offHandRefine}
+                  size="xs"
+                  title={OFF_HAND_ITEMS[displayUnit.loadout.offHand]?.name}
+                />
+              )}
+              <EquipmentSlotTile
+                slot="armor"
+                itemId={displayUnit.loadout.armor}
+                rarity={displayUnit.loadout.armorRarity}
+                refineLevel={displayUnit.loadout.armorRefine}
+                imbuedElement={displayUnit.loadout.armorElement}
+                size="xs"
+              />
+              {displayUnit.loadout.helmet && displayUnit.loadout.helmet !== 'none' && (
+                <EquipmentSlotTile
+                  slot="helmet"
+                  itemId={displayUnit.loadout.helmet}
+                  rarity={displayUnit.loadout.helmetRarity}
+                  refineLevel={displayUnit.loadout.helmetRefine}
+                  size="xs"
+                />
+              )}
+              {displayUnit.loadout.ring !== 'none' && (
+                <EquipmentSlotTile
+                  slot="ring"
+                  itemId={displayUnit.loadout.ring}
+                  rarity={displayUnit.loadout.ringRarity}
+                  refineLevel={displayUnit.loadout.ringRefine}
+                  size="xs"
+                />
+              )}
+              {displayUnit.loadout.amulet !== 'none' && (
+                <EquipmentSlotTile
+                  slot="amulet"
+                  itemId={displayUnit.loadout.amulet}
+                  rarity={displayUnit.loadout.amuletRarity}
+                  refineLevel={displayUnit.loadout.amuletRefine}
+                  size="xs"
+                />
               )}
             </div>
-            <span className="font-mono text-[11px] text-[#e7ded0] tabular-nums shrink-0">
-              PV {displayUnit.hp}/{displayUnit.maxHp}
-            </span>
-          </div>
-          <div className="text-[11px] text-[#b7ab98] mt-0.5">
-            {displayUnit.isMonster && displayUnit.monsterSubclass
-              ? `${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].bestiaryLevel ? `Nv ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].bestiaryLevel} · ` : ''}${typeof MONSTER_SUBCLASSES[displayUnit.monsterSubclass].budget === 'number' ? `Budget ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].budget} · ` : ''}${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].monsterRace ? `${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].monsterRace} · ` : ''}${MONSTER_FAMILIES[MONSTER_SUBCLASSES[displayUnit.monsterSubclass].familyId].name} · ${MONSTER_SUBCLASSES[displayUnit.monsterSubclass].name}${
-                  displayUnit.equippedArmorName ? ` (${displayUnit.equippedArmorName})` : ''
-                } · ${displayUnit.element}`
-              : `${RACE_DEFINITIONS[displayUnit.race]?.name ?? 'Humano'} · ${PROFESSION_DEFINITIONS[resolveProfessionId(displayUnit.profession)].name} · ${formatRefinedName(
-                  MAIN_HAND_WEAPONS[displayUnit.loadout.mainHand]?.name ?? 'Arma',
-                  displayUnit.loadout.mainHandRefine,
-                )}${
-                  displayUnit.loadout.offHand !== 'none' && OFF_HAND_ITEMS[displayUnit.loadout.offHand]
-                    ? ` + ${formatRefinedName(
-                        OFF_HAND_ITEMS[displayUnit.loadout.offHand].name,
-                        displayUnit.loadout.offHandRefine,
-                      )}`
-                    : ''
-                }${
-                  (displayUnit.loadout.armorRefine ?? 0) > 0
-                    ? ` · Armadura +${displayUnit.loadout.armorRefine}`
-                    : ''
-                } · ${displayUnit.element}`}
-          </div>
-          <div className="font-mono text-[11px] text-[#e7ded0] tabular-nums mt-0.5">
+          )}
+
+          <div className="font-mono text-[11px] text-[#e8f0ff] tabular-nums mt-1.5">
             {(() => {
               const paEcon = getUnitEffectivePaEconomy(displayUnit);
               return (
@@ -772,7 +927,7 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
               );
             })()}
           </div>
-          <div className="font-mono text-[10px] text-[#cbbfa9] tabular-nums mt-0.5">
+          <div className="font-mono text-[10px] text-[#a7c0e3] tabular-nums mt-0.5">
             <span className={statPenalty > 0 ? 'text-fuchsia-300 font-semibold' : ''}>
               FOR {effFor} · DEX {effDex}
             </span>
@@ -796,6 +951,8 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
                 heroName={displayCleanName}
                 professionName={displayProfName}
                 selectedPersonaId={displayPersonaId}
+                selectedTargetAllyId={displayTargetAllyId}
+                allyCandidates={displayAllyCandidates}
                 recommendedPersonaId={getDefaultPersonaForUnit(displayUnit)}
                 resetKey={displayUnit.id}
                 menuAlign="left"
@@ -804,8 +961,8 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
                   setIsAiMenuOpen(open);
                   onAiMenuOpenChange?.(open);
                 }}
-                onSelectPersona={(personaId) => {
-                  onSelectUnitAutoPersona(displayUnit.id, personaId);
+                onSelectPersona={(personaId, targetAllyId) => {
+                  onSelectUnitAutoPersona(displayUnit.id, personaId, targetAllyId);
                 }}
                 onDisableAuto={
                   onDisableUnitAuto
@@ -817,18 +974,22 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
           )}
 
           {canConfigureDisplayAi && !isShowingPinned && (
-            <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-[#342619] bg-[#1a1410]/85 px-2 py-1 text-[10px]">
-              <span className="inline-flex items-center gap-1 font-semibold text-[#e7ded0] truncate">
+            <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-[#2b446e] bg-[#13223b] px-2 py-1 text-[10px]">
+              <span className="inline-flex items-center gap-1 font-semibold text-[#e8f0ff] truncate">
                 <Bot
                   className={`w-3 h-3 shrink-0 ${
-                    displayPersona ? 'text-amber-300' : 'text-sky-300'
+                    displayPersona ? 'text-[#f4cc6c]' : 'text-sky-300'
                   }`}
                 />
                 <span className="truncate">
-                  {displayPersona ? `IA: ${displayPersona.shortName}` : 'Controle Manual'}
+                  {displayPersona
+                    ? displayTargetAlly
+                      ? `IA: ${displayPersona.shortName} · ${displayTargetAlly.name}`
+                      : `IA: ${displayPersona.shortName}`
+                    : 'Controle Manual'}
                 </span>
               </span>
-              <span className="text-[#9f917c] shrink-0">Clique p/ alterar IA</span>
+              <span className="text-[#8ca6cf] shrink-0">Clique p/ alterar IA</span>
             </div>
           )}
 
@@ -852,10 +1013,16 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
                       onClick={() =>
                         setHoveredStatusId((cur) => (cur === badge.id ? null : badge.id))
                       }
-                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition cursor-help ${
+                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition cursor-help ${
                         badge.badgeClass
-                      } ${isActiveHover ? 'ring-1 ring-amber-300/80 brightness-110' : ''}`}
+                      } ${isActiveHover ? 'ring-1 ring-[#f4cc6c] brightness-110' : ''}`}
                     >
+                      <SpriteImage
+                        spriteKey={getStatusSpriteKey(badge.id)}
+                        alt={badge.label}
+                        className="w-3.5 h-3.5 object-contain"
+                        fallback={null}
+                      />
                       {badge.label}
                     </button>
                   );
@@ -863,15 +1030,15 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
               </div>
 
               {inspectedStatus ? (
-                <div className="rounded-lg border border-[#4a3723] bg-[#0e0b09] px-2.5 py-1.5 text-[11px] leading-snug text-[#e7ded0]">
-                  <div className="font-bold text-amber-300 mb-0.5">
+                <div className="ro-subpanel rounded-lg px-2.5 py-1.5 text-[11px] leading-snug text-[#e8f0ff]">
+                  <div className="font-bold text-[#f4cc6c] mb-0.5">
                     {inspectedStatus.label}
                   </div>
-                  <p className="text-[#cbbfa9]">{inspectedStatus.description}</p>
+                  <p className="text-[#a7c0e3]">{inspectedStatus.description}</p>
                 </div>
               ) : (
                 isShowingPinned && (
-                  <div className="text-[10px] text-[#8b7d69]">
+                  <div className="text-[10px] text-[#7f9bc7]">
                     Passe o mouse sobre qualquer status acima para ver o efeito.
                   </div>
                 )
@@ -882,29 +1049,39 @@ export const TacticalTooltip: React.FC<TacticalTooltipProps> = ({
       )}
 
       {/* Hovered Tile Info */}
-      {hoveredTile && !hoveredUnit && (
-        <div className={displayUnit ? 'border-t border-[#342619] pt-2' : ''}>
-          <div className="flex items-center justify-between">
-            <span className="font-bold text-[#f7f1e3]">
-              {(hoveredTile.tempPillarTurns ?? 0) > 0
-                ? 'Pilar de Pedra (Prisão Terrestre)'
-                : hoveredTile.destroyed
-                  ? 'Destroços Queimados'
-                  : OBSTACLE_LABELS[hoveredTile.obstacle].name}
-            </span>
-            <span className="font-mono text-[10px] text-[#8b7d69] tabular-nums">
-              ({hoveredTile.x}, {hoveredTile.z})
-            </span>
+      {hoveredTile && !hoveredUnit && (() => {
+        const obsMeta = OBSTACLE_LABELS[hoveredTile.obstacle] ?? OBSTACLE_LABELS.floor;
+        const propName = hoveredTile.propVariant ? PROP_VARIANT_LABELS[hoveredTile.propVariant] : undefined;
+        const tileTitle =
+          (hoveredTile.tempPillarTurns ?? 0) > 0
+            ? 'Pilar de Pedra (Prisão Terrestre)'
+            : hoveredTile.destroyed
+              ? 'Destroços'
+              : hoveredTile.isBridge
+                ? 'Ponte de Travessia'
+                : propName ?? obsMeta.name;
+        const tileInfo =
+          (hoveredTile.tempPillarTurns ?? 0) > 0
+            ? `Obstáculo sólido invocável (${hoveredTile.tempPillarTurns}r) · Bloqueia passagem e Linha de Visão`
+            : hoveredTile.destroyed
+              ? 'Terreno liberado após destruição da cobertura.'
+              : hoveredTile.isBridge
+                ? 'Ponte sobre o canal de água suja · Permite travessia a pé'
+                : hoveredTile.obstacleHp && hoveredTile.maxObstacleHp && hoveredTile.obstacleHp > 0
+                  ? `Meia Cobertura (+4 Esquiva) · Destrutível (${hoveredTile.obstacleHp}/${hoveredTile.maxObstacleHp} PV)`
+                  : obsMeta.info;
+        return (
+          <div className={displayUnit ? 'border-t border-[#342619] pt-2' : ''}>
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-[#f7f1e3]">{tileTitle}</span>
+              <span className="font-mono text-[10px] text-[#8b7d69] tabular-nums">
+                ({hoveredTile.x}, {hoveredTile.z})
+              </span>
+            </div>
+            <p className="text-[11px] text-[#b7ab98] mt-0.5">{tileInfo}</p>
           </div>
-          <p className="text-[11px] text-[#b7ab98] mt-0.5">
-            {(hoveredTile.tempPillarTurns ?? 0) > 0
-              ? `Obstáculo sólido invocável (${hoveredTile.tempPillarTurns}r) · Bloqueia passagem e Linha de Visão`
-              : hoveredTile.destroyed
-                ? 'Terreno liberado após explosão.'
-                : OBSTACLE_LABELS[hoveredTile.obstacle].info}
-          </p>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Elevation, Ice, Throne, Sacred Barrier & Fire Terrain Tags */}
       {hoveredTile &&

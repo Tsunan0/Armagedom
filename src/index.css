@@ -9,8 +9,8 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #0c0b0e;
-    color: #f4efe6;
+    background-color: #0b1220;
+    color: #eef4ff;
     font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 }
@@ -27,23 +27,95 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Rustic bronze-iron scrollbar */
+/* Classic Ragnarok-Inspired Tactical RPG Window Chrome */
+.ro-window {
+  background: linear-gradient(180deg, rgba(18, 31, 56, 0.97) 0%, rgba(12, 21, 39, 0.98) 100%);
+  border: 1.5px solid rgba(92, 134, 199, 0.72);
+  box-shadow:
+    0 20px 50px rgba(3, 8, 20, 0.72),
+    inset 0 1px 0 rgba(235, 245, 255, 0.16),
+    inset 0 0 0 1px rgba(244, 204, 108, 0.14);
+}
+
+.ro-header {
+  background: linear-gradient(180deg, #254b8f 0%, #193568 58%, #13284f 100%);
+  border-bottom: 1.5px solid rgba(244, 204, 108, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.ro-subpanel {
+  background: linear-gradient(180deg, rgba(21, 36, 65, 0.92) 0%, rgba(14, 25, 46, 0.95) 100%);
+  border: 1px solid rgba(63, 98, 153, 0.65);
+  box-shadow: inset 0 1px 0 rgba(210, 232, 255, 0.08);
+}
+
+.ro-hud-bar {
+  background: linear-gradient(180deg, rgba(20, 36, 66, 0.95) 0%, rgba(12, 22, 42, 0.97) 100%);
+  border: 1.5px solid rgba(87, 130, 194, 0.75);
+  box-shadow:
+    0 12px 30px rgba(4, 9, 22, 0.62),
+    inset 0 1px 0 rgba(226, 240, 255, 0.16);
+}
+
+.ro-btn-gold {
+  background: linear-gradient(180deg, #f6d378 0%, #dfab3f 55%, #c48c25 100%);
+  color: #1a1103;
+  border: 1px solid #fae19b;
+  box-shadow:
+    0 4px 14px rgba(224, 178, 76, 0.28),
+    inset 0 1px 0 rgba(255, 252, 235, 0.55);
+}
+
+.ro-btn-gold:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.ro-btn-royal {
+  background: linear-gradient(180deg, #3c74cf 0%, #27539c 55%, #1d3f7a 100%);
+  color: #f4f8ff;
+  border: 1px solid rgba(132, 179, 252, 0.7);
+  box-shadow:
+    0 4px 14px rgba(39, 83, 156, 0.35),
+    inset 0 1px 0 rgba(220, 237, 255, 0.3);
+}
+
+.ro-btn-royal:hover:not(:disabled) {
+  filter: brightness(1.09);
+}
+
+.sprite-pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.ro-checkerboard {
+  background-color: #16233b;
+  background-image:
+    linear-gradient(45deg, #1f3152 25%, transparent 25%),
+    linear-gradient(-45deg, #1f3152 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1f3152 75%),
+    linear-gradient(-45deg, transparent 75%, #1f3152 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0px;
+}
+
+/* Crisp sapphire-gold scrollbar */
 .tactical-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 .tactical-scroll::-webkit-scrollbar-track {
-  background: rgba(20, 17, 15, 0.72);
+  background: rgba(11, 20, 38, 0.85);
 }
 
 .tactical-scroll::-webkit-scrollbar-thumb {
-  background: rgba(180, 130, 62, 0.42);
+  background: rgba(94, 138, 204, 0.52);
   border-radius: 3px;
 }
 
 .tactical-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(217, 119, 6, 0.75);
+  background: rgba(244, 204, 108, 0.78);
 }
 
 @keyframes floatUpFade {

@@ -226,34 +226,6 @@ export const UNIVERSAL_MANEUVERS: SkillDefinition[] = [
     synergyHint: 'Permite voltar a agir normalmente; só anda novamente com bônus de movimento.',
   },
   {
-    id: 'sprint',
-    name: 'Correr',
-    category: 'maneuver',
-    paCost: 1,
-    pmCost: 0,
-    targetType: 'self',
-    range: 0,
-    cooldown: 0,
-    grantsFullMove: true,
-    description:
-      '1 PA · 0 PM (1×/turno): Após gastar seu movimento livre do turno, recupera 1 caminhada completa de deslocamento.',
-    synergyHint: 'Ideal para alcançar alvos distantes, perseguir fugitivos ou recuar para cobertura.',
-  },
-  {
-    id: 'maneuver_trip',
-    name: 'Rasteira / Desarmar',
-    category: 'maneuver',
-    paCost: 1,
-    pmCost: 0,
-    targetType: 'enemy',
-    range: 1,
-    cooldown: 0,
-    isTripManeuver: true,
-    description:
-      '1 PA · Alc 1: Teste ((AGI+DEX)/2 vs AGI). Em sucesso, aplica Caído (-4 ESQ e exige Levantar).',
-    synergyHint: 'Facilita acertos críticos e em cheio dos aliados contra o alvo caído.',
-  },
-  {
     id: 'maneuver_assist',
     name: 'Ajudar / Dar Cobertura',
     category: 'maneuver',
@@ -278,7 +250,7 @@ export const UNIVERSAL_MANEUVERS: SkillDefinition[] = [
     cooldown: 0,
     isPrepareAction: true,
     description:
-      '1 PA · 0 PM: Fica em prontidão até o próximo turno. Quando um inimigo entrar no alcance do seu Ataque Básico, desfere 1 ataque básico de Reação e encerra o Preparar.',
+      '1 PA · 0 PM (sem ter usado habilidade ou ataque básico no turno): Fica em prontidão até o próximo turno. Quando um inimigo entrar ou se mover dentro do alcance do seu Ataque Básico, desfere 1 ataque básico de Reação e encerra o Preparar.',
     synergyHint: 'Ideal para emboscar inimigos que avançam ou vigiar corredores e gargalos.',
   },
 ];
@@ -395,12 +367,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       paCost: 2,
       pmCost: 2,
       cooldown: 3,
+      cooldownByLevel: [3, 4, 5],
       requiresWeaponCategories: ['longbow_2h', 'crossbow_1h'],
-      summary: 'Dispara 2 flechas rápidas no mesmo alvo, testando esquiva 2 vezes (Rec 3t).',
+      summary: 'Dispara 2 flechas rápidas no mesmo alvo, testando esquiva 2 vezes (Rec 3–5t).',
       levelEffects: [
         'Nv 1: 2 tiros causando 60% do dano básico cada (Rec 3t).',
-        'Nv 2: 2 tiros causando 75% do dano básico cada (Rec 3t).',
-        'Nv 3: 2 tiros causando 90% do dano básico cada (Rec 3t).',
+        'Nv 2: 2 tiros causando 75% do dano básico cada (Rec 4t).',
+        'Nv 3: 2 tiros causando 90% do dano básico cada (Rec 5t).',
       ],
     },
     {
@@ -434,12 +407,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       paCost: 2,
       pmCost: 0,
       cooldown: 3,
+      cooldownByLevel: [3, 4, 5],
       requiresWeaponCategories: ['longbow_2h', 'crossbow_1h'],
-      summary: 'Disparo de alto impacto que empurra 2 caselas; colisão contra obstáculo atordoa 2–4t (Rec 3t).',
+      summary: 'Disparo de alto impacto que empurra 2 caselas; colisão contra obstáculo atordoa 2–4t (Rec 3–5t).',
       levelEffects: [
         'Nv 1: 100% dano + empurra 2 caselas (colisão: Atordoa 2t · Rec 3t).',
-        'Nv 2: 115% dano + empurra 2 caselas (colisão: Atordoa 3t · Rec 3t).',
-        'Nv 3: 130% dano + empurra 2 caselas (colisão: Atordoa 4t · Rec 3t).',
+        'Nv 2: 115% dano + empurra 2 caselas (colisão: Atordoa 3t · Rec 4t).',
+        'Nv 3: 130% dano + empurra 2 caselas (colisão: Atordoa 4t · Rec 5t).',
       ],
     },
     {
@@ -453,12 +427,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       paCost: 2,
       pmCost: 3,
       cooldown: 3,
+      cooldownByLevel: [3, 4, 5],
       requiresWeaponCategories: ['longbow_2h', 'crossbow_1h'],
-      summary: 'Chuva parabólica em área 3×3 que atinge múltiplos alvos e os empurra 1 casela (Rec 3t).',
+      summary: 'Chuva parabólica em área 3×3 que atinge múltiplos alvos e os empurra 1 casela (Rec 3–5t).',
       levelEffects: [
         'Nv 1: Área 3×3 com 80% do dano básico + empurra 1 casela (Rec 3t).',
-        'Nv 2: Área 3×3 com 100% do dano básico + empurra 1 casela (Rec 3t).',
-        'Nv 3: Área 3×3 com 120% do dano básico + empurra 1 casela (Rec 3t).',
+        'Nv 2: Área 3×3 com 100% do dano básico + empurra 1 casela (Rec 4t).',
+        'Nv 3: Área 3×3 com 120% do dano básico + empurra 1 casela (Rec 5t).',
       ],
     },
   ],
@@ -516,12 +491,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 2,
       pmCost: 1,
-      cooldown: 1,
-      summary: 'Ataque corpo a corpo brutal com 30% de chance de Atordoar o alvo por 2–4 turnos.',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Ataque corpo a corpo brutal com chance crescente (30%–70%) de Atordoar o alvo por 2 turnos (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: 130% do dano físico + 30% chance de Atordoar 2t.',
-        'Nv 2: 155% do dano físico + 30% chance de Atordoar 3t.',
-        'Nv 3: 180% do dano físico + 30% chance de Atordoar 4t.',
+        'Nv 1: 130% do dano físico + 30% chance de Atordoar 2t (teste de VIG · Rec 2t).',
+        'Nv 2: 155% do dano físico + 50% chance de Atordoar 2t (teste de VIG · Rec 3t).',
+        'Nv 3: 180% do dano físico + 70% chance de Atordoar 2t (teste de VIG · Rec 4t).',
       ],
     },
     {
@@ -553,11 +529,12 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       paCost: 2,
       pmCost: 3,
       cooldown: 2,
-      summary: 'Explosão flamejante 3×3 ao redor do Espadachim que empurra 1 casela e imbui Fogo por 3–5t.',
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Explosão flamejante 3×3 ao redor do Espadachim que empurra 1 casela e imbui Fogo por 3–5t (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: 100% dano de Fogo (3×3), empurra 1 casela + arma de Fogo 3t.',
-        'Nv 2: 120% dano de Fogo (3×3), empurra 1 casela + arma de Fogo 4t.',
-        'Nv 3: 140% dano de Fogo (3×3), empurra 1 casela + arma de Fogo 5t.',
+        'Nv 1: 100% dano de Fogo (3×3), empurra 1 casela + arma de Fogo 3t (Rec 2t).',
+        'Nv 2: 120% dano de Fogo (3×3), empurra 1 casela + arma de Fogo 4t (Rec 3t).',
+        'Nv 3: 140% dano de Fogo (3×3), empurra 1 casela + arma de Fogo 5t (Rec 4t).',
       ],
     },
     {
@@ -620,12 +597,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 2,
       pmCost: 1,
-      cooldown: 1,
-      summary: 'Ataque físico que injeta veneno contínuo por 4–6 turnos no alvo (Rec 1t).',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Ataque físico que injeta veneno contínuo por 4–6 turnos no alvo (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: 100% dano + Veneno (6 dano/turno por 4t).',
-        'Nv 2: 115% dano + Veneno (10 dano/turno por 5t).',
-        'Nv 3: 130% dano + Veneno (14 dano/turno por 6t).',
+        'Nv 1: 100% dano + Veneno (6 dano/turno por 4t · Rec 2t).',
+        'Nv 2: 115% dano + Veneno (10 dano/turno por 5t · Rec 3t).',
+        'Nv 3: 130% dano + Veneno (14 dano/turno por 6t · Rec 4t).',
       ],
     },
     {
@@ -637,12 +615,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 1,
       pmCost: 1,
-      cooldown: 1,
-      summary: 'Salta até 3 caselas em linha reta para trás sem sofrer reações.',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Salta até 3 caselas em linha reta para trás sem sofrer reações (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: Salto tático de até 3 caselas sem ataques de oportunidade.',
-        'Nv 2: Salto de até 3 caselas +1 ESQ por 2t.',
-        'Nv 3: Salto de até 3 caselas +2 ESQ por 3t.',
+        'Nv 1: Salto tático de até 3 caselas sem ataques de oportunidade (Rec 2t).',
+        'Nv 2: Salto de até 3 caselas +1 ESQ por 2t (Rec 3t).',
+        'Nv 3: Salto de até 3 caselas +2 ESQ por 3t (Rec 4t).',
       ],
     },
     {
@@ -655,12 +634,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       prerequisite: { skillId: 'thief_envenom', level: 1 },
       paCost: 1,
       pmCost: 1,
-      cooldown: 0,
-      summary: 'Cura Veneno imediatamente em si mesmo ou aliado adjacente.',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Cura Veneno imediatamente em si mesmo ou aliado adjacente (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: Remove Veneno em si ou aliado adjacente.',
-        'Nv 2: Remove Veneno e Sangramento + restaura 10 PV.',
-        'Nv 3: Remove Veneno, Sangramento e Queimadura + restaura 20 PV.',
+        'Nv 1: Remove Veneno em si ou aliado adjacente (Rec 2t).',
+        'Nv 2: Remove Veneno e Sangramento + restaura 10 PV (Rec 3t).',
+        'Nv 3: Remove Veneno, Sangramento e Queimadura + restaura 20 PV (Rec 4t).',
       ],
     },
     {
@@ -762,12 +742,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       paCost: 2,
       pmCost: 1,
       cooldown: 3,
+      cooldownByLevel: [3, 4, 5],
       requiresWeaponCategories: ['pistol_1h'],
-      summary: 'Requer Pistola (Rec 3t): disparo sem penalidade a curta distância + empurra 1 casela.',
+      summary: 'Requer Pistola (Rec 3–5t): disparo sem penalidade a curta distância + empurra 1 casela.',
       levelEffects: [
         'Nv 1: 100% dano sem penalidade adjacente + empurra 1 casela (Rec 3t).',
-        'Nv 2: 115% dano sem penalidade adjacente + empurra 1 casela (Rec 3t).',
-        'Nv 3: 130% dano sem penalidade adjacente + empurra 1 casela (Rec 3t).',
+        'Nv 2: 115% dano sem penalidade adjacente + empurra 1 casela (Rec 4t).',
+        'Nv 3: 130% dano sem penalidade adjacente + empurra 1 casela (Rec 5t).',
       ],
     },
     {
@@ -781,12 +762,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       paCost: 2,
       pmCost: 3,
       cooldown: 3,
+      cooldownByLevel: [3, 4, 5],
       requiresWeaponCategories: ['pistol_1h', 'rifle_2h'],
-      summary: 'Alcance 5 (Rec 3t): dispara projétil explosivo em área 3×3 com dano de Fogo/Impacto.',
+      summary: 'Alcance 5 (Rec 3–5t): dispara projétil explosivo em área 3×3 com dano de Fogo/Impacto.',
       levelEffects: [
         'Nv 1: Área 3×3 (Alc 5) causando 95% dano explosivo de Fogo (Rec 3t).',
-        'Nv 2: Área 3×3 (Alc 5) causando 115% dano explosivo de Fogo (Rec 3t).',
-        'Nv 3: Área 3×3 (Alc 5) causando 135% dano explosivo de Fogo (Rec 3t).',
+        'Nv 2: Área 3×3 (Alc 5) causando 115% dano explosivo de Fogo (Rec 4t).',
+        'Nv 3: Área 3×3 (Alc 5) causando 135% dano explosivo de Fogo (Rec 5t).',
       ],
     },
     {
@@ -818,13 +800,14 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       prerequisite: { skillId: 'gunslinger_rapid_shower', level: 2 },
       paCost: 2,
       pmCost: 3,
-      cooldown: 2,
+      cooldown: 3,
+      cooldownByLevel: [3, 4, 5],
       requiresWeaponCategories: ['pistol_1h'],
-      summary: 'Rajada frenética 3×3 centrada no Justiceiro, atingindo todos os inimigos ao redor.',
+      summary: 'Rajada frenética 3×3 centrada no Justiceiro, atingindo todos os inimigos ao redor (Rec 3–5t).',
       levelEffects: [
-        'Nv 1: Área 3×3 ao redor com 100% dano físico de Fogo.',
-        'Nv 2: Área 3×3 ao redor com 120% dano físico de Fogo.',
-        'Nv 3: Área 3×3 ao redor com 140% dano físico de Fogo.',
+        'Nv 1: Área 3×3 ao redor com 100% dano físico de Fogo (Rec 3t).',
+        'Nv 2: Área 3×3 ao redor com 120% dano físico de Fogo (Rec 4t).',
+        'Nv 3: Área 3×3 ao redor com 140% dano físico de Fogo (Rec 5t).',
       ],
     },
     {
@@ -838,12 +821,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       paCost: 2,
       pmCost: 2,
       cooldown: 3,
+      cooldownByLevel: [3, 4, 5],
       requiresWeaponCategories: ['rifle_2h'],
-      summary: 'Requer Rifle 2M (Rec 3t): disparo cirúrgico com bônus de DC que ignora 50% da RD Física.',
+      summary: 'Requer Rifle 2M (Rec 3–5t): disparo cirúrgico com bônus de DC que ignora 50% da RD Física.',
       levelEffects: [
         'Nv 1: 120% dano, +2 DC e ignora 50% da RD Física (Rec 3t).',
-        'Nv 2: 140% dano, +3 DC e ignora 50% da RD Física (Rec 3t).',
-        'Nv 3: 160% dano, +4 DC e ignora 50% da RD Física (Rec 3t).',
+        'Nv 2: 140% dano, +3 DC e ignora 50% da RD Física (Rec 4t).',
+        'Nv 3: 160% dano, +4 DC e ignora 50% da RD Física (Rec 5t).',
       ],
     },
   ],
@@ -873,13 +857,14 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 2,
       pmCost: 2,
-      cooldown: 3,
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
       requiresElementChoice: ['Fogo', 'Água', 'Vento'],
-      summary: 'Alcance 5 (Rec 3t): conjura lanças de Fogo, Gelo (Água) ou Raios (Vento) à sua escolha.',
+      summary: 'Alcance 5 (Rec 2–4t): conjura lanças de Fogo, Gelo (Água) ou Raios (Vento) à sua escolha.',
       levelEffects: [
-        'Nv 1: Dano mágico base 8 + INT×2,5 no elemento escolhido (Rec 3t).',
+        'Nv 1: Dano mágico base 8 + INT×2,5 no elemento escolhido (Rec 2t).',
         'Nv 2: Dano mágico base 12 + INT×2,5 no elemento escolhido (Rec 3t).',
-        'Nv 3: Dano mágico base 16 + INT×3 no elemento escolhido (Rec 3t).',
+        'Nv 3: Dano mágico base 16 + INT×3 no elemento escolhido (Rec 4t).',
       ],
     },
     {
@@ -909,12 +894,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 1,
       pmCost: 1,
-      cooldown: 1,
-      summary: 'Revela unidades ocultas em área 3×3 centrada no Mago.',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Revela unidades ocultas em área 3×3 centrada no Mago (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: Revela todos os inimigos ocultos em área 3×3.',
-        'Nv 2: Revela ocultos (3×3) e causa 8 dano mágico de Fogo aos revelados.',
-        'Nv 3: Revela ocultos (3×3) e causa 14 dano mágico de Fogo aos revelados.',
+        'Nv 1: Revela todos os inimigos ocultos em área 3×3 (Rec 2t).',
+        'Nv 2: Revela ocultos (3×3) e causa 8 dano mágico de Fogo aos revelados (Rec 3t).',
+        'Nv 3: Revela ocultos (3×3) e causa 14 dano mágico de Fogo aos revelados (Rec 4t).',
       ],
     },
     {
@@ -927,12 +913,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       prerequisite: { skillId: 'mage_elemental_bolt', level: 1 },
       paCost: 2,
       pmCost: 3,
-      cooldown: 3,
-      summary: 'Alcance 5 (Rec 3t): explosão arcana 3×3 de Fogo que incendeia múltiplos alvos (Combustão 3–4t em Nv 2–3).',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Alcance 5 (Rec 2–4t): explosão arcana 3×3 de Fogo que incendeia múltiplos alvos (Combustão 3–4t em Nv 2–3).',
       levelEffects: [
-        'Nv 1: Área 3×3 com dano mágico de Fogo (9 + INT×2,25 · Rec 3t).',
+        'Nv 1: Área 3×3 com dano mágico de Fogo (9 + INT×2,25 · Rec 2t).',
         'Nv 2: Área 3×3 com dano mágico de Fogo (14 + INT×2,5) + Combustão 3t (Rec 3t).',
-        'Nv 3: Área 3×3 com dano mágico de Fogo (18 + INT×3) + Combustão 4t (Rec 3t).',
+        'Nv 3: Área 3×3 com dano mágico de Fogo (18 + INT×3) + Combustão 4t (Rec 4t).',
       ],
     },
     {
@@ -945,12 +932,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       prerequisite: { skillId: 'mage_elemental_bolt', level: 1 },
       paCost: 2,
       pmCost: 3,
-      cooldown: 3,
-      summary: 'Alcance 4 (Rec 3t): magia de Água/Gelo com 50% de chance de Congelar ou 50% de deixar Lento (2–4t).',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Alcance 4 (Rec 2–4t): magia de Água/Gelo com 50% de chance de Congelar ou 50% de deixar Lento (2–4t).',
       levelEffects: [
-        'Nv 1: Dano mágico de Água (8 + INT×2,25) · 50% Congelar / 50% Lento 2t (Rec 3t).',
+        'Nv 1: Dano mágico de Água (8 + INT×2,25) · 50% Congelar / 50% Lento 2t (Rec 2t).',
         'Nv 2: Dano mágico de Água (12 + INT×2,5) · 50% Congelar / 50% Lento 3t (Rec 3t).',
-        'Nv 3: Dano mágico de Água (16 + INT×3) · 50% Congelar / 50% Lento 4t (Rec 3t).',
+        'Nv 3: Dano mágico de Água (16 + INT×3) · 50% Congelar / 50% Lento 4t (Rec 4t).',
       ],
     },
     {
@@ -1001,11 +989,11 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       pmCost: 2,
       cooldown: 4,
       cooldownByLevel: [4, 5, 6],
-      summary: 'Inspira a si e aliados em raio 3 com bônus de FOR e Dano Físico por 3–5 turnos (Rec 4–6t).',
+      summary: 'Inspira a si e aliados em raio 3–5 com bônus de FOR e Dano Físico por 3–5 turnos (Rec 4–6t).',
       levelEffects: [
         'Nv 1: +1 FOR e +2 Dano Físico em raio 3 por 3t (Rec 4t).',
-        'Nv 2: +2 FOR e +4 Dano Físico em raio 3 por 4t (Rec 5t).',
-        'Nv 3: +3 FOR e +6 Dano Físico em raio 3 por 5t (Rec 6t).',
+        'Nv 2: +2 FOR e +4 Dano Físico em raio 4 por 4t (Rec 5t).',
+        'Nv 3: +3 FOR e +6 Dano Físico em raio 5 por 5t (Rec 6t).',
       ],
     },
     {
@@ -1019,13 +1007,14 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       pmCost: 0,
       goldCostInRun: 6,
       arenaPmCostOverride: 2,
-      cooldown: 1,
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
       summary:
-        'Golpe esmagador perfurante movido a riqueza (6 Ouro na Run/Torre ou 2 PM na Arena, Rec 1t): +2 DC e ignora 35% da RD Física.',
+        'Golpe esmagador perfurante movido a riqueza (6 Ouro na Run/Torre ou 2–4 PM na Arena, Rec 2–4t): +2 DC e ignora 35% da RD Física.',
       levelEffects: [
-        'Nv 1: Ataque adjacente com +75% de dano, +2 DC e penetração de 35% RD Física.',
-        'Nv 2: Ataque adjacente com +125% de dano, +2 DC e penetração de 35% RD Física.',
-        'Nv 3: Ataque adjacente com +185% de dano, +2 DC e penetração de 35% RD Física.',
+        'Nv 1: Ataque adjacente com +75% de dano, +2 DC e penetração de 35% RD Física (Rec 2t).',
+        'Nv 2: Ataque adjacente com +125% de dano, +2 DC e penetração de 35% RD Física (Rec 3t).',
+        'Nv 3: Ataque adjacente com +185% de dano, +2 DC e penetração de 35% RD Física (Rec 4t).',
       ],
     },
     {
@@ -1065,10 +1054,10 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 2,
       pmCost: 0,
-      cooldown: 1,
-      summary: 'Máx Nv 1: Ataque básico adjacente; se acertar, aplica um 2º golpe imediato garantido sem teste de esquiva.',
+      cooldown: 2,
+      summary: 'Máx Nv 1 (Rec 2t): Ataque básico adjacente; se acertar, aplica um 2º golpe imediato garantido sem teste de esquiva.',
       levelEffects: [
-        'Nv 1 (Máx): Acertar o golpe ativa 2º ataque básico automático garantido.',
+        'Nv 1 (Máx): Acertar o golpe ativa 2º ataque básico automático garantido (Rec 2t).',
       ],
     },
     {
@@ -1081,12 +1070,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       prerequisite: { skillId: 'merchant_pushcart', level: 1 },
       paCost: 2,
       pmCost: 1,
-      cooldown: 1,
-      summary: 'Gira o carrinho em área 3×3 ao redor do Mercador, causando dano físico e empurrando 1 casela.',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Gira o carrinho em área 3×3 ao redor do Mercador, causando dano físico e empurrando 1 casela (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: Área 3×3 com 90% do dano físico + empurra 1 casela.',
-        'Nv 2: Área 3×3 com 110% do dano físico + empurra 1 casela.',
-        'Nv 3: Área 3×3 com 130% do dano físico + empurra 1 casela.',
+        'Nv 1: Área 3×3 com 90% do dano físico + empurra 1 casela (Rec 2t).',
+        'Nv 2: Área 3×3 com 110% do dano físico + empurra 1 casela (Rec 3t).',
+        'Nv 3: Área 3×3 com 130% do dano físico + empurra 1 casela (Rec 4t).',
       ],
     },
   ],
@@ -1102,12 +1092,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 2,
       pmCost: 3,
-      cooldown: 0,
-      summary: 'Alcance 4: restaura PV de aliado (ou causa dano mágico Sagrado em Mortos-Vivos/Sombrios).',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Alcance 4 (Rec 2–4t): restaura PV de aliado (ou causa dano mágico Sagrado em Mortos-Vivos/Sombrios).',
       levelEffects: [
-        'Nv 1: Cura 15 + INT×2 PV (ou dano Sagrado equivalente em Mortos-Vivos).',
-        'Nv 2: Cura 30 + INT×2 PV (ou dano Sagrado equivalente em Mortos-Vivos).',
-        'Nv 3: Cura 45 + INT×3 PV (ou dano Sagrado equivalente em Mortos-Vivos).',
+        'Nv 1: Cura 15 + INT×2 PV ou dano Sagrado em Mortos-Vivos (Rec 2t).',
+        'Nv 2: Cura 30 + INT×2 PV ou dano Sagrado em Mortos-Vivos (Rec 3t).',
+        'Nv 3: Cura 45 + INT×3 PV ou dano Sagrado em Mortos-Vivos (Rec 4t).',
       ],
     },
     {
@@ -1119,12 +1110,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 2,
       pmCost: 2,
-      cooldown: 3,
-      summary: 'Alcance 4 (Rec 3t): dispara um raio concentrado de dano mágico Sagrado.',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Alcance 4 (Rec 2–4t): dispara um raio concentrado de dano mágico Sagrado.',
       levelEffects: [
-        'Nv 1: Dano mágico Sagrado (8 + INT×2,25 · Rec 3t).',
+        'Nv 1: Dano mágico Sagrado (8 + INT×2,25 · Rec 2t).',
         'Nv 2: Dano mágico Sagrado (12 + INT×2,5 · Rec 3t).',
-        'Nv 3: Dano mágico Sagrado (16 + INT×3 · Rec 3t).',
+        'Nv 3: Dano mágico Sagrado (16 + INT×3 · Rec 4t).',
       ],
     },
     {
@@ -1136,12 +1128,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 1,
       pmCost: 2,
-      cooldown: 1,
-      summary: 'Purifica efeitos negativos (Cegueira, Veneno, Lento, Sangramento, Queimadura) em aliado adjacente ou em si.',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Purifica efeitos negativos (Cegueira, Veneno, Lento, Sangramento, Queimadura) em aliado adjacente ou em si (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: Purifica 1 status negativo em si ou aliado adjacente.',
-        'Nv 2: Purifica até 2 status negativos em si ou aliado adjacente.',
-        'Nv 3: Purifica até 3 status negativos e restaura 12 PV.',
+        'Nv 1: Purifica 1 status negativo em si ou aliado adjacente (Rec 2t).',
+        'Nv 2: Purifica até 2 status negativos em si ou aliado adjacente (Rec 3t).',
+        'Nv 3: Purifica até 3 status negativos e restaura 12 PV (Rec 4t).',
       ],
     },
     {
@@ -1153,12 +1146,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 1,
       pmCost: 1,
-      cooldown: 1,
-      summary: 'Revela inimigos ocultos em área 3×3 centrada no Noviço.',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Revela inimigos ocultos em área 3×3 centrada no Noviço (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: Revela inimigos ocultos em área 3×3 ao redor.',
-        'Nv 2: Revela ocultos (3×3) e causa 8 dano Sagrado aos revelados.',
-        'Nv 3: Revela ocultos (3×3) e causa 14 dano Sagrado aos revelados.',
+        'Nv 1: Revela inimigos ocultos em área 3×3 ao redor (Rec 2t).',
+        'Nv 2: Revela ocultos (3×3) e causa 8 dano Sagrado aos revelados (Rec 3t).',
+        'Nv 3: Revela ocultos (3×3) e causa 14 dano Sagrado aos revelados (Rec 4t).',
       ],
     },
     {
@@ -1214,8 +1208,8 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       summary: 'Alcance 4–6: aplica Lento (-1 Movimento e -3 ESQ) em um inimigo por 3–5 turnos (Rec 4–6t).',
       levelEffects: [
         'Nv 1: Aplica Lento (-1 Movimento e -3 ESQ) por 3t (Rec 4t · Alcance 4 · 2 PM).',
-        'Nv 2: Aplica Lento (-1 Movimento e -3 ESQ) por 4t (Rec 5t · Alcance 5 · 2 PM).',
-        'Nv 3: Aplica Lento (-1 Movimento e -3 ESQ) por 5t (Rec 6t · Alcance 6 · 1 PM).',
+        'Nv 2: Aplica Lento (-1 Movimento e -3 ESQ) por 4t (Rec 5t · Alcance 5 · 3 PM).',
+        'Nv 3: Aplica Lento (-1 Movimento e -3 ESQ) por 5t (Rec 6t · Alcance 6 · 4 PM).',
       ],
     },
     {
@@ -1263,13 +1257,14 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       maxLevel: 3,
       tier: 1,
       paCost: 1,
-      pmCost: 1,
-      cooldown: 1,
-      summary: 'Avança até 3 caselas em linha reta ignorando terreno difícil; colidir causa dano contundente e empurra 1 casela.',
+      pmCost: 0,
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Avança até 3 caselas em linha reta ignorando terreno difícil; colidir causa dano contundente e empurra 1 casela (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: Avanço de 3 caselas; colisão causa 80% dano + empurra 1 casela.',
-        'Nv 2: Avanço de 3 caselas; colisão causa 105% dano + empurra 1 casela.',
-        'Nv 3: Avanço de 3 caselas; colisão causa 130% dano + empurra 1 casela.',
+        'Nv 1: Avanço de 3 caselas; colisão causa 80% dano + empurra 1 casela (Rec 2t).',
+        'Nv 2: Avanço de 3 caselas; colisão causa 105% dano + empurra 1 casela (Rec 3t).',
+        'Nv 3: Avanço de 3 caselas; colisão causa 130% dano + empurra 1 casela (Rec 4t).',
       ],
     },
     {
@@ -1281,12 +1276,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 2,
       pmCost: 2,
-      cooldown: 0,
-      summary: 'Chute giratório em área 3×3 centrada no Taekwon atingindo todos os inimigos adjacentes.',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Chute giratório em área 3×3 centrada no Taekwon atingindo todos os inimigos adjacentes (Rec 2–4t).',
       levelEffects: [
-        'Nv 1: Área 3×3 ao redor causando 90% do dano físico.',
-        'Nv 2: Área 3×3 ao redor causando 110% do dano físico.',
-        'Nv 3: Área 3×3 ao redor causando 130% do dano físico.',
+        'Nv 1: Área 3×3 ao redor causando 90% do dano físico (Rec 2t).',
+        'Nv 2: Área 3×3 ao redor causando 110% do dano físico (Rec 3t).',
+        'Nv 3: Área 3×3 ao redor causando 130% do dano físico (Rec 4t).',
       ],
     },
     {
@@ -1318,12 +1314,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       prerequisite: { skillId: 'taekwon_tornado_kick', level: 1 },
       paCost: 2,
       pmCost: 2,
-      cooldown: 1,
-      summary: 'Golpe físico adjacente com 50% + DEX×3% de chance de derrubar o alvo (Caído).',
+      cooldown: 2,
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Golpe físico adjacente com 50% + DEX×3% de chance de derrubar o alvo (Caído · Rec 2–4t).',
       levelEffects: [
-        'Nv 1: 100% dano físico + (50% + DEX×3%) chance de Caído.',
-        'Nv 2: 115% dano físico + (60% + DEX×3%) chance de Caído.',
-        'Nv 3: 130% dano físico + (70% + DEX×3%) chance de Caído.',
+        'Nv 1: 100% dano físico + (50% + DEX×3%) chance de Caído (Rec 2t).',
+        'Nv 2: 115% dano físico + (60% + DEX×3%) chance de Caído (Rec 3t).',
+        'Nv 3: 130% dano físico + (70% + DEX×3%) chance de Caído (Rec 4t).',
       ],
     },
     {
@@ -1337,15 +1334,26 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       paCost: 3,
       pmCost: 0,
       cooldown: 2,
-      summary: 'Desfere 3 ataques básicos consecutivos no alvo adjacente (rolando esquiva 3 vezes).',
+      cooldownByLevel: [2, 3, 4],
+      summary: 'Desfere 3 ataques básicos consecutivos no alvo adjacente (rolando esquiva 3 vezes · Rec 2–4t).',
       levelEffects: [
-        'Nv 1: 3 golpes consecutivos causando 85% do dano básico cada.',
-        'Nv 2: 3 golpes consecutivos causando 100% do dano básico cada.',
-        'Nv 3: 3 golpes consecutivos causando 115% do dano básico cada.',
+        'Nv 1: 3 golpes consecutivos causando 85% do dano básico cada (Rec 2t).',
+        'Nv 2: 3 golpes consecutivos causando 100% do dano básico cada (Rec 3t).',
+        'Nv 3: 3 golpes consecutivos causando 115% do dano básico cada (Rec 4t).',
       ],
     },
   ],
 };
+
+export function computeDexCooldownReduction(effectiveDex: number): number {
+  return Math.max(0, Math.floor(Math.max(0, effectiveDex) / 5));
+}
+
+export function applyDexCooldownReduction(baseCooldown: number, effectiveDex: number): number {
+  if (baseCooldown <= 0) return 0;
+  if (baseCooldown === 1) return 1;
+  return Math.max(2, baseCooldown - computeDexCooldownReduction(effectiveDex));
+}
 
 export function getSkillTreeForProfession(profession: ProfessionId): SkillTreeNode[] {
   return SKILL_TREES[profession] ?? SKILL_TREES.swordsman;
@@ -1635,6 +1643,12 @@ export function getMerchantEconomyPctFromSquad(squad: UnitCustomizationDraft[]):
   return maxLvl * 10; // 0%, 10%, 20%, 30%
 }
 
+// Active skills that cost PM scale +1 PM per level above Nv 1 (0 PM skills stay 0 PM).
+export function getScaledSkillPmCost(basePm: number, skillLevel: number): number {
+  if (basePm <= 0) return 0;
+  return basePm + Math.max(0, skillLevel - 1);
+}
+
 // Build runtime SkillDefinitions for a hero's learned active skills (level >= 1)
 export function buildActiveSkillDefinitionsForHero(
   profession: ProfessionId,
@@ -1648,6 +1662,7 @@ export function buildActiveSkillDefinitionsForHero(
     const doubleStrafe = lvlOf('archer_double_strafe');
     if (doubleStrafe > 0) {
       const mult = [0.6, 0.75, 0.9][doubleStrafe - 1];
+      const cd = 2 + doubleStrafe;
       out.push({
         id: 'archer_double_strafe',
         name: 'Rajada de Flechas',
@@ -1659,11 +1674,11 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'physical',
         useWeaponRange: true,
         range: 6,
-        cooldown: 3,
+        cooldown: cd,
         multiHitCount: 2,
         damageMultiplier: mult,
         requiresWeaponCategories: ['longbow_2h', 'crossbow_1h'],
-        description: `2 PA · 2 PM (Rec 3t): Dispara 2 flechas (${Math.round(mult * 100)}% do dano básico cada).`,
+        description: `2 PA · 2 PM (Rec ${cd}t): Dispara 2 flechas (${Math.round(mult * 100)}% do dano básico cada).`,
         synergyHint: 'Aplica flechas elementais e testa esquiva duas vezes.',
       });
     }
@@ -1671,6 +1686,7 @@ export function buildActiveSkillDefinitionsForHero(
     if (chargeArrow > 0) {
       const mult = [1.0, 1.15, 1.3][chargeArrow - 1];
       const stunTurns = [2, 3, 4][chargeArrow - 1];
+      const cd = 2 + chargeArrow;
       out.push({
         id: 'archer_charge_arrow',
         name: 'Disparo Violento',
@@ -1682,19 +1698,20 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'physical',
         useWeaponRange: true,
         range: 6,
-        cooldown: 3,
+        cooldown: cd,
         damageMultiplier: mult,
         pushDistance: 2,
         slamWallBonusStun: true,
         statusTurns: stunTurns,
         requiresWeaponCategories: ['longbow_2h', 'crossbow_1h'],
-        description: `2 PA · 0 PM (Rec 3t): ${Math.round(mult * 100)}% dano + empurra 2 caselas (colisão: Atordoa ${stunTurns}t).`,
+        description: `2 PA · 0 PM (Rec ${cd}t): ${Math.round(mult * 100)}% dano + empurra 2 caselas (colisão: Atordoa ${stunTurns}t).`,
         synergyHint: 'Empurre inimigos contra paredes ou buracos para controle.',
       });
     }
     const arrowShower = lvlOf('archer_arrow_shower');
     if (arrowShower > 0) {
       const mult = [0.8, 1.0, 1.2][arrowShower - 1];
+      const cd = 2 + arrowShower;
       out.push({
         id: 'archer_arrow_shower',
         name: 'Chuva de Flechas',
@@ -1706,12 +1723,12 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'physical',
         useWeaponRange: true,
         range: 6,
-        cooldown: 3,
+        cooldown: cd,
         damageMultiplier: mult,
         pushDistance: 1,
         ignoresHalfCover: true,
         requiresWeaponCategories: ['longbow_2h', 'crossbow_1h'],
-        description: `2 PA · 3 PM (Rec 3t): Área 3×3 com ${Math.round(mult * 100)}% dano + empurra 1 casela.`,
+        description: `2 PA · 3 PM (Rec ${cd}t): Área 3×3 com ${Math.round(mult * 100)}% dano + empurra 1 casela.`,
         synergyHint: 'Ignora meia cobertura e dispersa formações inimigas.',
       });
     }
@@ -1764,7 +1781,8 @@ export function buildActiveSkillDefinitionsForHero(
     const bash = lvlOf('swordsman_bash');
     if (bash > 0) {
       const mult = [1.3, 1.55, 1.8][bash - 1];
-      const stunTurns = [2, 3, 4][bash - 1];
+      const stunChance = [30, 50, 70][bash - 1];
+      const cd = 1 + bash;
       out.push({
         id: 'swordsman_bash',
         name: 'Golpe Fulminante',
@@ -1775,12 +1793,12 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'enemy_or_barrel',
         damageKind: 'physical',
         range: 1,
-        cooldown: 1,
+        cooldown: cd,
         damageMultiplier: mult,
-        stunChancePct: 30,
-        statusTurns: stunTurns,
-        description: `2 PA · 1 PM (Rec 1t): ${Math.round(mult * 100)}% dano físico + 30% de chance de Atordoar ${stunTurns}t.`,
-        synergyHint: 'Golpe principal de alto impacto com chance de atordoamento prolongado.',
+        stunChancePct: stunChance,
+        statusTurns: 2,
+        description: `2 PA · 1 PM (Rec ${cd}t): ${Math.round(mult * 100)}% dano físico + ${stunChance}% de chance de Atordoar 2t (teste de VIG).`,
+        synergyHint: 'Golpe principal de alto impacto com chance crescente de atordoamento por nível.',
       });
     }
     const provoke = lvlOf('swordsman_provoke');
@@ -1808,6 +1826,7 @@ export function buildActiveSkillDefinitionsForHero(
     if (magnum > 0) {
       const mult = [1.0, 1.2, 1.4][magnum - 1];
       const imbueTurns = [3, 4, 5][magnum - 1];
+      const cd = 1 + magnum;
       out.push({
         id: 'swordsman_magnum_break',
         name: 'Impacto Explosivo',
@@ -1819,12 +1838,12 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'physical',
         element: 'Fogo',
         range: 1,
-        cooldown: 2,
+        cooldown: cd,
         damageMultiplier: mult,
         pushDistance: 1,
         imbueElementTurns: imbueTurns,
         imbueBonusDamage: 4,
-        description: `2 PA · 3 PM (Rec 2t): Área 3×3 Fogo (${Math.round(mult * 100)}% dano), empurra 1 casela e imbui Fogo ${imbueTurns}t.`,
+        description: `2 PA · 3 PM (Rec ${cd}t): Área 3×3 Fogo (${Math.round(mult * 100)}% dano), empurra 1 casela e imbui Fogo ${imbueTurns}t.`,
         synergyHint: 'Limpa inimigos ao redor e deixa sua espada flamejante por vários turnos.',
       });
     }
@@ -1858,6 +1877,7 @@ export function buildActiveSkillDefinitionsForHero(
       const mult = [1.0, 1.15, 1.3][envenom - 1];
       const dot = [6, 10, 14][envenom - 1];
       const turns = [4, 5, 6][envenom - 1];
+      const cd = 1 + envenom;
       out.push({
         id: 'thief_envenom',
         name: 'Envenenar',
@@ -1868,17 +1888,18 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'enemy_or_barrel',
         damageKind: 'physical',
         range: 1,
-        cooldown: 1,
+        cooldown: cd,
         damageMultiplier: mult,
         appliesStatus: 'poisoned',
         statusTurns: turns,
         statusDamage: dot,
-        description: `2 PA · 1 PM (Rec 1t): ${Math.round(mult * 100)}% dano + aplica Veneno (${dot} dano/turno por ${turns}t).`,
+        description: `2 PA · 1 PM (Rec ${cd}t): ${Math.round(mult * 100)}% dano + aplica Veneno (${dot} dano/turno por ${turns}t).`,
         synergyHint: 'Desgasta inimigos de alta RD com dano contínuo prolongado.',
       });
     }
     const detox = lvlOf('thief_detoxify');
     if (detox > 0) {
+      const cd = 1 + detox;
       out.push({
         id: 'thief_detoxify',
         name: 'Desintoxicar',
@@ -1888,10 +1909,10 @@ export function buildActiveSkillDefinitionsForHero(
         pmCost: 1,
         targetType: 'self_or_ally',
         range: 1,
-        cooldown: 0,
+        cooldown: cd,
         cleanseNegativeCount: detox,
         healBase: detox === 1 ? 0 : detox === 2 ? 10 : 20,
-        description: `1 PA · 1 PM (Alc 1): Cura Veneno${detox >= 2 ? ' e outros status + cura leve' : ''} em si ou aliado adjacente.`,
+        description: `1 PA · 1 PM (Rec ${cd}t · Alc 1): Cura Veneno${detox >= 2 ? ' e outros status + cura leve' : ''} em si ou aliado adjacente.`,
         synergyHint: 'Remove venenos mortais e protege aliados adjacentes.',
       });
     }
@@ -1938,6 +1959,7 @@ export function buildActiveSkillDefinitionsForHero(
     const backSlide = lvlOf('thief_back_slide');
     if (backSlide > 0) {
       const fleeTurns = backSlide === 2 ? 2 : backSlide >= 3 ? 3 : 0;
+      const cd = 1 + backSlide;
       out.push({
         id: 'thief_back_slide',
         name: 'Recuar',
@@ -1947,12 +1969,12 @@ export function buildActiveSkillDefinitionsForHero(
         pmCost: 1,
         targetType: 'dash_tile',
         range: 3,
-        cooldown: 1,
+        cooldown: cd,
         dashRange: 3,
         isBackwardLeap: true,
         selfFleeBonus: backSlide > 1 ? backSlide - 1 : 0,
         statusTurns: fleeTurns > 0 ? fleeTurns : undefined,
-        description: `1 PA · 1 PM (Rec 1t): Salta até 3 caselas em linha reta sem sofrer reações${backSlide > 1 ? ` (+${backSlide - 1} ESQ por ${fleeTurns}t)` : ''}.`,
+        description: `1 PA · 1 PM (Rec ${cd}t): Salta até 3 caselas em linha reta sem sofrer reações${backSlide > 1 ? ` (+${backSlide - 1} ESQ por ${fleeTurns}t)` : ''}.`,
         synergyHint: 'Reposicionamento tático rápido para fugir ou ganhar vantagem defensiva.',
       });
     }
@@ -1983,6 +2005,7 @@ export function buildActiveSkillDefinitionsForHero(
     const rapid = lvlOf('gunslinger_rapid_shower');
     if (rapid > 0) {
       const mult = [1.0, 1.15, 1.3][rapid - 1];
+      const cd = 2 + rapid;
       out.push({
         id: 'gunslinger_rapid_shower',
         name: 'Rajada Certeira',
@@ -1994,18 +2017,19 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'physical',
         useWeaponRange: true,
         range: 4,
-        cooldown: 3,
+        cooldown: cd,
         damageMultiplier: mult,
         noMeleeRangedPenalty: true,
         pushDistance: 1,
         requiresWeaponCategories: ['pistol_1h'],
-        description: `2 PA · 1 PM (Rec 3t · Pistola): ${Math.round(mult * 100)}% dano sem penalidade a curta distância + empurra 1 casela.`,
+        description: `2 PA · 1 PM (Rec ${cd}t · Pistola): ${Math.round(mult * 100)}% dano sem penalidade a curta distância + empurra 1 casela.`,
         synergyHint: 'Afasta inimigos que colaram no Justiceiro.',
       });
     }
     const desperado = lvlOf('gunslinger_desperado');
     if (desperado > 0) {
       const mult = [1.0, 1.2, 1.4][desperado - 1];
+      const cd = 2 + desperado;
       out.push({
         id: 'gunslinger_desperado',
         name: 'Desperado',
@@ -2017,17 +2041,18 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'physical',
         element: 'Fogo',
         range: 1,
-        cooldown: 2,
+        cooldown: cd,
         damageMultiplier: mult,
         noMeleeRangedPenalty: true,
         requiresWeaponCategories: ['pistol_1h'],
-        description: `2 PA · 3 PM (Rec 2t · Pistola): Área 3×3 centrada em si com ${Math.round(mult * 100)}% dano de Fogo.`,
+        description: `2 PA · 3 PM (Rec ${cd}t · Pistola): Área 3×3 centrada em si com ${Math.round(mult * 100)}% dano de Fogo.`,
         synergyHint: 'Devastador quando cercado por múltiplos inimigos.',
       });
     }
     const gatling = lvlOf('gunslinger_gatling_bomb');
     if (gatling > 0) {
       const mult = [0.95, 1.15, 1.35][gatling - 1];
+      const cd = 2 + gatling;
       out.push({
         id: 'gunslinger_gatling_bomb',
         name: 'Tiro Bombinha',
@@ -2039,11 +2064,11 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'physical',
         element: 'Fogo',
         range: 5,
-        cooldown: 3,
+        cooldown: cd,
         damageMultiplier: mult,
         ignoresHalfCover: true,
         requiresWeaponCategories: ['pistol_1h', 'rifle_2h'],
-        description: `2 PA · 3 PM (Rec 3t · Alc 5): Explosão 3×3 causando ${Math.round(mult * 100)}% dano de Fogo.`,
+        description: `2 PA · 3 PM (Rec ${cd}t · Alc 5): Explosão 3×3 causando ${Math.round(mult * 100)}% dano de Fogo.`,
         synergyHint: 'Explode grupos à distância e detona barris.',
       });
     }
@@ -2051,6 +2076,7 @@ export function buildActiveSkillDefinitionsForHero(
     if (tracking > 0) {
       const mult = [1.2, 1.4, 1.6][tracking - 1];
       const dc = [2, 3, 4][tracking - 1];
+      const cd = 2 + tracking;
       out.push({
         id: 'gunslinger_tracking',
         name: 'Rastrear o Alvo',
@@ -2062,12 +2088,12 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'physical',
         useWeaponRange: true,
         range: 6,
-        cooldown: 3,
+        cooldown: cd,
         damageMultiplier: mult,
         skillPrecisionBonus: dc,
         ignoreRdPct: 0.5,
         requiresWeaponCategories: ['rifle_2h'],
-        description: `2 PA · 2 PM (Rec 3t · Rifle 2M): ${Math.round(mult * 100)}% dano, +${dc} DC e ignora 50% da RD Física.`,
+        description: `2 PA · 2 PM (Rec ${cd}t · Rifle 2M): ${Math.round(mult * 100)}% dano, +${dc} DC e ignora 50% da RD Física.`,
         synergyHint: 'Abate golens e tanques blindados à longa distância.',
       });
     }
@@ -2102,6 +2128,7 @@ export function buildActiveSkillDefinitionsForHero(
     if (bolt > 0) {
       const base = [8, 12, 16][bolt - 1];
       const intMult = [2.5, 2.5, 3][bolt - 1];
+      const cd = 1 + bolt;
       out.push({
         id: 'mage_elemental_bolt',
         name: 'Lança Elemental',
@@ -2113,13 +2140,13 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'magic',
         element: 'Fogo',
         range: 5,
-        cooldown: 3,
+        cooldown: cd,
         bonusFlatDamage: base,
         powerStatOverride: 'INT',
         powerStatMultiplier: intMult,
         ignoresHalfCover: true,
         requiresElementChoice: ['Fogo', 'Água', 'Vento'],
-        description: `2 PA · 2 PM (Rec 3t · Alc 5): Escolhe Fogo, Gelo (Água) ou Raios (Vento) · Dano ${base} + INT×${intMult}.`,
+        description: `2 PA · 2 PM (Rec ${cd}t · Alc 5): Escolhe Fogo, Gelo (Água) ou Raios (Vento) · Dano ${base} + INT×${intMult}.`,
         synergyHint: 'Cajado 2M reduz o custo em -1 PM; explore fraquezas elementais.',
       });
     }
@@ -2128,6 +2155,7 @@ export function buildActiveSkillDefinitionsForHero(
       const base = [9, 14, 18][fireball - 1];
       const intMult = [2.25, 2.5, 3][fireball - 1];
       const burnTurns = fireball === 2 ? 3 : fireball >= 3 ? 4 : undefined;
+      const cd = 1 + fireball;
       out.push({
         id: 'mage_fireball',
         name: 'Bola de Fogo',
@@ -2139,7 +2167,7 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'magic',
         element: 'Fogo',
         range: 5,
-        cooldown: 3,
+        cooldown: cd,
         bonusFlatDamage: base,
         powerStatOverride: 'INT',
         powerStatMultiplier: intMult,
@@ -2147,7 +2175,7 @@ export function buildActiveSkillDefinitionsForHero(
         appliesStatus: fireball >= 2 ? 'burning' : undefined,
         statusTurns: burnTurns,
         statusDamage: fireball >= 2 ? 6 : undefined,
-        description: `2 PA · 3 PM (Rec 3t · Alc 5): Explosão 3×3 de Fogo (${base} + INT×${intMult})${burnTurns ? ` + Combustão ${burnTurns}t` : ''}.`,
+        description: `2 PA · 3 PM (Rec ${cd}t · Alc 5): Explosão 3×3 de Fogo (${base} + INT×${intMult})${burnTurns ? ` + Combustão ${burnTurns}t` : ''}.`,
         synergyHint: 'Devasta agrupamentos inimigos e detona barris.',
       });
     }
@@ -2156,6 +2184,7 @@ export function buildActiveSkillDefinitionsForHero(
       const base = [8, 12, 16][frost - 1];
       const intMult = [2.25, 2.5, 3][frost - 1];
       const ccTurns = [2, 3, 4][frost - 1];
+      const cd = 1 + frost;
       out.push({
         id: 'mage_frost_diver',
         name: 'Rajada Congelante',
@@ -2167,14 +2196,14 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'magic',
         element: 'Água',
         range: 4,
-        cooldown: 3,
+        cooldown: cd,
         bonusFlatDamage: base,
         powerStatOverride: 'INT',
         powerStatMultiplier: intMult,
         freezeOrSlowSplit: true,
         statusTurns: ccTurns,
         ignoresHalfCover: true,
-        description: `2 PA · 3 PM (Rec 3t · Alc 4): Dano de Água (${base} + INT×${intMult}) · 50% Congelar / 50% Lento ${ccTurns}t.`,
+        description: `2 PA · 3 PM (Rec ${cd}t · Alc 4): Dano de Água (${base} + INT×${intMult}) · 50% Congelar / 50% Lento ${ccTurns}t.`,
         synergyHint: 'Ótimo controle tático contra monstros de Fogo.',
       });
     }
@@ -2223,6 +2252,7 @@ export function buildActiveSkillDefinitionsForHero(
     const sight = lvlOf('mage_sight');
     if (sight > 0) {
       const dmg = [0, 8, 14][sight - 1];
+      const cd = 1 + sight;
       out.push({
         id: 'mage_sight',
         name: 'Chama Reveladora',
@@ -2232,11 +2262,11 @@ export function buildActiveSkillDefinitionsForHero(
         pmCost: 1,
         targetType: 'self',
         range: 0,
-        cooldown: 1,
+        cooldown: cd,
         revealsHiddenRadius: 1,
         revealDamage: dmg,
         element: 'Fogo',
-        description: `1 PA · 1 PM (Rec 1t): Revela inimigos ocultos em área 3×3 ao redor${dmg > 0 ? ` (+${dmg} dano de Fogo)` : ''}.`,
+        description: `1 PA · 1 PM (Rec ${cd}t): Revela inimigos ocultos em área 3×3 ao redor${dmg > 0 ? ` (+${dmg} dano de Fogo)` : ''}.`,
         synergyHint: 'Cancela Esconderijo de inimigos furtivos.',
       });
     }
@@ -2247,6 +2277,7 @@ export function buildActiveSkillDefinitionsForHero(
     if (warcry > 0) {
       const dmg = [2, 4, 6][warcry - 1];
       const turns = [3, 4, 5][warcry - 1];
+      const radius = [3, 4, 5][warcry - 1];
       const cd = turns + 1;
       out.push({
         id: 'merchant_loud_exclamation',
@@ -2256,18 +2287,19 @@ export function buildActiveSkillDefinitionsForHero(
         paCost: 1,
         pmCost: 2,
         targetType: 'self',
-        range: 3,
+        range: radius,
         cooldown: cd,
         warcryForBonus: warcry,
         warcryDmgBonus: dmg,
         statusTurns: turns,
-        description: `1 PA · 2 PM (Rec ${cd}t): +${warcry} FOR e +${dmg} Dano Físico para si e aliados em raio 3 por ${turns}t.`,
-        synergyHint: 'Fortalece toda a linha de frente por múltiplos turnos.',
+        description: `1 PA · 2 PM (Rec ${cd}t): +${warcry} FOR e +${dmg} Dano Físico para si e aliados em raio ${radius} por ${turns}t.`,
+        synergyHint: 'Fortalece toda a linha de frente com alcance crescente por nível.',
       });
     }
     const mammonite = lvlOf('merchant_mammonite');
     if (mammonite > 0) {
       const mult = [1.75, 2.25, 2.85][mammonite - 1];
+      const cd = 1 + mammonite;
       out.push({
         id: 'merchant_mammonite',
         name: 'Mammonita',
@@ -2280,17 +2312,18 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'enemy_or_barrel',
         damageKind: 'physical',
         range: 1,
-        cooldown: 1,
+        cooldown: cd,
         damageMultiplier: mult,
         ignoreRdPct: 0.35,
         skillPrecisionBonus: 2,
-        description: `2 PA · ${inRunMode ? '6 Ouro' : '2 PM (Arena)'} (Rec 1t): Ataque adjacente com +${Math.round((mult - 1) * 100)}% dano, +2 DC e ignora 35% da RD Física!`,
+        description: `2 PA · ${inRunMode ? '6 Ouro' : '2 PM (Arena)'} (Rec ${cd}t): Ataque adjacente com +${Math.round((mult - 1) * 100)}% dano, +2 DC e ignora 35% da RD Física!`,
         synergyHint: 'Golpe anti-chefe devastador — a IA reserva esta técnica exclusivamente para Chefes.',
       });
     }
     const cartRev = lvlOf('merchant_cart_revolution');
     if (cartRev > 0) {
       const mult = [0.9, 1.1, 1.3][cartRev - 1];
+      const cd = 1 + cartRev;
       out.push({
         id: 'merchant_cart_revolution',
         name: 'Cavalo-de-Pau',
@@ -2301,10 +2334,10 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'area_3x3_self',
         damageKind: 'physical',
         range: 1,
-        cooldown: 1,
+        cooldown: cd,
         damageMultiplier: mult,
         pushDistance: 1,
-        description: `2 PA · 1 PM (Rec 1t): Área 3×3 ao redor com ${Math.round(mult * 100)}% dano + empurra 1 casela.`,
+        description: `2 PA · 1 PM (Rec ${cd}t): Área 3×3 ao redor com ${Math.round(mult * 100)}% dano + empurra 1 casela.`,
         synergyHint: 'Abre espaço contra cercos inimigos com baixo custo de PM.',
       });
     }
@@ -2320,9 +2353,9 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'enemy_or_barrel',
         damageKind: 'physical',
         range: 1,
-        cooldown: 1,
+        cooldown: 2,
         guaranteedFollowupHit: true,
-        description: `2 PA · 0 PM (Rec 1t): Ataque básico adjacente; se acertar, desfere 2º golpe garantido sem esquiva!`,
+        description: `2 PA · 0 PM (Rec 2t): Ataque básico adjacente; se acertar, desfere 2º golpe garantido sem esquiva!`,
         synergyHint: 'Excelente contra alvos ágeis se o primeiro golpe conectar.',
       });
     }
@@ -2333,6 +2366,7 @@ export function buildActiveSkillDefinitionsForHero(
     if (heal > 0) {
       const base = [15, 30, 45][heal - 1];
       const intScale = [2, 2, 3][heal - 1];
+      const cd = 1 + heal;
       out.push({
         id: 'acolyte_heal',
         name: 'Curar',
@@ -2344,11 +2378,11 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'magic',
         element: 'Sagrado',
         range: 4,
-        cooldown: 0,
+        cooldown: cd,
         healBase: base,
         healIntScale: intScale,
         healCanDamageUndeadOrShadow: true,
-        description: `2 PA · 3 PM (Alc 4): Restaura ${base} + INT×${intScale} PV em aliado ou causa dano Sagrado em Mortos-Vivos/Sombrios.`,
+        description: `2 PA · 3 PM (Rec ${cd}t · Alc 4): Restaura ${base} + INT×${intScale} PV em aliado ou causa dano Sagrado em Mortos-Vivos/Sombrios.`,
         synergyHint: 'Cajado/Bastão 2M amplia a cura em +15% e +1 de alcance.',
       });
     }
@@ -2399,7 +2433,7 @@ export function buildActiveSkillDefinitionsForHero(
     const decAgi = lvlOf('acolyte_decrease_agi');
     if (decAgi > 0) {
       const range = [4, 5, 6][decAgi - 1];
-      const pmCost = decAgi === 3 ? 1 : 2;
+      const pmCost = 2;
       const turns = [3, 4, 5][decAgi - 1];
       const cd = turns + 1;
       out.push({
@@ -2441,6 +2475,7 @@ export function buildActiveSkillDefinitionsForHero(
     if (holyLight > 0) {
       const base = [8, 12, 16][holyLight - 1];
       const intMult = [2.25, 2.5, 3][holyLight - 1];
+      const cd = 1 + holyLight;
       out.push({
         id: 'acolyte_holy_light',
         name: 'Luz Divina',
@@ -2452,17 +2487,18 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'magic',
         element: 'Sagrado',
         range: 4,
-        cooldown: 3,
+        cooldown: cd,
         bonusFlatDamage: base,
         powerStatOverride: 'INT',
         powerStatMultiplier: intMult,
         ignoresHalfCover: true,
-        description: `2 PA · 2 PM (Rec 3t · Alc 4): Dano mágico Sagrado (${base} + INT×${intMult}).`,
+        description: `2 PA · 2 PM (Rec ${cd}t · Alc 4): Dano mágico Sagrado (${base} + INT×${intMult}).`,
         synergyHint: 'Eficaz contra qualquer alvo e devastador em Sombrios.',
       });
     }
     const cure = lvlOf('acolyte_cure');
     if (cure > 0) {
+      const cd = 1 + cure;
       out.push({
         id: 'acolyte_cure',
         name: 'Medicar',
@@ -2472,16 +2508,17 @@ export function buildActiveSkillDefinitionsForHero(
         pmCost: 2,
         targetType: 'self_or_ally',
         range: 1,
-        cooldown: 1,
+        cooldown: cd,
         cleanseNegativeCount: cure,
         healBase: cure === 3 ? 12 : 0,
-        description: `1 PA · 2 PM (Rec 1t · Alc 1): Purifica ${cure} status negativo(s) em si ou aliado adjacente${cure === 3 ? ' (+12 PV)' : ''}.`,
+        description: `1 PA · 2 PM (Rec ${cd}t · Alc 1): Purifica ${cure} status negativo(s) em si ou aliado adjacente${cure === 3 ? ' (+12 PV)' : ''}.`,
         synergyHint: 'Limpa cegueira, veneno e lentidão de aliados adjacentes.',
       });
     }
     const ruwach = lvlOf('acolyte_ruwach');
     if (ruwach > 0) {
       const dmg = [0, 8, 14][ruwach - 1];
+      const cd = 1 + ruwach;
       out.push({
         id: 'acolyte_ruwach',
         name: 'Revelação',
@@ -2491,11 +2528,11 @@ export function buildActiveSkillDefinitionsForHero(
         pmCost: 1,
         targetType: 'self',
         range: 0,
-        cooldown: 1,
+        cooldown: cd,
         revealsHiddenRadius: 1,
         revealDamage: dmg,
         element: 'Sagrado',
-        description: `1 PA · 1 PM (Rec 1t): Revela inimigos ocultos em área 3×3 ao redor${dmg > 0 ? ` (+${dmg} dano Sagrado)` : ''}.`,
+        description: `1 PA · 1 PM (Rec ${cd}t): Revela inimigos ocultos em área 3×3 ao redor${dmg > 0 ? ` (+${dmg} dano Sagrado)` : ''}.`,
         synergyHint: 'Expõe inimigos escondidos ao redor do Noviço.',
       });
     }
@@ -2505,28 +2542,30 @@ export function buildActiveSkillDefinitionsForHero(
     const running = lvlOf('taekwon_running_jump');
     if (running > 0) {
       const mult = [0.8, 1.05, 1.3][running - 1];
+      const cd = 1 + running;
       out.push({
         id: 'taekwon_running_jump',
         name: 'Corrida & Salto',
         category: 'class_skill',
         skillLevel: running,
         paCost: 1,
-        pmCost: 1,
+        pmCost: 0,
         targetType: 'dash_tile',
         damageKind: 'physical',
         range: 3,
-        cooldown: 1,
+        cooldown: cd,
         dashRange: 3,
         isDashCollision: true,
         damageMultiplier: mult,
         pushDistance: 1,
-        description: `1 PA · 1 PM (Rec 1t): Avança até 3 caselas em linha reta; colidir em inimigo causa ${Math.round(mult * 100)}% dano + empurra 1 casela.`,
+        description: `1 PA · 0 PM (Rec ${cd}t): Avança até 3 caselas em linha reta; colidir em inimigo causa ${Math.round(mult * 100)}% dano + empurra 1 casela.`,
         synergyHint: 'Fecha distância rapidamente e já abre combo corpo a corpo.',
       });
     }
     const tornado = lvlOf('taekwon_tornado_kick');
     if (tornado > 0) {
       const mult = [0.9, 1.1, 1.3][tornado - 1];
+      const cd = 1 + tornado;
       out.push({
         id: 'taekwon_tornado_kick',
         name: 'Chute do Tornado',
@@ -2537,9 +2576,9 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'area_3x3_self',
         damageKind: 'physical',
         range: 1,
-        cooldown: 0,
+        cooldown: cd,
         damageMultiplier: mult,
-        description: `2 PA · 2 PM: Chute giratório 3×3 ao redor causando ${Math.round(mult * 100)}% dano físico.`,
+        description: `2 PA · 2 PM (Rec ${cd}t): Chute giratório 3×3 ao redor causando ${Math.round(mult * 100)}% dano físico.`,
         synergyHint: 'Aplica o elemento ativo da Brisa Leve em todos os alvos.',
       });
     }
@@ -2547,6 +2586,7 @@ export function buildActiveSkillDefinitionsForHero(
     if (sweep > 0) {
       const mult = [1.0, 1.15, 1.3][sweep - 1];
       const basePct = [50, 60, 70][sweep - 1];
+      const cd = 1 + sweep;
       out.push({
         id: 'taekwon_sweep_kick',
         name: 'Rasteira',
@@ -2557,16 +2597,17 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'enemy_or_barrel',
         damageKind: 'physical',
         range: 1,
-        cooldown: 1,
+        cooldown: cd,
         damageMultiplier: mult,
         proneBaseChancePct: basePct,
-        description: `2 PA · 2 PM (Rec 1t): ${Math.round(mult * 100)}% dano + ${basePct}%+DEX×3% de chance de Derrubar (Caído).`,
+        description: `2 PA · 2 PM (Rec ${cd}t): ${Math.round(mult * 100)}% dano + ${basePct}%+DEX×3% de chance de Derrubar (Caído).`,
         synergyHint: 'Derrube antes de usar Sequência para golpes devastadores.',
       });
     }
     const combo = lvlOf('taekwon_combo_sequence');
     if (combo > 0) {
       const mult = [0.85, 1.0, 1.15][combo - 1];
+      const cd = 1 + combo;
       out.push({
         id: 'taekwon_combo_sequence',
         name: 'Sequência',
@@ -2577,10 +2618,10 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'enemy_or_barrel',
         damageKind: 'physical',
         range: 1,
-        cooldown: 2,
+        cooldown: cd,
         multiHitCount: 3,
         damageMultiplier: mult,
-        description: `3 PA · 0 PM (Rec 2t): Desfere 3 ataques básicos seguidos (${Math.round(mult * 100)}% dano cada, rolando esquiva 3×).`,
+        description: `3 PA · 0 PM (Rec ${cd}t): Desfere 3 ataques básicos seguidos (${Math.round(mult * 100)}% dano cada, rolando esquiva 3×).`,
         synergyHint: 'Combo de 3 golpes que aproveita Brisa Leve e Kihop.',
       });
     }
@@ -2605,6 +2646,32 @@ export function buildActiveSkillDefinitionsForHero(
         description: `1 PA · 3 PM (Rec ${cd}t): Encanta chutes em Fogo/Água/Vento/Terra por ${turns}t (+${bonusDmg} dano).`,
         synergyHint: 'Adapta o Taekwon contra qualquer bioma ou chefe por vários turnos.',
       });
+    }
+  }
+
+  for (const sk of out) {
+    if (sk.category !== 'class_skill') continue;
+    const lvl = sk.skillLevel ?? 1;
+    if (lvl <= 1) continue;
+    const oldPm = sk.pmCost;
+    if (oldPm > 0) {
+      const scaledPm = getScaledSkillPmCost(oldPm, lvl);
+      sk.pmCost = scaledPm;
+      sk.description = sk.description.replace(
+        new RegExp(`·\\s*${oldPm}\\s*PM`),
+        `· ${scaledPm} PM`,
+      );
+    }
+    if (sk.arenaPmCostOverride && sk.arenaPmCostOverride > 0) {
+      const oldArenaPm = sk.arenaPmCostOverride;
+      const scaledArenaPm = getScaledSkillPmCost(oldArenaPm, lvl);
+      sk.arenaPmCostOverride = scaledArenaPm;
+      if (oldPm <= 0) {
+        sk.description = sk.description.replace(
+          new RegExp(`${oldArenaPm}\\s*PM\\s*\\(Arena\\)`),
+          `${scaledArenaPm} PM (Arena)`,
+        );
+      }
     }
   }
 

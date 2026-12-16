@@ -16,7 +16,7 @@ import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions
 import { RACE_DEFINITIONS } from '../game/races';
 import { CombatUnit } from '../game/types';
 import { AutoPersonaDropdown } from './AutoPersonaDropdown';
-import { ArchetypeIcon } from './SetupOverlay';
+import { UnitAvatarFrame } from './SpriteVisuals';
 
 interface InitiativeBarProps {
   round: number;
@@ -29,11 +29,16 @@ interface InitiativeBarProps {
   showLog: boolean;
   showAutoToggle?: boolean;
   unitAutoPersonas?: Record<string, AiPersonaId>;
+  unitAutoPersonaTargets?: Record<string, string>;
   onFocusUnit: (unit: CombatUnit) => void;
   onToggleMute: () => void;
   onToggleLog: () => void;
   onAutoMenuOpenChange?: (open: boolean) => void;
-  onSelectUnitAutoPersona?: (unitId: string, personaId: AiPersonaId) => void;
+  onSelectUnitAutoPersona?: (
+    unitId: string,
+    personaId: AiPersonaId,
+    targetAllyId?: string | null,
+  ) => void;
   onDisableUnitAuto?: (unitId: string) => void;
   onReturnToSetup: () => void;
 }
@@ -49,6 +54,7 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
   showLog,
   showAutoToggle = false,
   unitAutoPersonas = {},
+  unitAutoPersonaTargets = {},
   onFocusUnit,
   onToggleMute,
   onToggleLog,
@@ -78,6 +84,20 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
   );
   const activeUnitPersonaId =
     aiTargetUnit && canConfigureActiveAuto ? unitAutoPersonas[aiTargetUnit.id] : undefined;
+  const activeUnitTargetAllyId =
+    aiTargetUnit && canConfigureActiveAuto
+      ? (unitAutoPersonaTargets[aiTargetUnit.id] ?? null)
+      : null;
+  const allyCandidates = aiTargetUnit
+    ? units
+        .filter((u) => u.team === 'blue' && !u.isEscortNpc && u.id !== aiTargetUnit.id)
+        .map((u) => ({
+          id: u.id,
+          name: u.name.replace(' (Azul)', '').replace(' (Vermelho)', ''),
+          professionName: PROFESSION_DEFINITIONS[resolveProfessionId(u.profession)].name,
+          isDefeated: !u.alive,
+        }))
+    : [];
   const recommendedPersonaId = aiTargetUnit
     ? getDefaultPersonaForUnit(aiTargetUnit)
     : undefined;
@@ -121,25 +141,25 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
   return (
     <div className="pointer-events-none fixed top-3 left-3 right-3 z-20 flex items-start justify-between gap-3">
       {/* Top-Left Round & Run Label + Return */}
-      <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[#4a3723] bg-[#14100d]/94 px-3 py-1.5 shadow-lg">
+      <div className="pointer-events-auto ro-hud-bar flex items-center gap-2 rounded-xl px-3 py-1.5">
         {runLabel && (
           <>
-            <span className="font-mono text-xs font-bold text-amber-300 tabular-nums whitespace-nowrap">
+            <span className="font-mono text-xs font-bold text-[#f4cc6c] tabular-nums whitespace-nowrap">
               {runLabel}
             </span>
-            <span className="h-3.5 w-px bg-[#3a2b1d]" />
+            <span className="h-3.5 w-px bg-[#2b446e]" />
           </>
         )}
-        <span className="font-display text-xs font-bold tracking-wider text-[#f4efe6] tabular-nums whitespace-nowrap">
+        <span className="font-display text-xs font-bold tracking-wider text-[#f4f7ff] tabular-nums whitespace-nowrap">
           RODADA {round}
         </span>
-        <span className="h-3.5 w-px bg-[#3a2b1d]" />
+        <span className="h-3.5 w-px bg-[#2b446e]" />
         <button
           onClick={onReturnToSetup}
           title="Voltar à Taverna / Configuração"
-          className="flex items-center gap-1 text-xs font-semibold text-[#d6cbb8] hover:text-amber-300 transition cursor-pointer whitespace-nowrap shrink-0"
+          className="flex items-center gap-1 text-xs font-semibold text-[#cfe0f8] hover:text-[#f4cc6c] transition cursor-pointer whitespace-nowrap shrink-0"
         >
-          <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+          <RotateCcw className="w-3.5 h-3.5 text-[#f4cc6c]" />
           Menu
         </button>
       </div>
@@ -147,14 +167,14 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
       {/* Top-Center Initiative Queue */}
       <div
         ref={outerRef}
-        className="pointer-events-auto relative rounded-lg border border-[#4a3723] bg-[#14100d]/94 px-2.5 pt-1.5 pb-3.5 shadow-lg"
+        className="pointer-events-auto ro-hud-bar relative rounded-xl px-2.5 pt-1.5 pb-3.5"
       >
         <div
           ref={stripRef}
           onScroll={updateArrowPos}
           className="flex items-center gap-1.5 overflow-x-auto max-w-[56vw] tactical-scroll"
         >
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#9f917c] px-1 shrink-0">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#8ca6cf] px-1 shrink-0">
             Iniciativa
           </span>
           {orderedUnits.map((u) => {
@@ -167,10 +187,13 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
             const assignedPersona = assignedPersonaId
               ? AI_PERSONAS[assignedPersonaId]
               : undefined;
-            const subtitle =
+            const monsterSub =
               u.isMonster && u.monsterSubclass
-                ? MONSTER_SUBCLASSES[u.monsterSubclass].name
-                : `${PROFESSION_DEFINITIONS[profId].name} · ${RACE_DEFINITIONS[u.race]?.name ?? 'Humano'}`;
+                ? MONSTER_SUBCLASSES[u.monsterSubclass]
+                : undefined;
+            const subtitle = monsterSub
+              ? monsterSub.name
+              : `${PROFESSION_DEFINITIONS[profId].name} · ${RACE_DEFINITIONS[u.race]?.name ?? 'Humano'}`;
             const personaNote = assignedPersona
               ? ` · Automático: ${assignedPersona.name}`
               : '';
@@ -179,26 +202,33 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
                 key={u.id}
                 onClick={() => onFocusUnit(u)}
                 title={`${u.name} (${subtitle}) · Ini ${u.initiative} · PV ${u.hp}/${u.maxHp} · PM ${u.pm}/${u.maxPm}${personaNote} (Clique para fixar status)`}
-                className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-left transition shrink-0 cursor-pointer ${
+                className={`flex items-center gap-1.5 rounded-lg border px-1.5 py-1 text-left transition shrink-0 cursor-pointer ${
                   isActive
                     ? isBlue
-                      ? 'border-sky-400 bg-sky-950/45 text-white'
-                      : 'border-amber-400 bg-amber-950/45 text-white'
+                      ? 'border-[#f4cc6c] bg-[#1a3461] text-white shadow-[0_0_10px_rgba(244,204,108,0.28)]'
+                      : 'border-[#f4cc6c] bg-[#421c2c] text-white shadow-[0_0_10px_rgba(244,204,108,0.28)]'
                     : isPinned
-                      ? 'border-amber-400/80 bg-[#231b13] text-amber-100'
-                      : 'border-[#36281b] bg-[#1a1410] text-[#d6cbb8] hover:border-[#5e4730]'
-                } ${isPinned && isActive ? 'ring-1 ring-amber-300/80' : ''}`}
+                      ? 'border-amber-300/80 bg-[#1c2e50] text-amber-100'
+                      : 'border-[#29416a] bg-[#111f37] text-[#cfe0f8] hover:border-[#4b72ad]'
+                } ${isPinned && isActive ? 'ring-1 ring-[#f4cc6c]' : ''}`}
               >
                 <span
                   ref={(el) => {
                     iconRefs.current[u.id] = el;
                   }}
-                  className={isBlue ? 'text-sky-300' : 'text-rose-400'}
+                  className="shrink-0"
                 >
-                  <ArchetypeIcon
-                    classId={u.unitClass}
-                    aptitude={profId}
-                    className="w-3 h-3"
+                  <UnitAvatarFrame
+                    isMonster={u.isMonster}
+                    profession={profId}
+                    gender={u.gender}
+                    headSpriteId={u.headSpriteId}
+                    monsterSubclass={u.monsterSubclass}
+                    team={u.team}
+                    size="xs"
+                    active={isActive}
+                    isBoss={Boolean(monsterSub?.isBoss)}
+                    name={u.name}
                   />
                 </span>
                 <div className="min-w-[54px]">
@@ -206,16 +236,20 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
                     <span className="truncate max-w-[70px]">
                       {u.name.replace(' (Azul)', '').replace(' (Vermelho)', '')}
                     </span>
-                    <span className="flex items-center gap-0.5 font-mono text-[#9f917c] tabular-nums">
+                    <span className="flex items-center gap-0.5 font-mono text-[#9eb6db] tabular-nums">
                       {assignedPersona && (
-                        <Bot className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                        <Bot className="w-2.5 h-2.5 text-[#f4cc6c] shrink-0" />
                       )}
                       {u.initiative}
                     </span>
                   </div>
-                  <div className="mt-1 h-1 w-full rounded-full bg-[#2a2017] overflow-hidden">
+                  <div className="mt-1 h-1.5 w-full rounded-full bg-[#0a1324] overflow-hidden border border-[#24395e]">
                     <div
-                      className={`h-full ${isBlue ? 'bg-sky-400' : 'bg-rose-500'}`}
+                      className={`h-full transition-all ${
+                        isBlue
+                          ? 'bg-gradient-to-r from-emerald-500 to-sky-400'
+                          : 'bg-gradient-to-r from-rose-600 to-rose-400'
+                      }`}
                       style={{ width: `${hpPct}%` }}
                     />
                   </div>
@@ -236,9 +270,7 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
               width="12"
               height="8"
               viewBox="0 0 12 8"
-              className={
-                arrowPos.team === 'blue' ? 'text-sky-400' : 'text-amber-400'
-              }
+              className="text-[#f4cc6c]"
             >
               <polygon points="6,0 12,8 0,8" fill="currentColor" />
             </svg>
@@ -247,21 +279,23 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
       </div>
 
       {/* Top-Right Per-Character Auto Persona Dropdown, Audio & Log Controls */}
-      <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[#4a3723] bg-[#14100d]/94 px-2.5 py-1.5 shadow-lg">
+      <div className="pointer-events-auto ro-hud-bar flex items-center gap-2 rounded-xl px-2.5 py-1.5">
         {showAutoToggle && (
           <>
             <AutoPersonaDropdown
               heroName={activeUnitCleanName}
               professionName={activeProfName}
               selectedPersonaId={activeUnitPersonaId}
+              selectedTargetAllyId={activeUnitTargetAllyId}
+              allyCandidates={allyCandidates}
               recommendedPersonaId={recommendedPersonaId}
               disabled={!canConfigureActiveAuto}
               disabledTitle="Clique em um personagem aliado para configurar sua IA a qualquer momento"
               resetKey={aiTargetUnit?.id}
               onOpenChange={onAutoMenuOpenChange}
-              onSelectPersona={(personaId) => {
+              onSelectPersona={(personaId, targetAllyId) => {
                 if (aiTargetUnit) {
-                  onSelectUnitAutoPersona?.(aiTargetUnit.id, personaId);
+                  onSelectUnitAutoPersona?.(aiTargetUnit.id, personaId, targetAllyId);
                 }
               }}
               onDisableAuto={
@@ -270,25 +304,25 @@ export const InitiativeBar: React.FC<InitiativeBarProps> = ({
                   : undefined
               }
             />
-            <span className="h-3.5 w-px bg-[#3a2b1d]" />
+            <span className="h-3.5 w-px bg-[#2b446e]" />
           </>
         )}
         <button
           onClick={onToggleLog}
           className={`flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
             showLog
-              ? 'bg-amber-600/25 text-amber-300'
-              : 'text-[#d6cbb8] hover:text-white'
+              ? 'bg-[#2a4576] text-[#f4cc6c]'
+              : 'text-[#cfe0f8] hover:text-white'
           }`}
         >
           <ScrollText className="w-3.5 h-3.5" />
           Crônica
         </button>
-        <span className="h-3.5 w-px bg-[#3a2b1d]" />
+        <span className="h-3.5 w-px bg-[#2b446e]" />
         <button
           onClick={onToggleMute}
           title={muted ? 'Ativar Efeitos Sonoros' : 'Silenciar Efeitos Sonoros'}
-          className="text-[#d6cbb8] hover:text-white transition cursor-pointer shrink-0"
+          className="text-[#cfe0f8] hover:text-white transition cursor-pointer shrink-0"
         >
           {muted ? (
             <VolumeX className="w-4 h-4 text-rose-400" />

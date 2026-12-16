@@ -184,6 +184,7 @@ export const MONSTER_FAMILIES: Record<MonsterFamilyId, MonsterFamilyDefinition> 
       'eddga',
       'angeling',
       'deviling',
+      'sasquatch',
     ],
   },
   goblin: {
@@ -715,7 +716,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     deathHatchSubclass: 'besouro_ladrao',
     passives: [
       'Raça: Inseto · Sombrio 1 · Imóvel (0 Mov)',
-      'Eclosão de Emergência: Ao chegar a 0 PV, rompe-se e liberta instantaneamente 1 Besouro-Ladrão adjacente na iniciativa!',
+      'Eclosão de Emergência: Ao chegar a 0 PV, rompe-se e liberta 1 Besouro-Ladrão adjacente, que entra em 1º na fila de iniciativa para agir na próxima rodada!',
     ],
     skills: [],
   },
@@ -1236,7 +1237,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     canFly: true,
     passives: [
       'Raça: Inseto · Vento 1 · Voo (4 caselas)',
-      'Alta Evasão (ESQ 6) · Ferroada Venenosa aplica Envenenado',
+      'Alta Evasão (ESQ 6) · Ferroada Venenosa tenta aplicar Envenenado (teste de VIG)',
     ],
     skills: [
       {
@@ -1250,8 +1251,8 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         element: 'Vento',
         range: 1,
         cooldown: 0,
-        flatMonsterDamage: 35,
-        description: '1 PA: Ferroada certeira adjacente. Causa 35 de Dano Físico.',
+        flatMonsterDamage: 25,
+        description: '1 PA: Ferroada certeira adjacente. Causa 25 de Dano Físico (sem efeito de veneno).',
         synergyHint: 'Caçador aéreo veloz que ignora obstáculos do terreno.',
       },
       {
@@ -1263,14 +1264,14 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         damageKind: 'physical',
         element: 'Vento',
         range: 1,
-        cooldown: 1,
-        flatMonsterDamage: 36,
+        cooldown: 2,
+        flatMonsterDamage: 25,
         appliesStatus: 'poisoned',
         statusTurns: 2,
-        statusDamage: 7,
+        statusDamage: 5,
         description:
-          '1 PA (CD 1): Crava ferrão peçonhento causando 36 de Dano Físico e aplicando Envenenado por 2 rodadas.',
-        synergyHint: 'Mantém pressão contínua de veneno na linha de frente.',
+          '1 PA (CD 2): Crava ferrão peçonhento causando 25 de Dano Físico e testando Envenenado (2 rodadas, 5/t) contra o Vigor do alvo.',
+        synergyHint: 'Exige teste de resistência de Vigor do alvo para envenenar.',
       },
       DODGE_SKILL,
     ],
@@ -7712,7 +7713,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     monsterRace: 'Demônio',
     aiProfile: 'aggressive',
     attributes: { FOR: 6, AGI: 7, DEX: 6, INT: 7, VIG: 6 },
-    maxHp: 380,
+    maxHp: 1140,
     maxPm: 12,
     physicalRd: 5,
     magicRd: 5,
@@ -7790,7 +7791,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     monsterRace: 'Bruto',
     aiProfile: 'aggressive',
     attributes: { FOR: 8, AGI: 5, DEX: 6, INT: 6, VIG: 8 },
-    maxHp: 430,
+    maxHp: 1290,
     maxPm: 12,
     physicalRd: 6,
     magicRd: 6,
@@ -7802,7 +7803,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     range: 1,
     passives: [
       'Chefe Grande (2×2): Ocupa 4 caselas, possui resistência de Chefe e altíssimo HP.',
-      'Rei da Floresta: Convoca Pé-Grande ou Lobos (máx. 2 ativos) e dispara Lanças de Fogo.',
+      'Rei da Floresta: Convoca Pé-Grande ou Lobos (máx. 3 ativos) e dispara Lanças de Fogo.',
     ],
     skills: [
       {
@@ -7865,8 +7866,8 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         range: 0,
         cooldown: 4,
         summonRandomPool: [['pe_grande'], ['lobo_bestiario', 'lobo_bestiario']],
-        maxActiveSummons: 2,
-        description: '1 PA (CD 4 · Máx 2 ativos): Convoca 1 Pé-Grande ou 2 Lobos aliados (50/50) que lutam até serem derrotados.',
+        maxActiveSummons: 3,
+        description: '1 PA (CD 4 · Máx 3 ativos): Convoca 1 Pé-Grande ou 2 Lobos aliados (50/50) que lutam até serem derrotados.',
         synergyHint: 'Enche a arena com feras aliadas para cercar os aventureiros.',
       },
       DODGE_SKILL,
@@ -7887,7 +7888,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     monsterRace: 'Anjo',
     aiProfile: 'aggressive',
     attributes: { FOR: 5, AGI: 5, DEX: 6, INT: 7, VIG: 6 },
-    maxHp: 240,
+    maxHp: 720,
     maxPm: 12,
     physicalRd: 4, // DEF 8 -> RD Fís 4
     magicRd: 7, // DEFM 14 -> RD Mág 7
@@ -7940,10 +7941,10 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         targetType: 'self',
         range: 0,
         cooldown: 4,
-        summonSubclasses: ['poring', 'poring'],
-        maxActiveSummons: 2,
+        summonSubclasses: ['poring', 'poring', 'poring'],
+        maxActiveSummons: 4,
         description:
-          '1 PA (CD 4 · Máx 2 ativos): Invoca até 2 Porings em caselas livres adjacentes ao chefe (permanecem até serem derrotados).',
+          '1 PA (CD 4 · Máx 4 ativos): Invoca até 3 Porings em caselas livres adjacentes ao chefe (permanecem até serem derrotados).',
         synergyHint: 'Mantém a linha de frente cercada de Porings prontos para receber Bênção em área.',
       },
       DODGE_SKILL,
@@ -7964,7 +7965,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     monsterRace: 'Demônio',
     aiProfile: 'aggressive',
     attributes: { FOR: 6, AGI: 6, DEX: 7, INT: 6, VIG: 6 },
-    maxHp: 250,
+    maxHp: 750,
     maxPm: 12,
     physicalRd: 5, // DEF 10 -> RD Fís 5
     magicRd: 6, // DEFM 12 -> RD Mág 6
@@ -8022,11 +8023,107 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         targetType: 'self',
         range: 0,
         cooldown: 4,
-        summonSubclasses: ['poporing'],
-        maxActiveSummons: 1,
+        summonSubclasses: ['poporing', 'poporing'],
+        maxActiveSummons: 3,
         description:
-          '1 PA (CD 4 · Máx 1 ativo): Invoca 1 Poporing (Veneno, com ataque ácido que reduz RD) em casela livre adjacente.',
+          '1 PA (CD 4 · Máx 3 ativos): Invoca até 2 Poporings (Veneno, com ataque ácido que reduz RD) em caselas livres adjacentes.',
         synergyHint: 'O ácido corrosivo do Poporing derruba a RD dos tanques para a Investida Maldita.',
+      },
+      DODGE_SKILL,
+    ],
+  },
+
+  sasquatch: {
+    id: 'sasquatch',
+    familyId: 'adicionados',
+    name: 'Sasquatch',
+    roleBadge: 'Terra · Chefe Grande 2×2 (MVP)',
+    element: 'Terra',
+    isBoss: true,
+    footprintSize: 2,
+    useDirectStats: true,
+    bestiaryLevel: 36,
+    monsterRace: 'Bruto',
+    aiProfile: 'aggressive',
+    attributes: { FOR: 8, AGI: 4, DEX: 6, INT: 3, VIG: 8 },
+    maxHp: 780,
+    maxPm: 12,
+    physicalRd: 8, // Alta RD Física (muralha de Terra)
+    magicRd: 4, // Vulnerável a magias e elemento Fogo
+    speed: 2, // +2 => Mov 4
+    initMod: 4,
+    baseFlee: 5, // Esquiva calibrada d20
+    attackDc: 25, // Precisão calibrada d20
+    isRanged: false,
+    range: 1,
+    passives: [
+      'Chefe Grande (2×2): Ocupa 4 caselas, possui resistência de Chefe, altíssima RD Física (8) e vulnerabilidade a Fogo/Magias (RD Mág 4).',
+      'Senhor dos Campos: Convoca 3 Zangões enquanto tiver aliados vivos; quando for o único monstro vivo do time, pode invocar 2 Javalis (Selvagens).',
+    ],
+    skills: [
+      {
+        id: 'sasquatch_heavy_paw',
+        name: 'Patada Pesada',
+        paCost: 1,
+        pmCost: 0,
+        targetType: 'enemy_or_barrel',
+        damageKind: 'physical',
+        element: 'Terra',
+        range: 1,
+        cooldown: 0,
+        isBasicAttack: true,
+        flatMonsterDamage: 40, // 40 * 0.64 ≈ 26 dano efetivo
+        description: '1 PA: Golpe esmagador corpo a corpo causando 26 de dano físico/Terra.',
+        synergyHint: 'Pressão física constante na linha de frente; explore magias de Fogo contra sua RD Mágica 4.',
+      },
+      {
+        id: 'sasquatch_rending_bite',
+        name: 'Mordida Dilacerante',
+        paCost: 1,
+        pmCost: 0,
+        targetType: 'enemy_or_barrel',
+        damageKind: 'physical',
+        element: 'Neutro',
+        range: 1,
+        cooldown: 2,
+        flatMonsterDamage: 43, // 43 * 0.64 ≈ 28 dano efetivo
+        appliesStatus: 'bleeding',
+        statusTurns: 2,
+        statusDamage: 8,
+        statusChancePct: 60,
+        description:
+          '1 PA (CD 2 · Alc 1): Abocanha o alvo causando 28 de dano físico com chance de aplicar Sangramento (8 de dano/turno por 2 rodadas, sujeito a teste de Vigor).',
+        synergyHint: 'Mantenha curas ou alta resistência de Vigor para conter o sangramento prolongado.',
+      },
+      {
+        id: 'sasquatch_block',
+        name: 'Bloqueio',
+        paCost: 1,
+        pmCost: 0,
+        targetType: 'self',
+        range: 0,
+        cooldown: 3,
+        blockRdBonus: 4,
+        blockRdTurns: 2,
+        blockPhysicalOnly: true,
+        description:
+          '1 PA (CD 3): Assume postura defensiva de guarda, recebendo +4 de RD Física por 2 rodadas (não afeta RD Mágica).',
+        synergyHint: 'Enquanto o Bloqueio estiver ativo, ataques mágicos e habilidades de Fogo contornam totalmente o bônus.',
+      },
+      {
+        id: 'sasquatch_summon_minions',
+        name: 'Invocar Lacaios',
+        paCost: 1,
+        pmCost: 0,
+        targetType: 'self',
+        range: 0,
+        cooldown: 4,
+        summonSubclasses: ['zangao', 'zangao', 'zangao'],
+        summonSoloSubclasses: ['selvagem', 'selvagem'],
+        maxActiveSummons: 4,
+        description:
+          '1 PA (CD 4 · Máx 4 ativos): Se for o único monstro vivo do time, invoca 2 Javalis (Selvagens); caso contrário, invoca até 3 Zangões em caselas livres adjacentes.',
+        synergyHint: 'Ao limpar toda a escolta, prepare-se para a chegada de 2 Javalis de investida.',
       },
       DODGE_SKILL,
     ],
@@ -8035,10 +8132,9 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
 
 /**
  * Parâmetro oficial de Budget de sala para os monstros dos Atos 0 (Prontera) e 1 (Payon).
- * MVPs (angeling, deviling, flor_do_luar, eddga) entram fora do budget (undefined).
+ * MVPs (angeling, deviling, sasquatch, flor_do_luar, eddga) entram fora do budget (undefined).
  * Demais monstros receberão seus valores de budget posteriormente.
- * Obs.: No Ato 0, Pé-Grande (pe_grande) atua como substituto temporário do Sasquatch com override de Budget 6;
- * seu budget nativo no Ato 1 permanece 5.
+ * Obs.: Pé-Grande (pe_grande) é exclusivo do Ato 1 (Payon, Budget 5), distinto do MVP Sasquatch dos Campos de Prontera.
  */
 export const MONSTER_BUDGET_BY_SUBCLASS: Partial<Record<MonsterSubclassId, number>> = {
   // ── Ato 0 — Prontera: Campos Iniciais (8) ──
@@ -8051,7 +8147,7 @@ export const MONSTER_BUDGET_BY_SUBCLASS: Partial<Record<MonsterSubclassId, numbe
   yoyo: 3,
   mandragora: 4,
 
-  // ── Ato 0 — Prontera: Esgotos, Arredores e Campos Extras (14 + Sasquatch via pe_grande override 6) ──
+  // ── Ato 0 — Prontera: Esgotos, Arredores e Campos Extras (14) ──
   ovo_besouro_ladrao: 1,
   zangao: 1,
   sapo_rodda: 2,
@@ -8109,7 +8205,8 @@ export const MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefini
       // (the live combat engine then applies +20% global monster HP and 0.64x global damage scale)
       if (sub.useDirectStats) {
         const skills = sub.skills.filter(
-          (s) => !s.grantsFullMove && s.id !== SPRINT_SKILL.id,
+          (s) =>
+            !s.grantsFullMove && s.id !== SPRINT_SKILL.id && s.id !== DODGE_SKILL.id,
         );
         return [
           key,
@@ -8123,9 +8220,11 @@ export const MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefini
       }
 
       const scaledBaseSkills = sub.skills
-        .filter((sk) => !sk.grantsFullMove && sk.id !== SPRINT_SKILL.id)
+        .filter(
+          (sk) =>
+            !sk.grantsFullMove && sk.id !== SPRINT_SKILL.id && sk.id !== DODGE_SKILL.id,
+        )
         .map((sk) => {
-          if (sk.id === DODGE_SKILL.id) return sk;
           const isMonsterBasicAttack = sk.targetType === 'enemy_or_barrel' && sk.cooldown === 0;
           return {
             ...sk,

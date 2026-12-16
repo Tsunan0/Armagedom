@@ -62,10 +62,21 @@ export function buildSewerBridgeMesh(textures: ProceduralTextures): THREE.Group 
   return g;
 }
 
+export interface OrthogonalNeighbors {
+  n: boolean;
+  s: boolean;
+  e: boolean;
+  w: boolean;
+}
+
 /**
  * Recessed brick canal banks framing a sewer dirty-water channel tile.
+ * Only renders stone ledges on edges adjacent to dry ground so T-junction canals flow seamlessly.
  */
-export function buildSewerCanalRimMesh(textures: ProceduralTextures): THREE.Group {
+export function buildSewerCanalRimMesh(
+  textures: ProceduralTextures,
+  bankSides: OrthogonalNeighbors = { n: false, s: false, e: true, w: true },
+): THREE.Group {
   const g = new THREE.Group();
   const bankMat = makeStd(0x475569, 0.86, 0.1, { map: textures.mossyStone });
   const scumMat = makeStd(0x4d7c0f, 0.35, 0.08, {
@@ -73,9 +84,19 @@ export function buildSewerCanalRimMesh(textures: ProceduralTextures): THREE.Grou
     emissiveIntensity: 0.22,
   });
 
-  // Low mossy stone ledges along the left/right edges of the water trough
-  addShadowMesh(g, new THREE.BoxGeometry(0.08, 0.12, 0.98), bankMat, -0.46, 0.02, 0);
-  addShadowMesh(g, new THREE.BoxGeometry(0.08, 0.12, 0.98), bankMat, 0.46, 0.02, 0);
+  if (bankSides.w) {
+    addShadowMesh(g, new THREE.BoxGeometry(0.08, 0.12, 0.98), bankMat, -0.46, 0.02, 0);
+  }
+  if (bankSides.e) {
+    addShadowMesh(g, new THREE.BoxGeometry(0.08, 0.12, 0.98), bankMat, 0.46, 0.02, 0);
+  }
+  if (bankSides.n) {
+    addShadowMesh(g, new THREE.BoxGeometry(0.98, 0.12, 0.08), bankMat, 0, 0.02, -0.46);
+  }
+  if (bankSides.s) {
+    addShadowMesh(g, new THREE.BoxGeometry(0.98, 0.12, 0.08), bankMat, 0, 0.02, 0.46);
+  }
+
   // Subtle floating algae / moss tuft on water surface
   addShadowMesh(g, new THREE.CylinderGeometry(0.12, 0.14, 0.015, 7), scumMat, -0.14, 0.01, 0.18);
   addShadowMesh(g, new THREE.CylinderGeometry(0.08, 0.1, 0.015, 6), scumMat, 0.16, 0.01, -0.14);
@@ -87,6 +108,8 @@ export function buildThematicPropMesh(
   variant: TilePropVariant,
   textures: ProceduralTextures,
   biome: ArenaBiome,
+  wallNeighbors?: OrthogonalNeighbors,
+  accentTorch = false,
 ): THREE.Group {
   const g = new THREE.Group();
 
@@ -221,6 +244,76 @@ export function buildThematicPropMesh(
       addShadowMesh(g, new THREE.BoxGeometry(0.08, 0.08, 0.24), iron, 0, 1.18, 0.38);
       addShadowMesh(g, new THREE.CylinderGeometry(0.035, 0.025, 0.32, 6), iron, 0, 1.32, 0.48, 0.22, 0, 0);
       addShadowMesh(g, new THREE.ConeGeometry(0.09, 0.22, 7), flame, 0, 1.52, 0.52);
+      return g;
+    }
+
+    case 'sewer_wall': {
+      // Medium-high (~1.08u) cut-away damp brick masonry wall with seamless orthogonal joins
+      const nb = wallNeighbors ?? { n: false, s: false, e: false, w: false };
+      const brick = makeStd(0x525b66, 0.88, 0.08, { map: textures.mossyStone });
+      const plinth = makeStd(0x3a424d, 0.9, 0.1, { map: textures.stoneWall });
+      const coping = makeStd(0x2d3540, 0.76, 0.16);
+      const cutFill = makeStd(0x1e252e, 0.92, 0.06);
+      const moss = makeStd(0x3f6212, 0.92, 0.02);
+
+      // Central wall core (matches sewer_pillar width so walls & pillars join cleanly)
+      addShadowMesh(g, new THREE.BoxGeometry(0.72, 0.18, 0.72), plinth, 0, 0.09, 0);
+      addShadowMesh(g, new THREE.BoxGeometry(0.62, 0.78, 0.62), brick, 0, 0.57, 0);
+      addShadowMesh(g, new THREE.BoxGeometry(0.7, 0.11, 0.7), coping, 0, 1.015, 0);
+      addShadowMesh(g, new THREE.BoxGeometry(0.54, 0.025, 0.54), cutFill, 0, 1.078, 0);
+
+      // Seamless orthogonal arm connectors extending cleanly to tile edges (±0.50)
+      if (nb.n) {
+        addShadowMesh(g, new THREE.BoxGeometry(0.72, 0.18, 0.2), plinth, 0, 0.09, -0.4);
+        addShadowMesh(g, new THREE.BoxGeometry(0.62, 0.78, 0.22), brick, 0, 0.57, -0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.7, 0.11, 0.22), coping, 0, 1.015, -0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.54, 0.025, 0.24), cutFill, 0, 1.078, -0.38);
+      }
+      if (nb.s) {
+        addShadowMesh(g, new THREE.BoxGeometry(0.72, 0.18, 0.2), plinth, 0, 0.09, 0.4);
+        addShadowMesh(g, new THREE.BoxGeometry(0.62, 0.78, 0.22), brick, 0, 0.57, 0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.7, 0.11, 0.22), coping, 0, 1.015, 0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.54, 0.025, 0.24), cutFill, 0, 1.078, 0.38);
+      }
+      if (nb.e) {
+        addShadowMesh(g, new THREE.BoxGeometry(0.2, 0.18, 0.72), plinth, 0.4, 0.09, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.78, 0.62), brick, 0.39, 0.57, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.11, 0.7), coping, 0.39, 1.015, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.24, 0.025, 0.54), cutFill, 0.38, 1.078, 0);
+      }
+      if (nb.w) {
+        addShadowMesh(g, new THREE.BoxGeometry(0.2, 0.18, 0.72), plinth, -0.4, 0.09, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.78, 0.62), brick, -0.39, 0.57, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.11, 0.7), coping, -0.39, 1.015, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.24, 0.025, 0.54), cutFill, -0.38, 1.078, 0);
+      }
+
+      // Subtle damp moss tufts tucked against exposed wall base
+      if (!nb.s) {
+        addShadowMesh(g, new THREE.DodecahedronGeometry(0.085, 0), moss, -0.22, 0.08, 0.36);
+      } else if (!nb.e) {
+        addShadowMesh(g, new THREE.DodecahedronGeometry(0.085, 0), moss, 0.36, 0.08, 0.2);
+      }
+
+      // Optional wrought-iron wall torch on an open camera-facing side
+      if (accentTorch) {
+        const iron = makeStd(0x1f2937, 0.42, 0.78);
+        const flame = makeStd(0xf97316, 0.3, 0.0, { emissive: 0xf59e0b, emissiveIntensity: 1.45 });
+        if (!nb.s) {
+          addShadowMesh(g, new THREE.BoxGeometry(0.07, 0.07, 0.18), iron, 0, 0.72, 0.36);
+          addShadowMesh(g, new THREE.CylinderGeometry(0.028, 0.02, 0.22, 6), iron, 0, 0.81, 0.43, 0.24, 0, 0);
+          addShadowMesh(g, new THREE.ConeGeometry(0.065, 0.16, 7), flame, 0, 0.95, 0.46);
+        } else if (!nb.e) {
+          addShadowMesh(g, new THREE.BoxGeometry(0.18, 0.07, 0.07), iron, 0.36, 0.72, 0);
+          addShadowMesh(g, new THREE.CylinderGeometry(0.028, 0.02, 0.22, 6), iron, 0.43, 0.81, 0, 0, 0, -0.24);
+          addShadowMesh(g, new THREE.ConeGeometry(0.065, 0.16, 7), flame, 0.46, 0.95, 0);
+        } else if (!nb.w) {
+          addShadowMesh(g, new THREE.BoxGeometry(0.18, 0.07, 0.07), iron, -0.36, 0.72, 0);
+          addShadowMesh(g, new THREE.CylinderGeometry(0.028, 0.02, 0.22, 6), iron, -0.43, 0.81, 0, 0, 0, 0.24);
+          addShadowMesh(g, new THREE.ConeGeometry(0.065, 0.16, 7), flame, -0.46, 0.95, 0);
+        }
+      }
+
       return g;
     }
 
@@ -425,6 +518,79 @@ export function buildThematicPropMesh(
       addShadowMesh(g, new THREE.BoxGeometry(0.78, 0.18, 0.78), stone, 0, 1.88, 0);
       // Torn oriental tapestry strip hanging down one face
       addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.78, 0.03), banner, 0, 1.15, 0.29);
+      return g;
+    }
+
+    case 'temple_wall': {
+      // Medium-high (~1.12u) cut-away carved Payon Temple & Crypt wall with vermilion/bronze frieze
+      const nb = wallNeighbors ?? { n: false, s: false, e: false, w: false };
+      const stone = makeStd(0x525866, 0.84, 0.1, { map: textures.stoneWall });
+      const plinth = makeStd(0x363b47, 0.86, 0.14);
+      const vermilion = makeStd(0x882424, 0.72, 0.08);
+      const bronze = makeStd(0xc49a45, 0.36, 0.76);
+      const coping = makeStd(0x282d38, 0.72, 0.18);
+      const cutFill = makeStd(0x1b1f29, 0.92, 0.05);
+
+      // Core carved stone wall + stepped granite plinth + vermilion/bronze frieze + beveled cut cap
+      addShadowMesh(g, new THREE.BoxGeometry(0.74, 0.2, 0.74), plinth, 0, 0.1, 0);
+      addShadowMesh(g, new THREE.BoxGeometry(0.62, 0.78, 0.62), stone, 0, 0.59, 0);
+      addShadowMesh(g, new THREE.BoxGeometry(0.65, 0.14, 0.65), vermilion, 0, 0.74, 0);
+      addShadowMesh(g, new THREE.BoxGeometry(0.67, 0.035, 0.67), bronze, 0, 0.82, 0);
+      addShadowMesh(g, new THREE.BoxGeometry(0.74, 0.12, 0.74), coping, 0, 1.04, 0);
+      addShadowMesh(g, new THREE.BoxGeometry(0.56, 0.025, 0.56), cutFill, 0, 1.108, 0);
+
+      // Seamless orthogonal arm connectors extending cleanly to tile edges (±0.50)
+      if (nb.n) {
+        addShadowMesh(g, new THREE.BoxGeometry(0.74, 0.2, 0.2), plinth, 0, 0.1, -0.4);
+        addShadowMesh(g, new THREE.BoxGeometry(0.62, 0.78, 0.22), stone, 0, 0.59, -0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.65, 0.14, 0.22), vermilion, 0, 0.74, -0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.67, 0.035, 0.22), bronze, 0, 0.82, -0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.74, 0.12, 0.22), coping, 0, 1.04, -0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.56, 0.025, 0.24), cutFill, 0, 1.108, -0.38);
+      }
+      if (nb.s) {
+        addShadowMesh(g, new THREE.BoxGeometry(0.74, 0.2, 0.2), plinth, 0, 0.1, 0.4);
+        addShadowMesh(g, new THREE.BoxGeometry(0.62, 0.78, 0.22), stone, 0, 0.59, 0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.65, 0.14, 0.22), vermilion, 0, 0.74, 0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.67, 0.035, 0.22), bronze, 0, 0.82, 0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.74, 0.12, 0.22), coping, 0, 1.04, 0.39);
+        addShadowMesh(g, new THREE.BoxGeometry(0.56, 0.025, 0.24), cutFill, 0, 1.108, 0.38);
+      }
+      if (nb.e) {
+        addShadowMesh(g, new THREE.BoxGeometry(0.2, 0.2, 0.74), plinth, 0.4, 0.1, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.78, 0.62), stone, 0.39, 0.59, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.14, 0.65), vermilion, 0.39, 0.74, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.035, 0.67), bronze, 0.39, 0.82, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.12, 0.74), coping, 0.39, 1.04, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.24, 0.025, 0.56), cutFill, 0.38, 1.108, 0);
+      }
+      if (nb.w) {
+        addShadowMesh(g, new THREE.BoxGeometry(0.2, 0.2, 0.74), plinth, -0.4, 0.1, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.78, 0.62), stone, -0.39, 0.59, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.14, 0.65), vermilion, -0.39, 0.74, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.035, 0.67), bronze, -0.39, 0.82, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.22, 0.12, 0.74), coping, -0.39, 1.04, 0);
+        addShadowMesh(g, new THREE.BoxGeometry(0.24, 0.025, 0.56), cutFill, -0.38, 1.108, 0);
+      }
+
+      // Optional hanging bronze spirit lantern on an open camera-facing side
+      if (accentTorch) {
+        const glow = makeStd(0x38bdf8, 0.28, 0.0, { emissive: 0x0ea5e9, emissiveIntensity: 1.35 });
+        if (!nb.s) {
+          addShadowMesh(g, new THREE.BoxGeometry(0.05, 0.05, 0.18), bronze, 0, 0.86, 0.37);
+          addShadowMesh(g, new THREE.OctahedronGeometry(0.085, 0), glow, 0, 0.73, 0.44);
+          addShadowMesh(g, new THREE.ConeGeometry(0.095, 0.07, 6), bronze, 0, 0.83, 0.44);
+        } else if (!nb.e) {
+          addShadowMesh(g, new THREE.BoxGeometry(0.18, 0.05, 0.05), bronze, 0.37, 0.86, 0);
+          addShadowMesh(g, new THREE.OctahedronGeometry(0.085, 0), glow, 0.44, 0.73, 0);
+          addShadowMesh(g, new THREE.ConeGeometry(0.095, 0.07, 6), bronze, 0.44, 0.83, 0);
+        } else if (!nb.w) {
+          addShadowMesh(g, new THREE.BoxGeometry(0.18, 0.05, 0.05), bronze, -0.37, 0.86, 0);
+          addShadowMesh(g, new THREE.OctahedronGeometry(0.085, 0), glow, -0.44, 0.73, 0);
+          addShadowMesh(g, new THREE.ConeGeometry(0.095, 0.07, 6), bronze, -0.44, 0.83, 0);
+        }
+      }
+
       return g;
     }
 

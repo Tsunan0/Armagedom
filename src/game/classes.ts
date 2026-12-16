@@ -480,7 +480,7 @@ export function computeDerivedUnitStats(
         offPhysRefineBonus +
         offPhysRarityBonus
       : 0) +
-    (isRangedWeapon && offHand.id === 'offhand_pistol'
+    (isRangedWeapon && offHand.offHandCategory === 'pistol'
       ? offHand.meleeDamageBonus + offPhysRefineBonus + offPhysRarityBonus
       : 0);
 

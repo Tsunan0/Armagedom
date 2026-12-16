@@ -20,7 +20,7 @@ export const CombatSpeedControlsBox: React.FC<CombatSpeedControlsBoxProps> = ({
 }) => {
   return (
     <div
-      className="pointer-events-auto fixed bottom-3 left-3 z-20 rounded-xl border border-[#4a3723] bg-[#14100d]/95 backdrop-blur-sm p-1.5 shadow-2xl"
+      className="pointer-events-auto ro-hud-bar fixed bottom-3 left-3 z-20 rounded-xl p-1.5"
       role="group"
       aria-label="Controles de Pausa e Velocidade do Combate"
     >
@@ -35,26 +35,26 @@ export const CombatSpeedControlsBox: React.FC<CombatSpeedControlsBoxProps> = ({
               ? 'Retomar combate (Atalho: P)'
               : 'Pausar combate, animações e dados (Atalho: P)'
           }
-          className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${
+          className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4cc6c]/70 ${
             combatPaused
-              ? 'border-amber-400/80 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
-              : 'border-[#3a2b1d] bg-[#1b1511] text-[#d6cbb8] hover:border-amber-500/60 hover:text-amber-300'
+              ? 'border-[#f4cc6c]/80 bg-[#263f6e] text-[#fde6a8] hover:bg-[#31508a]'
+              : 'border-[#33507f] bg-[#162745] text-[#cfe0f8] hover:border-[#f4cc6c]/65 hover:text-[#f4cc6c]'
           }`}
         >
           {combatPaused ? (
             <>
-              <Play className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <Play className="w-3.5 h-3.5 text-[#f4cc6c] shrink-0" />
               <span>Retomar</span>
             </>
           ) : (
             <>
-              <Pause className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <Pause className="w-3.5 h-3.5 text-[#f4cc6c] shrink-0" />
               <span>Pausa</span>
             </>
           )}
         </button>
 
-        <span className="mx-0.5 h-5 w-px bg-[#3a2b1d] shrink-0" />
+        <span className="mx-0.5 h-5 w-px bg-[#2b446e] shrink-0" />
 
         {SPEED_OPTIONS.map((speed) => {
           const isSelected = combatSpeed === speed;
@@ -71,12 +71,12 @@ export const CombatSpeedControlsBox: React.FC<CombatSpeedControlsBoxProps> = ({
                   ? 'Velocidade normal (1x) — movimento, dados e animações'
                   : `Velocidade ${speed}x — acelera movimento, dados e animações`
               }
-              className={`flex h-8 min-w-[34px] items-center justify-center rounded-lg border px-2 font-mono text-xs font-bold tabular-nums transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${
+              className={`flex h-8 min-w-[34px] items-center justify-center rounded-lg border px-2 font-mono text-xs font-bold tabular-nums transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4cc6c]/70 ${
                 isActiveRunning
-                  ? 'border-amber-500/75 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                  ? 'border-[#f4cc6c]/80 bg-[#263f6e] text-[#fde6a8] hover:bg-[#31508a]'
                   : isSelected
-                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-300/80 hover:border-amber-500/70 hover:text-amber-200'
-                    : 'border-[#3a2b1d] bg-[#1b1511] text-[#d6cbb8] hover:border-amber-500/60 hover:text-amber-300'
+                    ? 'border-[#f4cc6c]/45 bg-[#1c3054] text-[#fde6a8]/80 hover:border-[#f4cc6c]/75 hover:text-[#fde6a8]'
+                    : 'border-[#33507f] bg-[#162745] text-[#cfe0f8] hover:border-[#f4cc6c]/65 hover:text-[#f4cc6c]'
               }`}
             >
               {speed}x
