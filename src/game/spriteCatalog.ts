@@ -94,6 +94,16 @@ export const BUILTIN_MONSTER_URLS: Partial<Record<MonsterSubclassId, string>> = 
   chonchon:
     '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Chonchon_1a3bfc1e.png#winged',
   rocker: '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Rocker_b35f59cb.png',
+  mandragora:
+    '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Mandragora_978af73b.png',
+  besouro_ladrao_dourado:
+    '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Golden_Thiefbug_23a0cd02.png',
+  sapo_rodda:
+    '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Roda_Frog_5727c28b.png',
+  sapo_thara:
+    '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Roda_Frog_5727c28b.png#thara',
+  besouro_ladrao:
+    '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Thief_Bug_3ecffb5b.png',
 };
 
 export type SpriteCategoryId =

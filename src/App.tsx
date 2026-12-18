@@ -79,7 +79,8 @@ import { PROFESSION_DEFINITIONS, resolveProfessionId } from './game/professions'
 import {
   getMonsterSpriteKey,
 } from './game/spriteCatalog';
-import { useSpriteStore } from './game/spriteStore';
+import { getBgmTrackForArenaBiome } from './game/soundCatalog';
+import { spriteManager, useSpriteStore } from './game/spriteStore';
 import {
   abortMiniActBetweenStages,
   buildAct1MissionContext,
@@ -168,6 +169,7 @@ import {
   ArenaDensitySelection,
   AssistMode,
   AttributeKey,
+  BgmTrackId,
   CombatLogEntry,
   CombatUnit,
   ConsumableId,
@@ -210,6 +212,7 @@ interface FloatingTextItem {
   subtext?: string;
   color: string;
   isCrit?: boolean;
+  stackIndex?: number;
 }
 
 const DEFAULT_BLUE_SLOTS: UnitClassId[] = ['combatant', 'combatant', 'combatant'];
@@ -256,8 +259,6 @@ export default function App() {
   const {
     arenaRenderMode,
     spriteSmoothing,
-    resolve: resolveSprite,
-    resolveHeroLayers,
     version: spriteVersion,
   } = useSpriteStore();
 
@@ -354,6 +355,33 @@ export default function App() {
   const [contractFailureReason, setContractFailureReason] = useState<string | null>(null);
 
   const inCampaignOrTower = inRunMatch || inTowerMatch;
+  const hasAliveBossInCombat = useMemo(
+    () =>
+      gameState.phase === 'combat' &&
+      gameState.units.some((u) => u.alive && u.team === 'red' && u.isBoss),
+    [gameState.phase, gameState.units],
+  );
+
+  useEffect(() => {
+    let desiredTrack: BgmTrackId = 'bgm_menu';
+    if (gameState.phase === 'village') {
+      desiredTrack = 'bgm_village';
+    } else if (gameState.phase === 'act1_hub' || gameState.phase === 'deployment') {
+      desiredTrack = 'bgm_camp';
+    } else if (gameState.phase === 'tower_hub' || gameState.phase === 'tower_setup') {
+      desiredTrack = 'bgm_tower_hub';
+    } else if (gameState.phase === 'gameover') {
+      desiredTrack = gameState.winner === 'blue' ? 'bgm_victory_theme' : 'bgm_defeat_theme';
+    } else if (gameState.phase === 'combat') {
+      desiredTrack = hasAliveBossInCombat
+        ? 'bgm_boss'
+        : getBgmTrackForArenaBiome(gameState.biome ?? arenaBiome);
+    } else {
+      desiredTrack = 'bgm_menu';
+    }
+    audioEngine.setActiveBgmTrack(desiredTrack);
+  }, [gameState.phase, gameState.winner, gameState.biome, arenaBiome, hasAliveBossInCombat]);
+
   const availableRunGold = Math.max(
     0,
     (inTowerMatch ? (towerState?.gold ?? 0) : (runState?.gold ?? 0)) -
@@ -475,24 +503,52 @@ export default function App() {
 
   const spawnFloatingTexts = useCallback(
     (visuals: VisualEvent[]) => {
-      const texts = visuals
-        .filter((v) => v.type === 'floating_text' && v.text)
-        .map((v) => ({
-          id: v.id,
-          x: v.to.x,
-          z: v.to.z,
-          text: v.text!,
-          subtext: v.subtext,
-          color: v.color,
-          isCrit: v.isCrit,
-        }));
-      if (texts.length === 0) return;
+      const floatVisuals = visuals.filter((v) => v.type === 'floating_text' && v.text);
+      if (floatVisuals.length === 0) return;
 
-      setFloatingTexts((prev) => [...prev, ...texts]);
-      scheduleTimeout(() => {
-        const ids = new Set(texts.map((t) => t.id));
-        setFloatingTexts((prev) => prev.filter((item) => !ids.has(item.id)));
-      }, 4300);
+      const byDelay = new Map<number, VisualEvent[]>();
+      for (const v of floatVisuals) {
+        const d = Math.max(0, v.delayMs ?? 0);
+        const list = byDelay.get(d);
+        if (list) list.push(v);
+        else byDelay.set(d, [v]);
+      }
+
+      const sortedDelays = [...byDelay.keys()].sort((a, b) => a - b);
+      const tileBatchCount = new Map<string, number>();
+
+      for (const delay of sortedDelays) {
+        const group = byDelay.get(delay) ?? [];
+        const batchItems: FloatingTextItem[] = group.map((v) => {
+          const tileKey = `${v.to.x},${v.to.z}`;
+          const stackIndex = tileBatchCount.get(tileKey) ?? 0;
+          tileBatchCount.set(tileKey, stackIndex + 1);
+          return {
+            id: v.id,
+            x: v.to.x,
+            z: v.to.z,
+            text: v.text!,
+            subtext: v.subtext,
+            color: v.color,
+            isCrit: v.isCrit,
+            stackIndex,
+          };
+        });
+
+        const emitBatch = () => {
+          setFloatingTexts((prev) => [...prev, ...batchItems]);
+          scheduleTimeout(() => {
+            const ids = new Set(batchItems.map((t) => t.id));
+            setFloatingTexts((prev) => prev.filter((item) => !ids.has(item.id)));
+          }, 4300);
+        };
+
+        if (delay > 0) {
+          scheduleTimeout(emitBatch, delay);
+        } else {
+          emitBatch();
+        }
+      }
     },
     [scheduleTimeout],
   );
@@ -525,6 +581,20 @@ export default function App() {
           'shield_bash',
           'heal',
           'buff',
+          'skill_fire',
+          'skill_water_ice',
+          'skill_wind',
+          'skill_earth',
+          'skill_holy',
+          'skill_shadow_poison',
+          'skill_bow_barrage',
+          'skill_heavy_melee',
+          'summon',
+          'dash_teleport',
+          'debuff_apply',
+          'reload_weapon',
+          'reaction_trigger',
+          'use_potion',
         ]);
         const endSoundSet = new Set<SoundEventType>(['victory', 'defeat']);
 
@@ -561,6 +631,32 @@ export default function App() {
           anyUnitDied ? 1050 : 0,
         );
 
+        const maxVisualDelayMs = res.visuals.reduce(
+          (maxD, v) => Math.max(maxD, v.delayMs ?? 0),
+          0,
+        );
+        const dispatchStaggeredVisuals = (
+          events: VisualEvent[],
+          baseDelay: number,
+          repeatSound?: SoundEventType,
+        ) => {
+          const byDelay = new Map<number, VisualEvent[]>();
+          for (const ev of events) {
+            const d = Math.max(0, ev.delayMs ?? 0);
+            const bucket = byDelay.get(d);
+            if (bucket) bucket.push(ev);
+            else byDelay.set(d, [ev]);
+          }
+          for (const [d, bucket] of byDelay.entries()) {
+            scheduleTimeout(() => {
+              if (d > 0 && repeatSound) {
+                audioEngine.play(repeatSound);
+              }
+              mgr.playVisualEvents(bucket);
+            }, baseDelay + d);
+          }
+        };
+
         if (res.dicePopups[0].kind !== 'save') {
           // 1. Show primary inverted dodge / roll popup first
           setActiveDicePopup({
@@ -570,7 +666,7 @@ export default function App() {
           });
           audioEngine.play('dice');
 
-          // 2. Close popup cleanly, THEN launch attack animation so nothing is hidden
+          // 2. Close popup cleanly, THEN launch attack animation(s) so nothing is hidden
           scheduleTimeout(() => {
             setActiveDicePopup(null);
           }, popupDuration);
@@ -578,10 +674,10 @@ export default function App() {
           const attackStartDelay = popupDuration + 80;
           scheduleTimeout(() => {
             launchSounds.forEach((s) => audioEngine.play(s));
-            if (launchVisuals.length > 0) {
-              mgr.playVisualEvents(launchVisuals);
-            }
           }, attackStartDelay);
+          if (launchVisuals.length > 0) {
+            dispatchStaggeredVisuals(launchVisuals, attackStartDelay, launchSounds[0]);
+          }
 
           // 3. Impact reaction, immediate HP drop & death fade-out start upon contact
           const impactDelay = attackStartDelay + flightMs;
@@ -596,15 +692,21 @@ export default function App() {
             mgr.syncUnits(res.state.units, getActiveUnit(res.state)?.id);
             mgr.syncContractObjects(res.state.contractRuntime, res.state.units);
             if (impactVisuals.length > 0) {
-              mgr.playVisualEvents(impactVisuals);
               spawnFloatingTexts(impactVisuals);
             }
           }, impactDelay);
+          if (impactVisuals.length > 0) {
+            dispatchStaggeredVisuals(
+              impactVisuals.filter((v) => v.type !== 'floating_text'),
+              impactDelay,
+              impactSounds[0],
+            );
+          }
 
-          // 4. Any secondary popups (e.g. AoE extra targets or barrel save) appear after impact
+          // 4. Any secondary popups (e.g. multi-hit 2nd arrow, AoE extra targets, or barrel save) appear after impact
           let secondaryEnd = 0;
           if (res.dicePopups.length > 1) {
-            const secondaryStart = impactDelay + 250;
+            const secondaryStart = impactDelay + maxVisualDelayMs + 250;
             for (let i = 1; i < res.dicePopups.length; i++) {
               const popup = res.dicePopups[i];
               const offset = secondaryStart + (i - 1) * popupDuration;
@@ -626,7 +728,7 @@ export default function App() {
 
           // 5. Commit final state (reveals gameover modal after 1s death fade-out)
           const totalDuration = Math.max(
-            impactDelay + reactionTail,
+            impactDelay + maxVisualDelayMs + reactionTail,
             secondaryEnd + 60,
           );
           scheduleTimeout(() => {
@@ -1154,9 +1256,27 @@ export default function App() {
       onTileHover: (coord) => setHoveredCoord(coord),
       onTileClick: handleTileClick,
       onProjectUnits: (positions) => {
-        const map: Record<string, ProjectedUnitPos> = {};
-        for (const p of positions) map[p.id] = p;
-        setProjectedPositions(map);
+        setProjectedPositions((prev) => {
+          const prevKeys = Object.keys(prev);
+          if (prevKeys.length === positions.length) {
+            let same = true;
+            for (const p of positions) {
+              const existing = prev[p.id];
+              if (
+                !existing ||
+                existing.screenX !== p.screenX ||
+                existing.screenY !== p.screenY
+              ) {
+                same = false;
+                break;
+              }
+            }
+            if (same) return prev;
+          }
+          const map: Record<string, ProjectedUnitPos> = {};
+          for (const p of positions) map[p.id] = p;
+          return map;
+        });
       },
     });
     sceneRef.current = mgr;
@@ -1183,7 +1303,7 @@ export default function App() {
     }
     sceneRef.current.setSetupOrbit(true);
     sceneRef.current.setWeather(weather);
-    sceneRef.current.syncUnits([], undefined);
+    sceneRef.current.syncUnits([], undefined, false);
     sceneRef.current.syncContractObjects(null, []);
     sceneRef.current.syncBoard(previewGrid, mapSize, true, arenaBiome);
   }, [gameState.phase, previewGrid, mapSize, weather, arenaBiome]);
@@ -1409,17 +1529,19 @@ export default function App() {
     sceneRef.current?.setSpriteConfig(arenaRenderMode, spriteSmoothing, (u) => {
       if (u.isEscortNpc) {
         const npcUrl =
-          resolveSprite('npc:captive_escort').url ??
-          resolveSprite('npc:escort_vip').url ??
+          spriteManager.resolve('npc:captive_escort').url ??
+          spriteManager.resolve('npc:escort_vip').url ??
           null;
         return npcUrl ? { bodyUrl: npcUrl, bodyMode: 'monster' } : null;
       }
       if (u.monsterSubclass) {
-        const monsterUrl = resolveSprite(getMonsterSpriteKey(u.monsterSubclass)).url;
+        const monsterUrl = spriteManager.resolve(
+          getMonsterSpriteKey(u.monsterSubclass),
+        ).url;
         return monsterUrl ? { bodyUrl: monsterUrl, bodyMode: 'monster' } : null;
       }
       const profId = resolveProfessionId(u.profession);
-      const layers = resolveHeroLayers(
+      const layers = spriteManager.resolveHeroLayers(
         profId,
         u.gender ?? 'male',
         u.headSpriteId,
@@ -1435,14 +1557,7 @@ export default function App() {
         headOffsetsByAnim: layers.headOffsetsByAnim,
       };
     });
-  }, [
-    arenaRenderMode,
-    spriteSmoothing,
-    resolveSprite,
-    resolveHeroLayers,
-    spriteVersion,
-    gameState.phase,
-  ]);
+  }, [arenaRenderMode, spriteSmoothing, spriteVersion, gameState.phase]);
 
   // Keep camera centered on the active unit on turn change, dash/teleport, or when re-locking camera
   useEffect(() => {
@@ -2279,7 +2394,7 @@ export default function App() {
   const handleUpgradeVillageBuilding = (buildingId: VillageBuildingId) => {
     const nextMeta = upgradeVillageBuilding(metaProgress, buildingId);
     if (nextMeta !== metaProgress) {
-      audioEngine.play('buff');
+      audioEngine.play('shop_coin');
       setMetaProgress(nextMeta);
     }
   };
@@ -2463,7 +2578,7 @@ export default function App() {
     if (!runState) return;
     const nextRun = performCampTraining(runState, draftId);
     if (nextRun !== runState) {
-      audioEngine.play('buff');
+      audioEngine.play('level_up');
       setRunState(nextRun);
     }
   };
@@ -2474,7 +2589,7 @@ export default function App() {
       ? usePotionFromBackpackOutsideCombat(runState, draftId, metaProgress)
       : usePotionOutsideCombat(runState, draftId, metaProgress);
     if (nextRun !== runState) {
-      audioEngine.play('heal');
+      audioEngine.play('use_potion');
       setRunState(nextRun);
     }
   };
@@ -2505,7 +2620,7 @@ export default function App() {
     if (!runState || !runState.active) return;
     const nextRun = recruitOutpostHeroInRun(runState, candidate, cost);
     if (nextRun !== runState) {
-      audioEngine.play('buff');
+      audioEngine.play('shop_coin');
       setRunState(nextRun);
     }
   };
@@ -2542,7 +2657,7 @@ export default function App() {
     if (!runState || !runState.active) return;
     const res = withdrawSpiritualChestItemIntoRun(runState, metaProgress, chestUid);
     if (res) {
-      audioEngine.play('buff');
+      audioEngine.play('reward_chest');
       setRunState(res.run);
       setMetaProgress(res.meta);
     }
@@ -2562,7 +2677,7 @@ export default function App() {
     if (!runState || !runState.active) return;
     const res = claimLegacyItemIntoRun(runState, metaProgress, legacyUid);
     if (res) {
-      audioEngine.play('buff');
+      audioEngine.play('reward_chest');
       setRunState(res.run);
       setMetaProgress(res.meta);
     }
@@ -2799,7 +2914,7 @@ export default function App() {
       metaProgress,
     );
     if (nextRun !== runState) {
-      audioEngine.play(consumableId === 'mana_herb' ? 'buff' : 'heal');
+      audioEngine.play('use_potion');
       setRunState(nextRun);
     }
   };
@@ -2897,7 +3012,7 @@ export default function App() {
     targetUidOrNone: number | 'none' | 'unarmed_fists',
   ) => {
     if (!runState || !runState.active) return;
-    audioEngine.play('select');
+    audioEngine.play('equip_item');
     const nextRun = equipItemInRun(runState, draftId, slot, targetUidOrNone);
     setRunState(nextRun);
   };
@@ -2906,7 +3021,7 @@ export default function App() {
     if (!runState || !runState.active) return;
     const nextRun = buyMarketOfferInRun(runState, offerId, undefined, mercenaryCombats);
     if (nextRun !== runState) {
-      audioEngine.play('buff');
+      audioEngine.play('shop_coin');
       setRunState(nextRun);
     }
   };
@@ -2924,7 +3039,7 @@ export default function App() {
     if (!runState || !runState.active) return;
     const nextRun = sellItemInBlacksmith(runState, uid);
     if (nextRun !== runState) {
-      audioEngine.play('select');
+      audioEngine.play('shop_coin');
       setRunState(nextRun);
     }
   };
@@ -2933,7 +3048,7 @@ export default function App() {
     if (!runState || !runState.active) return;
     const nextRun = imbueItemInBlacksmith(runState, uid, element);
     if (nextRun !== runState) {
-      audioEngine.play('buff');
+      audioEngine.play('blacksmith_forge');
       setRunState(nextRun);
     }
   };
@@ -2942,7 +3057,7 @@ export default function App() {
     if (!runState || !runState.active) return;
     const nextRun = refineItemInBlacksmith(runState, uid);
     if (nextRun !== runState) {
-      audioEngine.play(nextRun.lastRefineResult?.success ? 'buff' : 'miss');
+      audioEngine.play(nextRun.lastRefineResult?.success ? 'blacksmith_forge' : 'ui_error');
       setRunState(nextRun);
     }
   };
@@ -2996,7 +3111,7 @@ export default function App() {
     if (!runState) return;
     const nextRun = investSkillPointInRun(runState, draftId, skillId);
     if (nextRun !== runState) {
-      audioEngine.play('buff');
+      audioEngine.play('level_up');
       setRunState(nextRun);
       syncCustomDraftsFromRun(nextRun);
     }
@@ -3006,7 +3121,7 @@ export default function App() {
     if (!runState) return;
     const nextRun = investAttributePointInRun(runState, draftId, attr, metaProgress);
     if (nextRun !== runState) {
-      audioEngine.play('buff');
+      audioEngine.play('level_up');
       setRunState(nextRun);
       syncCustomDraftsFromRun(nextRun);
     }
@@ -3026,7 +3141,7 @@ export default function App() {
     if (!runState) return;
     const nextRun = useSkillManualInRun(runState, draftId);
     if (nextRun !== runState) {
-      audioEngine.play('buff');
+      audioEngine.play('level_up');
       setRunState(nextRun);
       syncCustomDraftsFromRun(nextRun);
     }
@@ -3092,7 +3207,7 @@ export default function App() {
 
   const handleRunSelectReward = (optionId: string) => {
     if (!runState) return;
-    audioEngine.play('select');
+    audioEngine.play('reward_chest');
     const nextRun = selectRunReward(runState, optionId);
     setRunState(nextRun);
     setDeploymentDistrict(null);
@@ -3862,6 +3977,9 @@ export default function App() {
             const isDodgeNotice = /^ESQUIVOU/i.test(ft.text);
             const dmgMatch = ft.text.match(/^(-\d+)(.*)$/);
             const isDamageNotice = Boolean(dmgMatch);
+            const stackIdx = ft.stackIndex ?? 0;
+            const stackOffsetY = stackIdx * 48;
+            const stackOffsetX = stackIdx === 0 ? 0 : stackIdx % 2 === 1 ? 18 : -18;
 
             const floatAnimStyle = {
               animationDuration: `${(4.3 / combatSpeed).toFixed(2)}s`,
@@ -3872,15 +3990,19 @@ export default function App() {
               return (
                 <div
                   key={ft.id}
-                  style={{ left: screen.x, top: screen.y - 34, ...floatAnimStyle }}
+                  style={{
+                    left: screen.x + stackOffsetX,
+                    top: screen.y - 40 - stackOffsetY,
+                    ...floatAnimStyle,
+                  }}
                   className="animate-float-damage absolute z-10 text-center whitespace-nowrap"
                 >
-                  <div className="inline-flex flex-col items-center rounded-lg border-2 border-sky-400/85 bg-[#0c141d]/94 px-3 py-1 shadow-[0_6px_20px_rgba(0,0,0,0.92)]">
-                    <span className="font-display text-base sm:text-lg font-black uppercase tracking-wider text-sky-300 leading-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                  <div className="inline-flex flex-col items-center rounded-xl border border-sky-300/55 bg-gradient-to-b from-sky-200/24 via-sky-900/38 to-slate-950/52 px-3.5 py-1.5 backdrop-blur-md backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(56,189,248,0.22),0_10px_28px_rgba(2,12,27,0.58)]">
+                    <span className="font-display text-base sm:text-lg font-black uppercase tracking-wider text-sky-200 leading-none drop-shadow-[0_2px_6px_rgba(2,12,27,0.9)]">
                       ESQUIVOU
                     </span>
                     {ft.subtext && (
-                      <span className="mt-0.5 font-mono text-[10px] font-semibold text-sky-100/85 tabular-nums">
+                      <span className="mt-0.5 font-mono text-[10px] font-semibold text-sky-100/90 tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
                         {ft.subtext}
                       </span>
                     )}
@@ -3895,34 +4017,40 @@ export default function App() {
               return (
                 <div
                   key={ft.id}
-                  style={{ left: screen.x, top: screen.y - 36, ...floatAnimStyle }}
+                  style={{
+                    left: screen.x + stackOffsetX,
+                    top: screen.y - 42 - stackOffsetY,
+                    ...floatAnimStyle,
+                  }}
                   className="animate-float-damage absolute z-10 text-center whitespace-nowrap"
                 >
                   <div
-                    className={`inline-flex flex-col items-center rounded-lg border-2 bg-[#160c0b]/94 px-3 py-1 shadow-[0_6px_20px_rgba(0,0,0,0.94)] ${
-                      ft.isCrit ? 'border-amber-400' : 'border-rose-500/85'
+                    className={`inline-flex flex-col items-center rounded-xl border px-3.5 py-1.5 backdrop-blur-md backdrop-saturate-150 ${
+                      ft.isCrit
+                        ? 'border-amber-200/70 bg-gradient-to-b from-amber-200/28 via-amber-900/42 to-slate-950/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.52),inset_0_-1px_0_rgba(251,191,36,0.35),0_10px_30px_rgba(24,14,2,0.65)]'
+                        : 'border-rose-300/50 bg-gradient-to-b from-rose-200/22 via-rose-950/42 to-slate-950/56 shadow-[inset_0_1px_0_rgba(255,255,255,0.42),inset_0_-1px_0_rgba(244,63,94,0.28),0_10px_28px_rgba(20,4,8,0.62)]'
                     }`}
                   >
                     <div className="flex items-baseline gap-1.5 leading-none">
                       <span
-                        className={`font-mono font-black tabular-nums drop-shadow-[0_2px_5px_rgba(0,0,0,0.98)] ${
+                        className={`font-mono font-black tabular-nums drop-shadow-[0_2px_6px_rgba(0,0,0,0.92)] ${
                           ft.isCrit
-                            ? 'text-2xl sm:text-3xl text-amber-300'
-                            : 'text-xl sm:text-2xl text-rose-400'
+                            ? 'text-2xl sm:text-3xl text-amber-200'
+                            : 'text-xl sm:text-2xl text-rose-300'
                         }`}
                       >
                         {dmgNumber}
                       </span>
                       <span
-                        className={`font-display text-[11px] font-black uppercase tracking-wider ${
-                          ft.isCrit ? 'text-amber-200' : 'text-rose-200'
+                        className={`font-display text-[11px] font-black uppercase tracking-wider drop-shadow-[0_1px_4px_rgba(0,0,0,0.88)] ${
+                          ft.isCrit ? 'text-amber-100' : 'text-rose-100'
                         }`}
                       >
                         {ft.isCrit ? 'CRÍTICO' : 'DANO'}
                       </span>
                     </div>
                     {(dmgRest || ft.subtext) && (
-                      <span className="mt-0.5 text-[10px] font-semibold text-amber-200/85">
+                      <span className="mt-0.5 text-[10px] font-semibold text-amber-100/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
                         {[dmgRest, ft.subtext].filter(Boolean).join(' · ')}
                       </span>
                     )}
@@ -3934,15 +4062,24 @@ export default function App() {
             return (
               <div
                 key={ft.id}
-                style={{ left: screen.x, top: screen.y - 26, color: ft.color, ...floatAnimStyle }}
-                className="animate-float-damage absolute font-bold drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] text-center whitespace-nowrap"
+                style={{
+                  left: screen.x + stackOffsetX,
+                  top: screen.y - 32 - stackOffsetY,
+                  color: ft.color,
+                  ...floatAnimStyle,
+                }}
+                className="animate-float-damage absolute z-10 font-bold text-center whitespace-nowrap"
               >
-                <div className="inline-flex flex-col items-center rounded-md border border-[#3a2b1d]/80 bg-[#120e0b]/85 px-2 py-0.5">
-                  <div className={ft.isCrit ? 'text-base tracking-wide font-display' : 'text-xs sm:text-sm'}>
+                <div className="inline-flex flex-col items-center rounded-xl border border-white/32 bg-gradient-to-b from-white/20 via-slate-900/38 to-slate-950/52 px-3 py-1 backdrop-blur-md backdrop-saturate-150 shadow-[inset_0_1px_0_rgba(255,255,255,0.4),0_8px_24px_rgba(0,0,0,0.55)]">
+                  <div
+                    className={`drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)] ${
+                      ft.isCrit ? 'text-base tracking-wide font-display' : 'text-xs sm:text-sm'
+                    }`}
+                  >
                     {ft.text}
                   </div>
                   {ft.subtext && (
-                    <div className="text-[10px] font-semibold text-amber-300/90">
+                    <div className="mt-0.5 text-[10px] font-semibold text-amber-100/90 drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
                       {ft.subtext}
                     </div>
                   )}
@@ -4117,14 +4254,14 @@ export default function App() {
           onInvestSkill={(id, sk) => {
             const next = investSkillPointInTower(towerState, id, sk);
             if (next !== towerState) {
-              audioEngine.play('buff');
+              audioEngine.play('level_up');
               setTowerState(next);
             }
           }}
           onInvestAttribute={(id, attr) => {
             const next = investAttributePointInTower(towerState, id, attr);
             if (next !== towerState) {
-              audioEngine.play('buff');
+              audioEngine.play('level_up');
               setTowerState(next);
             }
           }}
@@ -4138,12 +4275,12 @@ export default function App() {
           onUseSkillManual={(id) => {
             const next = useSkillManualInTower(towerState, id);
             if (next !== towerState) {
-              audioEngine.play('buff');
+              audioEngine.play('level_up');
               setTowerState(next);
             }
           }}
           onEquipItem={(id, slot, targetUidOrNone) => {
-            audioEngine.play('select');
+            audioEngine.play('equip_item');
             setTowerState(equipItemInTower(towerState, id, slot, targetUidOrNone));
           }}
           onTransferBackpackEntry={(fromId, toId, entryId) => {
@@ -4156,21 +4293,21 @@ export default function App() {
           onUseConsumableOutside={(id, consumableId) => {
             const next = useConsumableOutsideCombatInTower(towerState, id, consumableId);
             if (next !== towerState) {
-              audioEngine.play('heal');
+              audioEngine.play('use_potion');
               setTowerState(next);
             }
           }}
           onUsePotion={(id) => {
             const next = usePotionOutsideCombatInTower(towerState, id);
             if (next !== towerState) {
-              audioEngine.play('heal');
+              audioEngine.play('use_potion');
               setTowerState(next);
             }
           }}
           onBuyMarketOffer={(offerId) => {
             const next = buyTowerMarketOffer(towerState, offerId);
             if (next !== towerState) {
-              audioEngine.play('buff');
+              audioEngine.play('shop_coin');
               setTowerState(next);
             }
           }}
@@ -4184,21 +4321,21 @@ export default function App() {
           onSellItem={(uid) => {
             const next = sellItemInTowerBlacksmith(towerState, uid);
             if (next !== towerState) {
-              audioEngine.play('select');
+              audioEngine.play('shop_coin');
               setTowerState(next);
             }
           }}
           onImbueItem={(uid, el) => {
             const next = imbueItemInTower(towerState, uid, el);
             if (next !== towerState) {
-              audioEngine.play('buff');
+              audioEngine.play('blacksmith_forge');
               setTowerState(next);
             }
           }}
           onRefineItem={(uid) => {
             const next = refineItemInTower(towerState, uid);
             if (next !== towerState) {
-              audioEngine.play(next.lastRefineResult?.success ? 'buff' : 'miss');
+              audioEngine.play(next.lastRefineResult?.success ? 'blacksmith_forge' : 'ui_error');
               setTowerState(next);
             }
           }}

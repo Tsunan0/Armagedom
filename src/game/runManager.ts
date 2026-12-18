@@ -3809,7 +3809,7 @@ function buildInitialContractRuntime(
       kind: 'extraction',
       title: contract.title,
       objectiveText:
-        'Colete até 4 pacotes de minério bruto no lado inimigo do mapa (2 slots na mochila; Diminuir Agilidade: -1 AGI e -1 ESQ enquanto carrega) e recua na Zona Segura. Todos os monstros são agressivos e perseguem o grupo; ondas de Budget 3–4 surgem a cada 2 rodadas após o 1º pacote.',
+        'Colete até 4 pacotes de minério bruto no lado inimigo do mapa (2 slots na mochila; Diminuir Agilidade: -1 AGI e -1 ESQ enquanto carrega) e recue na Zona Segura. Os monstros são agressivos e perseguem o grupo; 1 reforço leve surge a cada 2 rodadas após o 1º pacote.',
       safeZoneTiles,
       cargoNodes: [
         { id: 'cargo_1', label: 'Minério Bruto I', x: enemyNearX, z: zTop, pos: { x: enemyNearX, z: zTop }, collected: false, extracted: false },
@@ -3825,17 +3825,18 @@ function buildInitialContractRuntime(
       reinforcementTriggerMode: 'after_first_cargo',
       reinforcementInterval: 2,
       nextReinforcementRound: undefined,
-      reinforcementBudgetMin: 3,
-      reinforcementBudgetMax: 4,
+      reinforcementBudgetMin: 1,
+      reinforcementBudgetMax: 2,
+      reinforcementMaxPerWave: 1,
       reinforcementsSpawned: 0,
       reinforcementPool: [
-        { family: 'floresta_pantano', subclass: 'zangao', label: 'Zangão Reforço', budget: 1, maxPerWave: 2 },
-        { family: 'floresta_pantano', subclass: 'caramelo', label: 'Caramelo Reforço', budget: 2, maxPerWave: 2 },
-        { family: 'esgotos_catacumbas', subclass: 'poeira', label: 'Poeira Reforço', budget: 2, maxPerWave: 2 },
-        { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda', budget: 2, maxPerWave: 2 },
-        { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro-Ladrão', budget: 2, maxPerWave: 2 },
-        { family: 'campos_prontera', subclass: 'metaling', label: 'Metaling', budget: 3, maxPerWave: 1 },
-        { family: 'campos_prontera', subclass: 'stapo', label: 'Stapo Reforço', budget: 4, maxPerWave: 1 },
+        { family: 'campos_prontera', subclass: 'poring', label: 'Poring Reforço', budget: 1, maxPerWave: 1 },
+        { family: 'campos_prontera', subclass: 'lunatico', label: 'Lunático Reforço', budget: 1, maxPerWave: 1 },
+        { family: 'campos_prontera', subclass: 'fabre', label: 'Fabre Reforço', budget: 1, maxPerWave: 1 },
+        { family: 'floresta_pantano', subclass: 'zangao', label: 'Zangão Reforço', budget: 1, maxPerWave: 1 },
+        { family: 'floresta_pantano', subclass: 'sapo_rodda', label: 'Sapo de Rodda', budget: 2, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'poeira', label: 'Poeira Reforço', budget: 2, maxPerWave: 1 },
+        { family: 'esgotos_catacumbas', subclass: 'besouro_ladrao', label: 'Besouro-Ladrão', budget: 2, maxPerWave: 1 },
       ],
     };
   }

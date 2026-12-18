@@ -185,6 +185,7 @@ export const MONSTER_FAMILIES: Record<MonsterFamilyId, MonsterFamilyDefinition> 
       'angeling',
       'deviling',
       'sasquatch',
+      'besouro_ladrao_dourado',
     ],
   },
   goblin: {
@@ -696,7 +697,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     familyId: 'esgotos_catacumbas',
     name: 'Ovo de Besouro-Ladrão',
     roleBadge: 'Nv 4 · Inseto · Incubadora',
-    element: 'Sombrio',
+    element: 'Neutro',
     bestiaryLevel: 4,
     monsterRace: 'Inseto',
     aiProfile: 'static_incubator',
@@ -715,7 +716,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     knockbackImmune: true,
     deathHatchSubclass: 'besouro_ladrao',
     passives: [
-      'Raça: Inseto · Sombrio 1 · Imóvel (0 Mov)',
+      'Raça: Inseto · Neutro 1 · Imóvel (0 Mov)',
       'Eclosão de Emergência: Ao chegar a 0 PV, rompe-se e liberta 1 Besouro-Ladrão adjacente, que entra em 1º na fila de iniciativa para agir na próxima rodada!',
     ],
     skills: [],
@@ -726,7 +727,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     familyId: 'esgotos_catacumbas',
     name: 'Besouro-Ladrão',
     roleBadge: 'Nv 5 · Inseto · Flanqueador',
-    element: 'Sombrio',
+    element: 'Neutro',
     bestiaryLevel: 5,
     monsterRace: 'Inseto',
     aiProfile: 'flanker',
@@ -742,7 +743,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     attackDc: 18,
     isRanged: false,
     range: 1,
-    passives: ['Raça: Inseto · Sombrio 1', 'IA: Flanqueador · Aumentar Agilidade (0 PA)'],
+    passives: ['Raça: Inseto · Neutro 1', 'IA: Flanqueador · Aumentar Agilidade (0 PA)'],
     skills: [
       {
         id: 'thief_bug_pincer_bite',
@@ -752,7 +753,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         pmCost: 0,
         targetType: 'enemy_or_barrel',
         damageKind: 'physical',
-        element: 'Sombrio',
+        element: 'Neutro',
         range: 1,
         cooldown: 0,
         flatMonsterDamage: 25,
@@ -782,7 +783,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     familyId: 'esgotos_catacumbas',
     name: 'Besouro-Ladrão Fêmea',
     roleBadge: 'Nv 6 · Inseto · Líder da Ninhada',
-    element: 'Sombrio',
+    element: 'Neutro',
     bestiaryLevel: 6,
     monsterRace: 'Inseto',
     aiProfile: 'aggressive',
@@ -799,7 +800,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     isRanged: false,
     range: 1,
     passives: [
-      'Raça: Inseto · Sombrio 1',
+      'Raça: Inseto · Neutro 1',
       'Frenesi da Ninhada fortalece todos os Besouros-Ladrões aliados com Bênção.',
     ],
     skills: [
@@ -811,7 +812,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         pmCost: 0,
         targetType: 'enemy_or_barrel',
         damageKind: 'physical',
-        element: 'Sombrio',
+        element: 'Neutro',
         range: 1,
         cooldown: 0,
         flatMonsterDamage: 28,
@@ -2160,10 +2161,10 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         element: 'Terra',
         range: 4,
         cooldown: 3,
-        flatMonsterDamage: 36,
+        flatMonsterDamage: 22,
         drainPmOnHit: 1,
         description:
-          '1 PA (CD 3 · Alc 4): Projétil improvisado que causa 36 de Dano Físico e drena -1 PM do alvo se acertar.',
+          '1 PA (CD 3 · Alc 4): Projétil improvisado que causa 22 de Dano Físico e drena -1 PM do alvo se acertar.',
         synergyHint: 'Atrapalha conjuradores e curandeiros à distância.',
       },
       {
@@ -7674,12 +7675,12 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         pmCost: 0,
         targetType: 'self',
         range: 0,
-        cooldown: 4,
+        cooldown: 6,
         summonRandomPool: [['nove_caldas'], ['sohee']],
         maxActiveSummons: 1,
         summonStatScale: 0.65,
         summonWeakenedLabel: true,
-        description: '1 PA (CD 4 · Máx 1 ativo): Invoca 1 Nove Caldas ou 1 Sohee enfraquecida (50/50) que luta até ser derrotada.',
+        description: '1 PA (CD 6 · Máx 1 ativo): Invoca 1 Nove Caldas ou 1 Sohee enfraquecida (50/50) que luta até ser derrotada.',
         synergyHint: 'Divide o foco do grupo inimigo trazendo reforço constante.',
       },
       {
@@ -7864,10 +7865,10 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         pmCost: 0,
         targetType: 'self',
         range: 0,
-        cooldown: 4,
+        cooldown: 6,
         summonRandomPool: [['pe_grande'], ['lobo_bestiario', 'lobo_bestiario']],
         maxActiveSummons: 3,
-        description: '1 PA (CD 4 · Máx 3 ativos): Convoca 1 Pé-Grande ou 2 Lobos aliados (50/50) que lutam até serem derrotados.',
+        description: '1 PA (CD 6 · Máx 3 ativos): Convoca 1 Pé-Grande ou 2 Lobos aliados (50/50) que lutam até serem derrotados.',
         synergyHint: 'Enche a arena com feras aliadas para cercar os aventureiros.',
       },
       DODGE_SKILL,
@@ -7940,11 +7941,11 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         pmCost: 0,
         targetType: 'self',
         range: 0,
-        cooldown: 4,
+        cooldown: 6,
         summonSubclasses: ['poring', 'poring', 'poring'],
         maxActiveSummons: 4,
         description:
-          '1 PA (CD 4 · Máx 4 ativos): Invoca até 3 Porings em caselas livres adjacentes ao chefe (permanecem até serem derrotados).',
+          '1 PA (CD 6 · Máx 4 ativos): Invoca até 3 Porings em caselas livres adjacentes ao chefe (permanecem até serem derrotados).',
         synergyHint: 'Mantém a linha de frente cercada de Porings prontos para receber Bênção em área.',
       },
       DODGE_SKILL,
@@ -8022,11 +8023,11 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         pmCost: 0,
         targetType: 'self',
         range: 0,
-        cooldown: 4,
+        cooldown: 6,
         summonSubclasses: ['poporing', 'poporing'],
         maxActiveSummons: 3,
         description:
-          '1 PA (CD 4 · Máx 3 ativos): Invoca até 2 Poporings (Veneno, com ataque ácido que reduz RD) em caselas livres adjacentes.',
+          '1 PA (CD 6 · Máx 3 ativos): Invoca até 2 Poporings (Veneno, com ataque ácido que reduz RD) em caselas livres adjacentes.',
         synergyHint: 'O ácido corrosivo do Poporing derruba a RD dos tanques para a Investida Maldita.',
       },
       DODGE_SKILL,
@@ -8117,13 +8118,123 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         pmCost: 0,
         targetType: 'self',
         range: 0,
-        cooldown: 4,
+        cooldown: 6,
         summonSubclasses: ['zangao', 'zangao', 'zangao'],
         summonSoloSubclasses: ['selvagem', 'selvagem'],
         maxActiveSummons: 4,
         description:
-          '1 PA (CD 4 · Máx 4 ativos): Se for o único monstro vivo do time, invoca 2 Javalis (Selvagens); caso contrário, invoca até 3 Zangões em caselas livres adjacentes.',
+          '1 PA (CD 6 · Máx 4 ativos): Se for o único monstro vivo do time, invoca 2 Javalis (Selvagens); caso contrário, invoca até 3 Zangões em caselas livres adjacentes.',
         synergyHint: 'Ao limpar toda a escolta, prepare-se para a chegada de 2 Javalis de investida.',
+      },
+      DODGE_SKILL,
+    ],
+  },
+  // ── Besouro-Ladrão Dourado (MVP dos Esgotos — Ato 0 | Porte 2×2 · Fogo) ──
+  // Ficha adaptada: PV 590 (~80% da média 735 de Angeling/Deviling) · DEF 14 (RD Fís 7) ·
+  // DEFM 12 (RD Mág 6) · Esquiva 15 (Base 7) · Precisão +8 (DC 26) · Mov 4 · Investida ~19–20 dano efetivo.
+  besouro_ladrao_dourado: {
+    id: 'besouro_ladrao_dourado',
+    familyId: 'adicionados',
+    name: 'Besouro-Ladrão Dourado',
+    roleBadge: 'MVP Tanque · Esgotos',
+    element: 'Fogo',
+    attributes: { FOR: 5, DEX: 3, AGI: 3, INT: 3, VIG: 6 },
+    maxHp: 590,
+    maxPm: 0,
+    physicalRd: 7,
+    magicRd: 6,
+    speed: 2, // +2 base = Mov 4
+    initMod: 2,
+    baseFlee: 7, // Esquiva 15 (+7 Base Flee)
+    attackDc: 26, // Precisão +8 (DC 26)
+    isRanged: false,
+    range: 1,
+    footprintSize: 2,
+    isBoss: true,
+    useDirectStats: true,
+    bestiaryLevel: 20,
+    monsterRace: 'Inseto',
+    aiProfile: 'territorial',
+    assistWakeOnAllyAttacked: true,
+    switchTargetOnProximityOrAssist: true,
+    knockbackImmune: true,
+    passives: [
+      'MVP dos Esgotos (Porte 2×2 · Fogo): Carapaça dourada ultra-resistente (RD Fís 7 / RD Mág 6); vulnerável a Água e ataques à distância.',
+      'Passivo / Assistente / Troca de Alvo: Permanece inerte até um herói entrar em 6 caselas, atacá-lo ou atacar seus aliados; em combate, alterna de alvo para punir quem se aproxima ou fere o enxame.',
+      'Imune a Empurrão: Seu peso monumental impede deslocamentos forçados.',
+    ],
+    skills: [
+      {
+        id: 'besouro_dourado_charge',
+        name: 'Investida Dourada',
+        paCost: 1,
+        pmCost: 0,
+        targetType: 'enemy',
+        range: 1,
+        cooldown: 0,
+        damageKind: 'physical',
+        element: 'Neutro',
+        flatMonsterDamage: 31, // ~19-20 dano efetivo após escala padrão (perfil tanque)
+        isBasicAttack: true,
+        description:
+          '1 PA (Alc 1 · Corpo a corpo): Investida pesada com a carapaça dourada causando ~19–20 de dano físico efetivo.',
+        synergyHint: 'Dano moderado para um MVP, mas sustentado por defesas altíssimas e auras de reflexão.',
+      },
+      {
+        id: 'besouro_dourado_assumptio',
+        name: 'Assumptio',
+        paCost: 1,
+        pmCost: 0,
+        targetType: 'self',
+        range: 0,
+        cooldown: 4,
+        assumptioReductionPct: 0.35,
+        assumptioTurns: 2,
+        description:
+          '1 PA (CD 4): Envolve a carapaça em uma aura protetora por 2 rodadas, reduzindo em 35% todo dano recebido (físico e mágico).',
+        synergyHint: 'Controle turnos ou concentre ataques de Água e limpeza de lacaios enquanto a aura estiver ativa.',
+      },
+      {
+        id: 'besouro_dourado_reflect_shield',
+        name: 'Escudo Refletor',
+        paCost: 1,
+        pmCost: 0,
+        targetType: 'self',
+        range: 0,
+        cooldown: 4,
+        reflectMeleePct: 0.3,
+        reflectMeleeTurns: 2,
+        description:
+          '1 PA (CD 4): Durante 2 rodadas, reflete 30% do dano físico corpo a corpo sofrido de volta para o atacante.',
+        synergyHint: 'Ataques à distância e magias não sofrem reflexão — evite sobrecarregar o chefe com ataques corpo a corpo durante o escudo.',
+      },
+      {
+        id: 'besouro_dourado_teleport',
+        name: 'Teleporte',
+        paCost: 1,
+        pmCost: 0,
+        targetType: 'dash_tile',
+        isTeleportTile: true,
+        range: 5,
+        dashRange: 5,
+        cooldown: 3,
+        description:
+          '1 PA (CD 3 · Até 5q): Quando não houver alvo ao alcance após se mover, reposiciona-se instantaneamente para uma casela livre 2×2 em até 5 caselas de distância.',
+        synergyHint: 'Impede que arqueiros e magos o isolem indefinidamente atrás de corredores estreitos.',
+      },
+      {
+        id: 'besouro_dourado_summon_minions',
+        name: 'Invocar Lacaios',
+        paCost: 1,
+        pmCost: 0,
+        targetType: 'self',
+        range: 0,
+        cooldown: 6,
+        summonSubclasses: ['besouro_ladrao', 'besouro_ladrao', 'besouro_ladrao_femea'],
+        maxActiveSummons: 4,
+        description:
+          '1 PA (CD 6 · Máx 4 ativos): Invoca 2 Besouros-Ladrões e 1 Besouro-Ladrão Fêmea em caselas livres ao redor do chefe.',
+        synergyHint: 'Elimine a Fêmea e os Besouros-Ladrões rapidamente para não perder o controle da arena.',
       },
       DODGE_SKILL,
     ],
@@ -8132,7 +8243,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
 
 /**
  * Parâmetro oficial de Budget de sala para os monstros dos Atos 0 (Prontera) e 1 (Payon).
- * MVPs (angeling, deviling, sasquatch, flor_do_luar, eddga) entram fora do budget (undefined).
+ * MVPs (angeling, deviling, sasquatch, besouro_ladrao_dourado, flor_do_luar, eddga) entram fora do budget (undefined).
  * Demais monstros receberão seus valores de budget posteriormente.
  * Obs.: Pé-Grande (pe_grande) é exclusivo do Ato 1 (Payon, Budget 5), distinto do MVP Sasquatch dos Campos de Prontera.
  */

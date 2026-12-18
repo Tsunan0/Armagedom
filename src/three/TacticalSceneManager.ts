@@ -1556,12 +1556,21 @@ export class TacticalSceneManager {
             ? THREE.NearestFilter
             : THREE.LinearMipmapLinearFilter;
         tex.generateMipmaps = smoothing !== 'pixelated';
-        tex.needsUpdate = true;
+        const img = tex.image as
+          | { complete?: boolean; naturalWidth?: number; width?: number }
+          | undefined;
+        if (
+          img &&
+          ((img.naturalWidth ?? img.width ?? 0) > 0) &&
+          (img.complete === undefined || img.complete)
+        ) {
+          tex.needsUpdate = true;
+        }
       }
     }
 
     if (this.trackedUnits.length > 0) {
-      this.syncUnits(this.trackedUnits, this.lastActiveUnitId);
+      this.syncUnits(this.trackedUnits, this.lastActiveUnitId, false);
     }
   }
 
@@ -1582,7 +1591,6 @@ export class TacticalSceneManager {
         ? THREE.NearestFilter
         : THREE.LinearMipmapLinearFilter;
     tex.generateMipmaps = this.spriteSmoothing !== 'pixelated';
-    tex.needsUpdate = true;
     this.spriteTextureCache.set(url, tex);
     return tex;
   }
@@ -1628,7 +1636,7 @@ export class TacticalSceneManager {
     const dir = resolveDirectionFromAngles(token.rotation.y, this.camYaw);
     const { frame, flipX } = selectSpriteSheetFrame(bodySheet, state, dir, animTime, progress01);
 
-    const baseH = (token.userData.baseBillboardHeight as number | undefined) ?? 1.38;
+    const baseH = (token.userData.baseBillboardHeight as number | undefined) ?? 0.966;
     const scaleRatio = Math.max(
       0.32,
       Math.min(1.48, frame.h / Math.max(1, bodySheet.baseHeightPx)),
@@ -1733,8 +1741,8 @@ export class TacticalSceneManager {
 
     const fpScale = unit.footprintSize === 3 ? 2.35 : unit.footprintSize === 2 ? 1.72 : 1;
 
-    // Soft dark ground contact shadow (classic Ragnarok oval shadow beneath sprite)
-    const shadowGeo = new THREE.CircleGeometry(0.42 * fpScale, 28);
+    // Soft dark ground contact shadow (classic Ragnarok oval shadow beneath sprite, proportioned to 70% sprite scale)
+    const shadowGeo = new THREE.CircleGeometry(0.33 * fpScale, 28);
     const shadowMat = new THREE.MeshBasicMaterial({
       color: 0x050811,
       transparent: true,
@@ -1773,26 +1781,31 @@ export class TacticalSceneManager {
     const billboardPivot = new THREE.Group();
     billboardPivot.name = 'billboard_pivot';
 
+    const SPRITE_GLOBAL_SCALE = 0.7; // -30% scale across ALL 2.5D sprites
     const computeBillboardBaseH = (sheet?: AnalyzedSpriteSheet | null): number => {
-      if (unit.footprintSize === 3) return 2.15;
+      if (unit.footprintSize === 3) return 2.15 * SPRITE_GLOBAL_SCALE;
       if (unit.footprintSize === 2) {
         // Wide 2x2 winged/round bosses like Angeling fill their 2x2 footprint majestically
         const aspect = sheet?.previewFrame.aspect ?? 1;
-        return aspect >= 1.35 ? 1.44 : 1.72;
+        return (aspect >= 1.35 ? 1.44 : 1.72) * SPRITE_GLOBAL_SCALE;
       }
-      if (unit.isBoss) return 1.56;
+      if (unit.isBoss) return 1.56 * SPRITE_GLOBAL_SCALE;
       if (spec.bodyMode === 'monster' && sheet && sheet.baseHeightPx > 0 && sheet.baseHeightPx <= 58) {
-        return Math.max(0.68, Math.min(1.28, (sheet.baseHeightPx / 70) * 1.38));
+        return Math.max(0.68, Math.min(1.28, (sheet.baseHeightPx / 70) * 1.38)) * SPRITE_GLOBAL_SCALE;
       }
-      return 1.38;
+      return 1.38 * SPRITE_GLOBAL_SCALE;
     };
 
     const isCompositedVariant = spriteUrl.includes('#');
     const cachedLoadedImg = isCompositedVariant ? getCachedLoadedImage(spriteUrl) : null;
-    const makeTextureFromImage = (img: HTMLImageElement): THREE.Texture => {
-      const existing = this.spriteTextureCache.get(spriteUrl);
-      if (existing && existing.image === img) return existing;
-      const tex = new THREE.Texture(img);
+    const makeTextureFromSource = (
+      source: HTMLImageElement | HTMLCanvasElement,
+      cacheKey = spriteUrl,
+    ): THREE.Texture => {
+      const existing = this.spriteTextureCache.get(cacheKey);
+      if (existing && existing.image === source) return existing;
+      if (existing) existing.dispose();
+      const tex = new THREE.Texture(source);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.magFilter =
         this.spriteSmoothing === 'pixelated' ? THREE.NearestFilter : THREE.LinearFilter;
@@ -1801,32 +1814,45 @@ export class TacticalSceneManager {
           ? THREE.NearestFilter
           : THREE.LinearMipmapLinearFilter;
       tex.generateMipmaps = this.spriteSmoothing !== 'pixelated';
-      tex.needsUpdate = true;
-      this.spriteTextureCache.set(spriteUrl, tex);
+      if (
+        source instanceof HTMLCanvasElement ||
+        (source.complete && source.naturalWidth > 0)
+      ) {
+        tex.needsUpdate = true;
+      }
+      this.spriteTextureCache.set(cacheKey, tex);
       return tex;
     };
 
-    const baseHeight = computeBillboardBaseH(
-      getCachedAnalyzedSheet(spriteUrl, spec.bodyMode),
-    );
+    const cachedBodySheet = getCachedAnalyzedSheet(spriteUrl, spec.bodyMode);
+    const baseHeight = computeBillboardBaseH(cachedBodySheet);
     root.userData.baseBillboardHeight = baseHeight;
     root.userData.headOffset = spec.headOffset ?? { x: 0, y: 0, scale: 1 };
     root.userData.headOffsetsByAnim = spec.headOffsetsByAnim ?? {};
 
     const bodyPlaneGeo = new THREE.PlaneGeometry(1, 1);
-    const bodyTex = isCompositedVariant
-      ? cachedLoadedImg
-        ? makeTextureFromImage(cachedLoadedImg)
-        : null
-      : this.getOrLoadSpriteTexture(spriteUrl);
+    const bodyTex = cachedBodySheet?.processedCanvas
+      ? makeTextureFromSource(cachedBodySheet.processedCanvas, `${spriteUrl}::processed`)
+      : isCompositedVariant
+        ? cachedLoadedImg
+          ? makeTextureFromSource(cachedLoadedImg)
+          : null
+        : this.getOrLoadSpriteTexture(spriteUrl);
 
-    // MeshStandardMaterial with emissiveMap keeps vibrant RO colors AND natively supports hit-flash emissive tint!
+    // Calibrated sprite brightness (-30% perceptual luminance vs previous overexposed lighting + emissive)
+    const SPRITE_ALBEDO_TINT = 0xb0b0b0;
+    const SPRITE_EMISSIVE_INTENSITY = 0.22;
+    const SPRITE_ENV_MAP_INTENSITY = 0.28;
+
+    // MeshStandardMaterial with calibrated emissiveMap keeps rich RO colors without overexposure AND supports hit-flash!
     const bodyMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(SPRITE_ALBEDO_TINT),
       map: bodyTex,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: bodyTex,
-      emissiveIntensity: 0.54,
-      roughness: 0.88,
+      emissiveIntensity: SPRITE_EMISSIVE_INTENSITY,
+      envMapIntensity: SPRITE_ENV_MAP_INTENSITY,
+      roughness: 0.96,
       metalness: 0.0,
       transparent: true,
       alphaTest: 0.22,
@@ -1838,7 +1864,6 @@ export class TacticalSceneManager {
     spriteMesh.position.y = baseHeight * 0.5 - 0.06;
 
     // Slice sprite sheet once (cached globally across all instances of the same URL)
-    const cachedBodySheet = getCachedAnalyzedSheet(spriteUrl, spec.bodyMode);
     if (cachedBodySheet && bodyTex) {
       root.userData.bodySheet = cachedBodySheet;
       const f = cachedBodySheet.previewFrame;
@@ -1850,10 +1875,18 @@ export class TacticalSceneManager {
       spriteMesh.visible = false;
       void analyzeSpriteSheetUrl(spriteUrl, spec.bodyMode).then((sheet) => {
         if (!sheet) return;
-        if (isCompositedVariant) {
+        if (sheet.processedCanvas) {
+          const procTex = makeTextureFromSource(
+            sheet.processedCanvas,
+            `${spriteUrl}::processed`,
+          );
+          bodyMat.map = procTex;
+          bodyMat.emissiveMap = procTex;
+          bodyMat.needsUpdate = true;
+        } else if (isCompositedVariant) {
           const compImg = getCachedLoadedImage(spriteUrl);
           if (compImg) {
-            const compTex = makeTextureFromImage(compImg);
+            const compTex = makeTextureFromSource(compImg);
             bodyMat.map = compTex;
             bodyMat.emissiveMap = compTex;
             bodyMat.needsUpdate = true;
@@ -1876,11 +1909,13 @@ export class TacticalSceneManager {
       const headPlaneGeo = new THREE.PlaneGeometry(1, 1);
       const headTex = this.getOrLoadSpriteTexture(spec.headUrl);
       const headMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(SPRITE_ALBEDO_TINT),
         map: headTex,
         emissive: new THREE.Color(0xffffff),
         emissiveMap: headTex,
-        emissiveIntensity: 0.54,
-        roughness: 0.88,
+        emissiveIntensity: SPRITE_EMISSIVE_INTENSITY,
+        envMapIntensity: SPRITE_ENV_MAP_INTENSITY,
+        roughness: 0.96,
         metalness: 0.0,
         transparent: true,
         alphaTest: 0.22,
@@ -1959,7 +1994,11 @@ export class TacticalSceneManager {
     return root;
   }
 
-  public syncUnits(units: CombatUnit[], activeUnitId?: string): void {
+  public syncUnits(
+    units: CombatUnit[],
+    activeUnitId?: string,
+    emitProjection = true,
+  ): void {
     this.trackedUnits = units;
     this.lastActiveUnitId = activeUnitId;
     const aliveIds = new Set(units.filter((u) => u.alive).map((u) => u.id));
@@ -2249,7 +2288,9 @@ export class TacticalSceneManager {
       this.turnArrowActive = false;
     }
 
-    this.emitProjectedPositions(true);
+    if (emitProjection) {
+      this.emitProjectedPositions(false);
+    }
   }
 
   public syncContractObjects(
@@ -3264,7 +3305,7 @@ export class TacticalSceneManager {
       const unitScale = Math.max(u.visualScale ?? 1, fpSize === 3 ? 2.28 : fpSize === 2 ? 1.62 : 1);
       _projVec.set(
         token.position.x,
-        token.position.y + 1.15 + (unitScale - 1) * 0.88,
+        token.position.y + 1.38 + (unitScale - 1) * 1.06,
         token.position.z,
       );
       _projVec.project(this.camera);

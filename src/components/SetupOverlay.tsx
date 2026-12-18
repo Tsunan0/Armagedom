@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { ArsenalSheetsModal } from './ArsenalSheetsModal';
 import { MissingSpritesTab } from './MissingSpritesTab';
+import { SoundsTab } from './SoundsTab';
 import { SkillIconTile, UnitAvatarFrame } from './SpriteVisuals';
 import { BOSS_RD_MULTIPLIER } from '../game/combatEngine';
 import { ELEMENT_META, WEATHER_META } from '../game/elements';
@@ -53,6 +54,7 @@ import {
   getHeroSpriteKey,
   getMonsterSpriteKey,
 } from '../game/spriteCatalog';
+import { useSoundStore } from '../game/soundStore';
 import { useSpriteStore } from '../game/spriteStore';
 import {
   ArenaBiome,
@@ -193,7 +195,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
   onToggleMute,
 }) => {
   const [tab, setTab] = useState<
-    'setup' | 'proficiencies' | 'bestiary' | 'missing_sprites'
+    'setup' | 'proficiencies' | 'bestiary' | 'missing_sprites' | 'sounds'
   >('setup');
   const [missingSpriteJumpQuery, setMissingSpriteJumpQuery] = useState<string>('');
   const [inspectArena, setInspectArena] = useState(false);
@@ -207,6 +209,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
     hasSprite,
     resolve: resolveSprite,
   } = useSpriteStore();
+  const { stats: soundStats } = useSoundStore();
 
   const blueTotal = blueSlots.length;
   const redTotal = redSlots.length;
@@ -338,6 +341,24 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                   }`}
                 >
                   ({spriteStats.missing})
+                </span>
+              </button>
+              <button
+                onClick={() => setTab('sounds')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  tab === 'sounds'
+                    ? 'ro-btn-gold'
+                    : 'text-[#c2d7f5] hover:text-white'
+                }`}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                Sons
+                <span
+                  className={`font-mono text-[10px] font-bold tabular-nums ${
+                    tab === 'sounds' ? 'text-[#2b1c03]' : 'text-[#f4cc6c]'
+                  }`}
+                >
+                  ({soundStats.customCount}/{soundStats.total})
                 </span>
               </button>
             </div>
@@ -1125,6 +1146,8 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
             initialSearch={missingSpriteJumpQuery}
           />
         )}
+
+        {tab === 'sounds' && <SoundsTab />}
       </div>
 
       {/* Auto Combat Mode Choice Prompt */}

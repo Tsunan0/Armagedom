@@ -53,6 +53,7 @@ import {
   resolveHeadOffsetForAnim,
   SpriteResolutionSource,
   useSpriteStore,
+  useSpriteStoreVersion,
 } from '../game/spriteStore';
 import {
   AmuletId,
@@ -106,28 +107,29 @@ export function useAnalyzedSpriteSheet(
   mode: SpriteSheetMode = 'body',
   rowIndex?: number,
 ): AnalyzedSpriteSheet | null {
+  const version = useSpriteStoreVersion();
   const [sheet, setSheet] = useState<AnalyzedSpriteSheet | null>(() =>
     url ? getCachedAnalyzedSheet(url, mode, rowIndex) : null,
   );
 
   useEffect(() => {
     if (!url) {
-      setSheet(null);
+      setSheet((prev) => (prev === null ? prev : null));
       return;
     }
     const cached = getCachedAnalyzedSheet(url, mode, rowIndex);
     if (cached) {
-      setSheet(cached);
+      setSheet((prev) => (prev === cached ? prev : cached));
       return;
     }
     let alive = true;
     void analyzeSpriteSheetUrl(url, mode, rowIndex).then((res) => {
-      if (alive) setSheet(res);
+      if (alive) setSheet((prev) => (prev === res ? prev : res));
     });
     return () => {
       alive = false;
     };
-  }, [url, mode, rowIndex]);
+  }, [url, mode, rowIndex, version]);
 
   return sheet;
 }
@@ -140,6 +142,7 @@ export const CroppedSpriteCanvas: React.FC<{
   bodyUrl: string;
   bodyMode?: SpriteSheetMode;
   bodyRowIndex?: number;
+  overrideSheet?: AnalyzedSpriteSheet | null;
   headUrl?: string | null;
   headRowIndex?: number;
   headOffset?: HeadAnchorOffset;
@@ -155,6 +158,7 @@ export const CroppedSpriteCanvas: React.FC<{
   bodyUrl,
   bodyMode = 'body',
   bodyRowIndex,
+  overrideSheet = null,
   headUrl = null,
   headRowIndex,
   headOffset,
@@ -168,7 +172,8 @@ export const CroppedSpriteCanvas: React.FC<{
   className = 'w-full h-full',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const bodySheet = useAnalyzedSpriteSheet(bodyUrl, bodyMode, bodyRowIndex);
+  const analyzedBodySheet = useAnalyzedSpriteSheet(bodyUrl, bodyMode, bodyRowIndex);
+  const bodySheet = overrideSheet ?? analyzedBodySheet;
   const headSheet = useAnalyzedSpriteSheet(headUrl, 'head', headRowIndex);
   const effectiveHeadOffset =
     headOffset ??
@@ -177,8 +182,9 @@ export const CroppedSpriteCanvas: React.FC<{
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !bodySheet) return;
-    const bodyImg = getCachedLoadedImage(bodyUrl);
-    if (!bodyImg) return;
+    const bodyDrawable: CanvasImageSource | null =
+      bodySheet.processedCanvas ?? getCachedLoadedImage(bodyUrl);
+    if (!bodyDrawable) return;
     const headImg = headUrl ? getCachedLoadedImage(headUrl) : null;
 
     const ctx = canvas.getContext('2d');
@@ -225,9 +231,9 @@ export const CroppedSpriteCanvas: React.FC<{
       if (bodyPick.flipX) {
         ctx.translate(drawX + drawW / 2, 0);
         ctx.scale(-1, 1);
-        ctx.drawImage(bodyImg, bf.x, bf.y, bf.w, bf.h, -drawW / 2, drawY, drawW, drawH);
+        ctx.drawImage(bodyDrawable, bf.x, bf.y, bf.w, bf.h, -drawW / 2, drawY, drawW, drawH);
       } else {
-        ctx.drawImage(bodyImg, bf.x, bf.y, bf.w, bf.h, drawX, drawY, drawW, drawH);
+        ctx.drawImage(bodyDrawable, bf.x, bf.y, bf.w, bf.h, drawX, drawY, drawW, drawH);
       }
       ctx.restore();
 

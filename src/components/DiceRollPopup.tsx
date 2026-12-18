@@ -28,8 +28,8 @@ export const DiceRollPopup: React.FC<DiceRollPopupProps> = ({
 
   useEffect(() => {
     if (!popup) {
-      setRollingFaces([]);
-      setRevealed(false);
+      setRollingFaces((prev) => (prev.length === 0 ? prev : []));
+      setRevealed((prev) => (prev ? false : prev));
       return;
     }
 

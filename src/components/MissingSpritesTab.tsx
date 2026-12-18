@@ -11,6 +11,7 @@ import {
   RefreshCw,
   RotateCw,
   Save,
+  Scissors,
   Search,
   Sparkles,
   Trash2,
@@ -31,9 +32,13 @@ import {
   SpriteCategoryId,
 } from '../game/spriteCatalog';
 import {
+  AnalyzedSpriteSheet,
   analyzeHeadAtlasUrl,
+  analyzeMonsterSheetPreview,
   CAMERA_DIR8_ORDER,
   CameraDir8,
+  DEFAULT_MONSTER_SLICER_CONFIG,
+  MonsterSheetSlicerConfig,
   SpriteAnimState,
 } from '../game/spriteSheetAnalyzer';
 import {
@@ -42,6 +47,7 @@ import {
   spriteManager,
   useSpriteStore,
 } from '../game/spriteStore';
+import { MonsterSheetSlicerPanel } from './MonsterSheetSlicerPanel';
 import { CroppedSpriteCanvas, useAnalyzedSpriteSheet } from './SpriteVisuals';
 
 interface MissingSpritesTabProps {
@@ -71,6 +77,9 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
     setHeadOffset,
     setHeadOffsetAllDirections,
     resetHeadOffset,
+    hasCustomMonsterSlicerConfig,
+    setMonsterSlicerConfig,
+    resetMonsterSlicerConfig,
     arenaRenderMode,
     setArenaRenderMode,
     spriteSmoothing,
@@ -83,6 +92,7 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
     removeLocalSprite,
     clearAllLocalSprites,
     stats,
+    version: spriteStoreVersion,
   } = useSpriteStore();
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | SpriteCategoryId>('all');
@@ -102,10 +112,19 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
     DEFAULT_HEAD_OFFSET,
   );
   const [studioSaveNotice, setStudioSaveNotice] = useState<string | null>(null);
+  const [studioMonsterDraft, setStudioMonsterDraft] =
+    useState<MonsterSheetSlicerConfig>({ ...DEFAULT_MONSTER_SLICER_CONFIG });
+  const [studioMonsterPreviewSheet, setStudioMonsterPreviewSheet] =
+    useState<AnalyzedSpriteSheet | null>(null);
+  const [studioMonsterSaveNotice, setStudioMonsterSaveNotice] = useState<string | null>(
+    null,
+  );
   const [feedbackBanner, setFeedbackBanner] = useState<{
     kind: 'success' | 'info' | 'error';
     text: string;
   } | null>(null);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!studioEntryKey || !studioAutoSpin) return;
@@ -301,6 +320,105 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
     studioEntry?.sheetMode ?? 'body',
     studioResolved?.atlasRow,
   );
+  const isStudioMonster = studioEntry?.sheetMode === 'monster';
+  const studioSavedMonsterConfig = useMemo(
+    () =>
+      studioEntry && isStudioMonster
+        ? spriteManager.getMonsterSlicerConfig(studioEntry.key)
+        : { ...DEFAULT_MONSTER_SLICER_CONFIG },
+    [studioEntry?.key, isStudioMonster, spriteStoreVersion],
+  );
+  const studioHasCustomMonsterConfig = Boolean(
+    studioEntry && isStudioMonster && hasCustomMonsterSlicerConfig(studioEntry.key),
+  );
+
+  // Sync monster slicer draft whenever selected monster or saved config changes
+  useEffect(() => {
+    if (!studioEntry || !isStudioMonster) {
+      setStudioMonsterPreviewSheet((prev) => (prev === null ? prev : null));
+      return;
+    }
+    setStudioMonsterDraft((prev) => {
+      const next = studioSavedMonsterConfig;
+      if (
+        prev.preset === next.preset &&
+        prev.frontBackMode === next.frontBackMode &&
+        Boolean(prev.swapFrontBack) === Boolean(next.swapFrontBack) &&
+        Boolean(prev.flipHorizontal) === Boolean(next.flipHorizontal) &&
+        Boolean(prev.removeSolidBg) === Boolean(next.removeSolidBg) &&
+        (prev.bgTolerance ?? 24) === (next.bgTolerance ?? 24) &&
+        (prev.maxRows ?? 0) === (next.maxRows ?? 0) &&
+        (prev.rowIdle ?? 0) === (next.rowIdle ?? 0) &&
+        (prev.rowWalk ?? 0) === (next.rowWalk ?? 0) &&
+        (prev.rowAttack ?? 0) === (next.rowAttack ?? 0) &&
+        (prev.rowSkill ?? 0) === (next.rowSkill ?? 0) &&
+        (prev.rowHurtDead ?? 0) === (next.rowHurtDead ?? 0) &&
+        (prev.cropTopPct ?? 0) === (next.cropTopPct ?? 0) &&
+        (prev.cropBottomPct ?? 0) === (next.cropBottomPct ?? 0) &&
+        (prev.cropLeftPct ?? 0) === (next.cropLeftPct ?? 0) &&
+        (prev.cropRightPct ?? 0) === (next.cropRightPct ?? 0)
+      ) {
+        return prev;
+      }
+      return { ...next };
+    });
+  }, [studioEntry?.key, isStudioMonster, studioSavedMonsterConfig]);
+
+  // Compute live preview sheet whenever draft slicer controls change
+  useEffect(() => {
+    if (!isStudioMonster || !studioResolved?.url) {
+      setStudioMonsterPreviewSheet((prev) => (prev === null ? prev : null));
+      return;
+    }
+    let alive = true;
+    void analyzeMonsterSheetPreview(studioResolved.url, studioMonsterDraft).then(
+      (sheet) => {
+        if (alive) setStudioMonsterPreviewSheet((prev) => (prev === sheet ? prev : sheet));
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [isStudioMonster, studioResolved?.url, studioMonsterDraft]);
+
+  const studioActiveAnalyzed =
+    isStudioMonster && studioMonsterPreviewSheet
+      ? studioMonsterPreviewSheet
+      : studioAnalyzed;
+
+  const handleSaveStudioMonsterSlicer = () => {
+    if (!studioEntry || !isStudioMonster) return;
+    setMonsterSlicerConfig(studioEntry.key, studioMonsterDraft);
+    setStudioMonsterSaveNotice(
+      `Recorte salvo para ${studioEntry.name} — ativo na galeria e na arena 3D!`,
+    );
+    window.setTimeout(() => {
+      setStudioMonsterSaveNotice(null);
+    }, 3000);
+  };
+
+  const handleDiscardStudioMonsterSlicer = () => {
+    setStudioMonsterDraft({ ...studioSavedMonsterConfig });
+    setStudioMonsterSaveNotice(null);
+  };
+
+  const handleResetStudioMonsterSlicer = () => {
+    if (!studioEntry || !isStudioMonster) return;
+    resetMonsterSlicerConfig(studioEntry.key);
+    setStudioMonsterDraft({ ...DEFAULT_MONSTER_SLICER_CONFIG });
+    setStudioMonsterSaveNotice(`Recorte automático restaurado para ${studioEntry.name}.`);
+    window.setTimeout(() => {
+      setStudioMonsterSaveNotice(null);
+    }, 2600);
+  };
+
+  const openStudioForEntry = (entry: SpriteCatalogEntry) => {
+    setStudioEntryKey(entry.key);
+    setStudioAnim('walk');
+    setStudioDir('SW');
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const loadedHeads = useMemo(
     () =>
       HERO_HEAD_STYLES.filter(
@@ -332,7 +450,13 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
 
   // Sync draft sliders whenever the selected head, animation state, direction, or saved value changes
   useEffect(() => {
-    setStudioDraftOffset({ ...studioSavedEffectiveOffset });
+    setStudioDraftOffset((prev) =>
+      prev.x === studioSavedEffectiveOffset.x &&
+      prev.y === studioSavedEffectiveOffset.y &&
+      prev.scale === studioSavedEffectiveOffset.scale
+        ? prev
+        : { ...studioSavedEffectiveOffset },
+    );
   }, [
     studioHeadKey,
     studioAnim,
@@ -434,6 +558,8 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
   const chonchonMonsterReady = resolve(chonchonMonsterKey).source !== 'missing';
   const rockerMonsterKey = getMonsterSpriteKey('rocker');
   const rockerMonsterReady = resolve(rockerMonsterKey).source !== 'missing';
+  const mandragoraMonsterKey = getMonsterSpriteKey('mandragora');
+  const mandragoraMonsterReady = resolve(mandragoraMonsterKey).source !== 'missing';
   const femaleAtlasEntry = useMemo(
     () => catalog.find((e) => e.key === getHeroHeadAtlasKey('female')) ?? null,
     [catalog],
@@ -442,7 +568,10 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
   const femaleAtlasInputRef = useRef<HTMLInputElement>(null);
 
   return (
-    <div className="p-5 space-y-4 max-h-[78vh] overflow-y-auto tactical-scroll">
+    <div
+      ref={scrollContainerRef}
+      className="p-5 space-y-4 max-h-[78vh] overflow-y-auto tactical-scroll"
+    >
       {/* Interactive 2.5D Sprite Sheet Animation & Head-Anchor Studio */}
       {studioEntry && studioResolved?.url && (
         <div className="ro-window rounded-xl p-4 space-y-3 border-2 border-[#f4cc6c]/75">
@@ -455,15 +584,17 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                 </h3>
               </div>
               <p className="text-[11px] text-[#9cb6db] font-mono tabular-nums mt-0.5">
-                {studioAnalyzed
-                  ? `${studioAnalyzed.imgWidth}×${studioAnalyzed.imgHeight}px · ${studioAnalyzed.rowCount} linha(s) · ${studioAnalyzed.totalFrames} quadros recortados (${
-                      studioAnalyzed.kind === 'ro_full'
-                        ? 'Folha Ragnarok Completa'
-                        : studioAnalyzed.kind === 'head_sheet'
-                          ? 'Folha de Cabeça (5 ângulos)'
-                          : studioAnalyzed.kind === 'multi_row'
-                            ? 'Folha Multi-Linha'
-                            : 'Quadro Único'
+                {studioActiveAnalyzed
+                  ? `${studioActiveAnalyzed.imgWidth}×${studioActiveAnalyzed.imgHeight}px · ${studioActiveAnalyzed.rowCount} linha(s) · ${studioActiveAnalyzed.totalFrames} quadros recortados (${
+                      studioActiveAnalyzed.detectedLayoutLabel
+                        ? studioActiveAnalyzed.detectedLayoutLabel
+                        : studioActiveAnalyzed.kind === 'ro_full'
+                          ? 'Folha Ragnarok Completa'
+                          : studioActiveAnalyzed.kind === 'head_sheet'
+                            ? 'Folha de Cabeça (5 ângulos)'
+                            : studioActiveAnalyzed.kind === 'multi_row'
+                              ? 'Folha Multi-Linha'
+                              : 'Quadro Único'
                     })`
                   : 'Analisando quadros da sprite sheet...'}
               </p>
@@ -490,6 +621,7 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                   bodyUrl={studioResolved.url}
                   bodyMode={studioEntry.sheetMode ?? 'body'}
                   bodyRowIndex={studioResolved.atlasRow}
+                  overrideSheet={isStudioMonster ? studioMonsterPreviewSheet : null}
                   headUrl={studioHeadResolved?.url ?? null}
                   headRowIndex={studioHeadResolved?.atlasRow}
                   headOffset={studioHeadKey ? studioDraftOffset : DEFAULT_HEAD_OFFSET}
@@ -805,6 +937,24 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
               )}
             </div>
           </div>
+
+          {/* Interactive Monster Sheet Slicer & Row-Mapper */}
+          {isStudioMonster && (
+            <MonsterSheetSlicerPanel
+              spriteUrl={studioResolved.url}
+              draft={studioMonsterDraft}
+              saved={studioSavedMonsterConfig}
+              hasCustomSaved={studioHasCustomMonsterConfig}
+              previewSheet={studioMonsterPreviewSheet ?? studioAnalyzed}
+              activeAnim={studioAnim}
+              pixelated={spriteSmoothing === 'pixelated'}
+              saveNotice={studioMonsterSaveNotice}
+              onChangeDraft={setStudioMonsterDraft}
+              onSave={handleSaveStudioMonsterSlicer}
+              onDiscard={handleDiscardStudioMonsterSlicer}
+              onResetAuto={handleResetStudioMonsterSlicer}
+            />
+          )}
         </div>
       )}
 
@@ -1049,6 +1199,20 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                 >
                   <Play className="w-3 h-3 text-lime-300" />
                   Testar Rocker (2.5D)
+                </button>
+              )}
+              {mandragoraMonsterReady && studioEntryKey !== mandragoraMonsterKey && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioEntryKey(mandragoraMonsterKey);
+                    setStudioAnim('attack');
+                    setStudioDir('SW');
+                  }}
+                  className="flex items-center gap-1 rounded-md border border-rose-400/75 bg-[#361e26] px-2 py-0.5 text-[11px] font-bold text-rose-100 hover:brightness-115 transition cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="w-3 h-3 text-emerald-300" />
+                  Testar Mandrágora (2.5D)
                 </button>
               )}
               {femaleAtlasEntry && (
@@ -1530,8 +1694,19 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                   {/* Metadata */}
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-start justify-between gap-1.5">
-                      <div className="font-semibold text-xs text-[#f2f7ff] leading-snug truncate">
-                        {entry.name}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="font-semibold text-xs text-[#f2f7ff] leading-snug truncate">
+                          {entry.name}
+                        </div>
+                        {entry.sheetMode === 'monster' &&
+                          hasCustomMonsterSlicerConfig(entry.key) && (
+                            <span
+                              title="Recorte personalizado salvo para este monstro"
+                              className="shrink-0 font-mono text-[9px] font-bold text-emerald-200 bg-emerald-500/20 border border-emerald-400/45 rounded px-1 py-0.2"
+                            >
+                              Calibrado
+                            </span>
+                          )}
                       </div>
                       <span
                         className={`font-mono text-[10px] font-bold shrink-0 ${
@@ -1609,20 +1784,29 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                       <>
                         <button
                           type="button"
-                          onClick={() => {
-                            setStudioEntryKey(entry.key);
-                            setStudioAnim('walk');
-                            setStudioDir('SW');
-                          }}
-                          title="Abrir Estúdio de Animação 2.5D (8 direções + encaixe de cabeça)"
+                          onClick={() => openStudioForEntry(entry)}
+                          title={
+                            entry.sheetMode === 'monster'
+                              ? 'Abrir Estúdio 2.5D e Recortador Visual da Folha'
+                              : 'Abrir Estúdio de Animação 2.5D (8 direções + encaixe de cabeça)'
+                          }
                           className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-bold transition cursor-pointer ${
                             studioEntryKey === entry.key
                               ? 'border-[#f4cc6c] bg-[#e0b24c] text-[#171104]'
                               : 'border-[#3d629c] bg-[#132442] text-[#f7e7ba] hover:border-[#f4cc6c]'
                           }`}
                         >
-                          <Play className="w-2.5 h-2.5" />
-                          Testar
+                          {entry.sheetMode === 'monster' ? (
+                            <>
+                              <Scissors className="w-2.5 h-2.5" />
+                              Recortar
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-2.5 h-2.5" />
+                              Testar
+                            </>
+                          )}
                         </button>
                         <button
                           type="button"

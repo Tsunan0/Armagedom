@@ -41,6 +41,70 @@ export interface SpriteFrameBox {
   isFallenPose: boolean;
 }
 
+export type MonsterSlicerPreset =
+  | 'auto'
+  | 'ro_4row'
+  | 'ro_5row'
+  | 'ro_3row'
+  | 'ro_paired_fb'
+  | 'single_row';
+
+export type MonsterFrontBackMode =
+  | 'auto'
+  | 'split_half'
+  | 'paired_rows'
+  | 'single_dir';
+
+export interface MonsterSheetSlicerConfig {
+  preset: MonsterSlicerPreset;
+  frontBackMode: MonsterFrontBackMode;
+  swapFrontBack?: boolean;
+  flipHorizontal?: boolean;
+  /** 0 or undefined = automatic */
+  maxRows?: number;
+  /** 1-based row overrides (0 or undefined = automatic by preset) */
+  rowIdle?: number;
+  rowWalk?: number;
+  rowAttack?: number;
+  rowSkill?: number;
+  rowHurtDead?: number;
+  /** Sub-region crop percentages (0..90) to isolate one monster in combo sheets */
+  cropTopPct?: number;
+  cropBottomPct?: number;
+  cropLeftPct?: number;
+  cropRightPct?: number;
+  /** Strip solid corner background color (chroma key) */
+  removeSolidBg?: boolean;
+  /** RGB tolerance for solid background removal (default 24) */
+  bgTolerance?: number;
+}
+
+export const DEFAULT_MONSTER_SLICER_CONFIG: MonsterSheetSlicerConfig = {
+  preset: 'auto',
+  frontBackMode: 'auto',
+  swapFrontBack: false,
+  flipHorizontal: false,
+  maxRows: 0,
+  rowIdle: 0,
+  rowWalk: 0,
+  rowAttack: 0,
+  rowSkill: 0,
+  rowHurtDead: 0,
+  cropTopPct: 0,
+  cropBottomPct: 0,
+  cropLeftPct: 0,
+  cropRightPct: 0,
+  removeSolidBg: false,
+  bgTolerance: 24,
+};
+
+export interface DetectedSheetRowInfo {
+  index: number;
+  y0: number;
+  y1: number;
+  frames: SpriteFrameBox[];
+}
+
 export interface AnalyzedSpriteSheet {
   url: string;
   mode: SpriteSheetMode;
@@ -69,6 +133,14 @@ export interface AnalyzedSpriteSheet {
   deadBack: SpriteFrameBox[];
   /** Primary preview frame (clean front-facing Idle South) */
   previewFrame: SpriteFrameBox;
+  /** Optional detected rows metadata for visual slicer editor */
+  detectedRows?: DetectedSheetRowInfo[];
+  /** Human-readable detected layout label */
+  detectedLayoutLabel?: string;
+  /** Optional horizontal flip flag (for sheets drawn facing right instead of RO left) */
+  flipHorizontal?: boolean;
+  /** Optional chroma-keyed transparent canvas when original PNG had an opaque background */
+  processedCanvas?: HTMLCanvasElement;
 }
 
 export interface ResolvedDirection8 {
@@ -150,7 +222,8 @@ export function selectSpriteSheetFrame(
   animProgress01?: number,
 ): { frame: SpriteFrameBox; flipX: boolean } {
   if (sheet.kind === 'single') {
-    return { frame: sheet.previewFrame, flipX: dir.flipX };
+    const flip = sheet.flipHorizontal ? !dir.flipX : dir.flipX;
+    return { frame: sheet.previewFrame, flipX: flip };
   }
 
   let clip: SpriteFrameBox[];
@@ -175,6 +248,10 @@ export function selectSpriteSheetFrame(
     clip = dir.isBack ? sheet.deadBack : sheet.deadFront;
   } else {
     clip = sheet.idle[dir.dir5];
+  }
+
+  if (sheet.flipHorizontal) {
+    flipX = !flipX;
   }
 
   if (!clip || clip.length === 0) {
@@ -382,6 +459,7 @@ function isMonochromeTextBox(
   let opaque = 0;
   let monoDark = 0;
   let monoWhite = 0;
+  let lowSat = 0;
   const xEnd = box.x + box.w - 1;
   const yEnd = box.y + box.h - 1;
   for (let y = box.y; y <= yEnd; y++) {
@@ -394,15 +472,797 @@ function isMonochromeTextBox(
         const g = rgba[o + 1];
         const b = rgba[o + 2];
         const spread = Math.max(r, g, b) - Math.min(r, g, b);
-        if (spread <= 14) {
-          if (r < 42 && g < 42 && b < 42) monoDark++;
-          else if (r > 235 && g > 235 && b > 235) monoWhite++;
+        if (spread <= 16) {
+          lowSat++;
+          if (r < 64 && g < 64 && b < 64) monoDark++;
+          else if (r > 225 && g > 225 && b > 225) monoWhite++;
         }
       }
     }
   }
   if (opaque === 0) return true;
-  return monoDark / opaque >= 0.85 || monoWhite / opaque >= 0.92;
+  if (monoDark / opaque >= 0.82 || monoWhite / opaque >= 0.9) return true;
+  // Anti-aliased gray/black Spriters Resource text glyphs (thin strokes, small height, low saturation)
+  const fillRatio = opaque / Math.max(1, box.w * box.h);
+  if (
+    box.h <= 34 &&
+    box.w <= 180 &&
+    lowSat / opaque >= 0.88 &&
+    fillRatio <= 0.45 &&
+    (box.w <= 22 || box.w / Math.max(1, box.h) >= 1.6)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Checks whether a monster sheet has an opaque solid background and optionally keys it out
+ * into a transparent canvas + pixel buffer.
+ */
+function prepareMonsterPixelBuffer(
+  img: HTMLImageElement,
+  config?: MonsterSheetSlicerConfig,
+): {
+  imgW: number;
+  imgH: number;
+  data: Uint8ClampedArray | null;
+  processedCanvas?: HTMLCanvasElement;
+} {
+  const imgW = img.naturalWidth || img.width || 1;
+  const imgH = img.naturalHeight || img.height || 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = imgW;
+  canvas.height = imgH;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return { imgW, imgH, data: null };
+  ctx.clearRect(0, 0, imgW, imgH);
+  ctx.drawImage(img, 0, 0);
+
+  let imgData: ImageData;
+  try {
+    imgData = ctx.getImageData(0, 0, imgW, imgH);
+  } catch {
+    return { imgW, imgH, data: null };
+  }
+  const data = imgData.data;
+
+  // Detect opaque solid background from corners (either explicitly enabled or auto-detected)
+  const cornerCoords: Array<[number, number]> = [
+    [0, 0],
+    [Math.max(0, imgW - 1), 0],
+    [0, Math.max(0, imgH - 1)],
+    [Math.max(0, imgW - 1), Math.max(0, imgH - 1)],
+  ];
+  const corners = cornerCoords.map(([cx, cy]) => {
+    const o = (cy * imgW + cx) * 4;
+    return [data[o], data[o + 1], data[o + 2], data[o + 3]] as const;
+  });
+  const allCornersOpaque = corners.every((c) => c[3] > 235);
+  const bg = corners[0];
+  const tol = Math.max(6, Math.min(80, config?.bgTolerance ?? 24));
+  const cornersAgree =
+    allCornersOpaque &&
+    corners.every(
+      (c) =>
+        Math.abs(c[0] - bg[0]) <= tol &&
+        Math.abs(c[1] - bg[1]) <= tol &&
+        Math.abs(c[2] - bg[2]) <= tol,
+    );
+
+  let shouldKeyBg = Boolean(config?.removeSolidBg && corners[0][3] > 200);
+  if (!shouldKeyBg && cornersAgree) {
+    // Auto-detect opaque PNGs (almost zero transparent pixels)
+    let sampled = 0;
+    let transparent = 0;
+    const step = Math.max(1, Math.floor((imgW * imgH) / 4000));
+    for (let i = 0; i < imgW * imgH; i += step) {
+      sampled++;
+      if (data[i * 4 + 3] <= 12) transparent++;
+    }
+    if (sampled > 0 && transparent / sampled < 0.02) {
+      shouldKeyBg = true;
+    }
+  }
+
+  if (shouldKeyBg) {
+    for (let i = 0; i < imgW * imgH; i++) {
+      const o = i * 4;
+      if (data[o + 3] <= 12) continue;
+      if (
+        Math.abs(data[o] - bg[0]) <= tol &&
+        Math.abs(data[o + 1] - bg[1]) <= tol &&
+        Math.abs(data[o + 2] - bg[2]) <= tol
+      ) {
+        data[o + 3] = 0;
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return { imgW, imgH, data, processedCanvas: canvas };
+  }
+
+  return { imgW, imgH, data };
+}
+
+function splitMonsterFrontBackFrames(
+  frames: SpriteFrameBox[],
+  fbMode: MonsterFrontBackMode,
+  swapFrontBack: boolean,
+  fallback: SpriteFrameBox[],
+): { front: SpriteFrameBox[]; back: SpriteFrameBox[] } {
+  if (!frames || frames.length === 0) {
+    return { front: fallback, back: fallback };
+  }
+  if (fbMode === 'single_dir' || frames.length === 1) {
+    return { front: frames, back: frames };
+  }
+
+  // Look for a clear single horizontal cluster separator near the middle of the row
+  let splitIdx = Math.ceil(frames.length / 2);
+  if (frames.length >= 4) {
+    const gaps: number[] = [];
+    for (let i = 0; i < frames.length - 1; i++) {
+      gaps.push(frames[i + 1].x - (frames[i].x + frames[i].w));
+    }
+    const sortedGaps = [...gaps].sort((a, b) => a - b);
+    const medGap = sortedGaps[Math.floor(sortedGaps.length / 2)] ?? 0;
+    const minIdx = Math.max(1, Math.floor(frames.length * 0.34));
+    const maxIdx = Math.min(frames.length - 1, Math.ceil(frames.length * 0.66));
+    let bestGap = -1;
+    let bestSplit = -1;
+    for (let i = minIdx; i <= maxIdx; i++) {
+      const g = gaps[i - 1];
+      if (g > bestGap) {
+        bestGap = g;
+        bestSplit = i;
+      }
+    }
+    if (bestSplit > 0 && bestGap > Math.max(20, medGap * 1.55)) {
+      splitIdx = bestSplit;
+    }
+  }
+
+  const left = frames.slice(0, splitIdx);
+  const right = frames.slice(splitIdx);
+  if (right.length === 0) {
+    return { front: left, back: left };
+  }
+  return swapFrontBack
+    ? { front: right, back: left }
+    : { front: left, back: right };
+}
+
+function extractHurtAndDeadClips(
+  frontFrames: SpriteFrameBox[],
+  backFrames: SpriteFrameBox[],
+  fallbackFront: SpriteFrameBox[],
+  fallbackBack: SpriteFrameBox[],
+): {
+  hitFront: SpriteFrameBox[];
+  hitBack: SpriteFrameBox[];
+  deadFront: SpriteFrameBox[];
+  deadBack: SpriteFrameBox[];
+} {
+  const splitOneSide = (list: SpriteFrameBox[], fb: SpriteFrameBox[]) => {
+    const src = list.length > 0 ? list : fb;
+    if (src.length === 1) {
+      return {
+        hit: [src[0]],
+        dead: [{ ...src[0], isFallenPose: true }],
+      };
+    }
+    if (src.length === 2) {
+      return {
+        hit: [src[0]],
+        dead: [{ ...src[1], isFallenPose: true }],
+      };
+    }
+    return {
+      hit: [src[0]],
+      dead: src.slice(1).map((f, idx, arr) =>
+        idx === arr.length - 1 ? { ...f, isFallenPose: true } : f,
+      ),
+    };
+  };
+
+  const f = splitOneSide(frontFrames, fallbackFront);
+  const b = splitOneSide(backFrames, fallbackBack);
+  return {
+    hitFront: f.hit,
+    hitBack: b.hit,
+    deadFront: f.dead,
+    deadBack: b.dead,
+  };
+}
+
+function synthesizeMonsterWalk(
+  idleFrames: SpriteFrameBox[],
+  walkFrames: SpriteFrameBox[],
+): SpriteFrameBox[] {
+  if (walkFrames.length === 0) return idleFrames;
+  if (walkFrames.length === 1 && idleFrames.length >= 2) {
+    return [idleFrames[0], walkFrames[0], idleFrames[1], walkFrames[0]];
+  }
+  if (walkFrames.length === 1 && idleFrames.length === 1) {
+    return [idleFrames[0], walkFrames[0]];
+  }
+  return walkFrames;
+}
+
+function buildSmartMonsterSheet(
+  url: string,
+  img: HTMLImageElement,
+  config?: MonsterSheetSlicerConfig,
+): AnalyzedSpriteSheet {
+  const { imgW, imgH, data, processedCanvas } = prepareMonsterPixelBuffer(img, config);
+  const fullBox: SpriteFrameBox = {
+    x: 0,
+    y: 0,
+    w: imgW,
+    h: imgH,
+    u0: 0,
+    u1: 1,
+    vBottom: 0,
+    vTop: 1,
+    aspect: imgW / imgH,
+    footXNorm: 0.5,
+    neckXNorm: 0.5,
+    neckYFromBottomNorm: 0.9,
+    isFallenPose: false,
+  };
+  if (!data) {
+    return buildSingleSheet(url, 'monster', imgW, imgH, fullBox);
+  }
+
+  const cropLeftPct = Math.max(0, Math.min(85, config?.cropLeftPct ?? 0));
+  const cropRightPct = Math.max(0, Math.min(85, config?.cropRightPct ?? 0));
+  const cropTopPct = Math.max(0, Math.min(85, config?.cropTopPct ?? 0));
+  const cropBottomPct = Math.max(0, Math.min(85, config?.cropBottomPct ?? 0));
+
+  const cropX0 = Math.floor((imgW * cropLeftPct) / 100);
+  const cropX1 = Math.max(cropX0 + 8, Math.ceil((imgW * (100 - cropRightPct)) / 100) - 1);
+  const cropY0 = Math.floor((imgH * cropTopPct) / 100);
+  const cropY1 = Math.max(cropY0 + 8, Math.ceil((imgH * (100 - cropBottomPct)) / 100) - 1);
+  const cropW = Math.max(1, cropX1 - cropX0 + 1);
+  const cropH = Math.max(1, cropY1 - cropY0 + 1);
+
+  // Detect wide horizontal divider lines (separating banner headers or Pet/Parts/Xmas lower sections)
+  const minDividerSpan = Math.max(80, Math.floor(cropW * 0.45));
+  const dividerYs: number[] = [];
+  for (let y = cropY0; y <= cropY1; y++) {
+    const rowOff = y * imgW;
+    let run = 0;
+    let refR = 0;
+    let refG = 0;
+    let refB = 0;
+    let foundLine = false;
+    for (let x = cropX0; x <= cropX1; x++) {
+      const o = (rowOff + x) * 4;
+      if (data[o + 3] > 128) {
+        if (run === 0) {
+          refR = data[o];
+          refG = data[o + 1];
+          refB = data[o + 2];
+          run = 1;
+        } else if (
+          Math.abs(data[o] - refR) <= 14 &&
+          Math.abs(data[o + 1] - refG) <= 14 &&
+          Math.abs(data[o + 2] - refB) <= 14
+        ) {
+          run++;
+          if (run >= minDividerSpan) {
+            foundLine = true;
+            break;
+          }
+        } else {
+          refR = data[o];
+          refG = data[o + 1];
+          refB = data[o + 2];
+          run = 1;
+        }
+      } else {
+        run = 0;
+      }
+    }
+    if (foundLine) {
+      dividerYs.push(y);
+    }
+  }
+
+  // Strip detected horizontal divider pixels from scan buffer so they don't glue rows together
+  const scanData = new Uint8ClampedArray(data);
+  for (const dy of dividerYs) {
+    const rowOff = dy * imgW;
+    for (let x = cropX0; x <= cropX1; x++) {
+      scanData[(rowOff + x) * 4 + 3] = 0;
+    }
+  }
+
+  // Scan horizontal row bands inside [cropY0..cropY1]
+  const rowHas = new Uint8Array(cropH);
+  for (let y = cropY0; y <= cropY1; y++) {
+    const rowOff = y * imgW;
+    for (let x = cropX0; x <= cropX1; x++) {
+      if (scanData[(rowOff + x) * 4 + 3] > 12) {
+        rowHas[y - cropY0] = 1;
+        break;
+      }
+    }
+  }
+
+  const rawBands: Array<[number, number]> = [];
+  let inRow = false;
+  let rStart = cropY0;
+  const minRowGap = Math.max(3, Math.floor(cropH * 0.004));
+  const minRowHeight = Math.max(8, Math.floor(cropH * 0.014));
+  let gapCount = 0;
+  for (let yi = 0; yi <= cropH; yi++) {
+    const has = yi < cropH ? rowHas[yi] === 1 : false;
+    const y = cropY0 + yi;
+    if (has) {
+      if (!inRow) {
+        inRow = true;
+        rStart = y;
+      }
+      gapCount = 0;
+    } else if (inRow) {
+      gapCount++;
+      if (gapCount > minRowGap || yi === cropH) {
+        const rEnd = y - gapCount;
+        if (rEnd - rStart + 1 >= minRowHeight) {
+          rawBands.push([rStart, rEnd]);
+        }
+        inRow = false;
+        gapCount = 0;
+      }
+    }
+  }
+
+  // Extract frames per row band, discarding right-side & header text labels
+  const detectedRowsAll: DetectedSheetRowInfo[] = [];
+  for (const [y0, y1] of rawBands) {
+    const colHas = new Uint8Array(cropW);
+    for (let x = cropX0; x <= cropX1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        if (scanData[(y * imgW + x) * 4 + 3] > 12) {
+          colHas[x - cropX0] = 1;
+          break;
+        }
+      }
+    }
+
+    const colSpans: Array<[number, number]> = [];
+    let inCol = false;
+    let cStart = cropX0;
+    const minColGap = Math.max(2, Math.floor((y1 - y0 + 1) * 0.03));
+    let cGap = 0;
+    for (let xi = 0; xi <= cropW; xi++) {
+      const has = xi < cropW ? colHas[xi] === 1 : false;
+      const x = cropX0 + xi;
+      if (has) {
+        if (!inCol) {
+          inCol = true;
+          cStart = x;
+        }
+        cGap = 0;
+      } else if (inCol) {
+        cGap++;
+        if (cGap > minColGap || xi === cropW) {
+          const cEnd = x - cGap;
+          if (cEnd - cStart + 1 >= 6) {
+            colSpans.push([cStart, cEnd]);
+          }
+          inCol = false;
+          cGap = 0;
+        }
+      }
+    }
+
+    let boxes = colSpans.map(([c0, c1]) =>
+      makeFrameBox(scanData, imgW, imgH, c0, y0, c1, y1, 'monster'),
+    );
+
+    // Filter out tiny specks and Spriters Resource text labels
+    boxes = boxes.filter((b) => {
+      if (b.w < 10 && b.h < 10) return false;
+      if (b.w < 7 && b.h < 18) return false;
+      if (isMonochromeTextBox(scanData, imgW, b)) return false;
+      return true;
+    });
+
+    // Skip single wide Spriters Resource banner headers at the very top of the image
+    if (
+      detectedRowsAll.length === 0 &&
+      boxes.length === 1 &&
+      boxes[0].w > cropW * 0.62 &&
+      boxes[0].h < cropH * 0.16 &&
+      boxes[0].aspect > 4.0
+    ) {
+      continue;
+    }
+
+    // Drop trailing isolated tiny text-like fragments on the far right of a sprite row
+    if (boxes.length >= 2) {
+      const heights = boxes.map((b) => b.h).sort((a, b) => a - b);
+      const medH = heights[Math.floor(heights.length / 2)] || 1;
+      const widths = boxes.map((b) => b.w).sort((a, b) => a - b);
+      const medW = widths[Math.floor(widths.length / 2)] || 1;
+      boxes = boxes.filter((b) => !(b.h < medH * 0.42 && b.w < medW * 0.48));
+    }
+
+    if (boxes.length === 0) continue;
+
+    detectedRowsAll.push({
+      index: detectedRowsAll.length,
+      y0,
+      y1,
+      frames: boxes,
+    });
+  }
+
+  if (detectedRowsAll.length === 0) {
+    const single = buildSingleSheet(url, 'monster', imgW, imgH, fullBox);
+    single.processedCanvas = processedCanvas;
+    single.detectedRows = [];
+    single.detectedLayoutLabel = 'Quadro Único';
+    return single;
+  }
+
+  // Auto-stop above a horizontal section divider (e.g., Pet / Parts / Xmas) when maxRows isn't explicitly overriding
+  const userMaxRows = config?.maxRows ?? 0;
+  let activeRows = detectedRowsAll;
+  if (userMaxRows > 0) {
+    activeRows = detectedRowsAll.slice(0, userMaxRows);
+  } else if (dividerYs.length > 0 && detectedRowsAll.length >= 4) {
+    // Find first horizontal divider sitting below at least 3 valid enemy rows
+    const afterRow2Y = detectedRowsAll[2].y1;
+    const sectionDividerY = dividerYs.find(
+      (dy) => dy > afterRow2Y && dy < detectedRowsAll[detectedRowsAll.length - 1].y0,
+    );
+    if (sectionDividerY !== undefined) {
+      const above = detectedRowsAll.filter((r) => r.y1 <= sectionDividerY);
+      if (above.length >= 3) {
+        activeRows = above;
+      }
+    }
+  }
+
+  const totalFrames = activeRows.reduce((acc, r) => acc + r.frames.length, 0);
+  if (activeRows.length === 1 && totalFrames <= 1) {
+    const single = buildSingleSheet(url, 'monster', imgW, imgH, activeRows[0].frames[0]);
+    single.processedCanvas = processedCanvas;
+    single.detectedRows = detectedRowsAll;
+    single.detectedLayoutLabel = 'Quadro Único';
+    single.flipHorizontal = Boolean(config?.flipHorizontal);
+    return single;
+  }
+
+  const preset: MonsterSlicerPreset = config?.preset ?? 'auto';
+  const fbMode: MonsterFrontBackMode = config?.frontBackMode ?? 'auto';
+  const swapFB = Boolean(config?.swapFrontBack);
+  const flipH = Boolean(config?.flipHorizontal);
+  const hasManualRowOverride = Boolean(
+    (config?.rowIdle ?? 0) > 0 ||
+      (config?.rowWalk ?? 0) > 0 ||
+      (config?.rowAttack ?? 0) > 0 ||
+      (config?.rowSkill ?? 0) > 0 ||
+      (config?.rowHurtDead ?? 0) > 0,
+  );
+
+  // Detect whether rows are paired consecutive [Front row, Back row] (e.g. 6–10 row RO sheets)
+  const looksLikePairedRows = (rows: DetectedSheetRowInfo[]): boolean => {
+    if (rows.length < 6) return false;
+    const pairCount = Math.min(3, Math.floor(rows.length / 2));
+    let matchingPairs = 0;
+    for (let p = 0; p < pairCount; p++) {
+      const a = rows[p * 2].frames;
+      const b = rows[p * 2 + 1].frames;
+      const countClose = Math.abs(a.length - b.length) <= 1;
+      const hA = medianHeight(a);
+      const hB = medianHeight(b);
+      const heightClose = Math.abs(hA - hB) <= Math.max(hA, hB) * 0.35;
+      if (countClose && heightClose) matchingPairs++;
+    }
+    return matchingPairs >= pairCount;
+  };
+
+  let effectivePreset: Exclude<MonsterSlicerPreset, 'auto'>;
+  if (preset !== 'auto') {
+    effectivePreset = preset;
+  } else if (fbMode === 'paired_rows') {
+    effectivePreset = 'ro_paired_fb';
+  } else if (activeRows.length === 1) {
+    effectivePreset = 'single_row';
+  } else if (looksLikePairedRows(activeRows)) {
+    effectivePreset = 'ro_paired_fb';
+  } else if (activeRows.length >= 5) {
+    effectivePreset = 'ro_5row';
+  } else if (activeRows.length === 4) {
+    // Distinguish 4-row standard RO (Stand/Walk/Attack/HurtDead) from Fabre 3+1 (Stand+Walk/Attack/HurtDead/Transform)
+    const r0 = activeRows[0].frames;
+    const r2 = activeRows[2].frames;
+    const r3 = activeRows[3].frames;
+    const r2LooksLikePairedHurtDead =
+      r2.length === 4 &&
+      (r2[1].w > r2[0].w * 1.25 || r2[3].w > r2[2].w * 1.25);
+    const r3LooksLikeHurtDead =
+      r3.length >= 4 &&
+      (r3[1].w > r3[0].w * 1.2 || r3[r3.length - 1].aspect > r0[0].aspect * 1.18);
+    if (r0.length >= 6 && r2LooksLikePairedHurtDead && !r3LooksLikeHurtDead) {
+      effectivePreset = 'ro_3row';
+    } else {
+      effectivePreset = 'ro_4row';
+    }
+  } else if (activeRows.length === 3) {
+    effectivePreset = 'ro_3row';
+  } else {
+    // 2 rows
+    effectivePreset = 'ro_4row';
+  }
+
+  const getRowBy1Based = (
+    oneBased: number | undefined,
+    defaultZeroBased: number,
+  ): SpriteFrameBox[] => {
+    const idx =
+      oneBased && oneBased > 0
+        ? Math.min(detectedRowsAll.length - 1, oneBased - 1)
+        : Math.min(activeRows.length - 1, Math.max(0, defaultZeroBased));
+    const source = oneBased && oneBased > 0 ? detectedRowsAll : activeRows;
+    return source[idx]?.frames ?? activeRows[0].frames;
+  };
+
+  const splitRow = (frames: SpriteFrameBox[], fallback: SpriteFrameBox[]) =>
+    splitMonsterFrontBackFrames(frames, fbMode, swapFB, fallback);
+
+  let idleFront: SpriteFrameBox[];
+  let idleBack: SpriteFrameBox[];
+  let walkFront: SpriteFrameBox[];
+  let walkBack: SpriteFrameBox[];
+  let attackFront: SpriteFrameBox[];
+  let attackBack: SpriteFrameBox[];
+  let skillFront: SpriteFrameBox[];
+  let skillBack: SpriteFrameBox[];
+  let hitFront: SpriteFrameBox[];
+  let hitBack: SpriteFrameBox[];
+  let deadFront: SpriteFrameBox[];
+  let deadBack: SpriteFrameBox[];
+  let layoutLabel: string;
+
+  if (effectivePreset === 'single_row') {
+    const row0 = getRowBy1Based(config?.rowIdle, 0);
+    const modeForSingle: MonsterFrontBackMode =
+      fbMode === 'auto' ? 'single_dir' : fbMode;
+    const sp = splitMonsterFrontBackFrames(row0, modeForSingle, swapFB, row0);
+    idleFront = sp.front;
+    idleBack = sp.back;
+    walkFront = sp.front;
+    walkBack = sp.back;
+    attackFront = sp.front;
+    attackBack = sp.back;
+    skillFront = sp.front;
+    skillBack = sp.back;
+    hitFront = [sp.front[0]];
+    hitBack = [sp.back[0]];
+    deadFront = [{ ...sp.front[sp.front.length - 1], isFallenPose: true }];
+    deadBack = [{ ...sp.back[sp.back.length - 1], isFallenPose: true }];
+    layoutLabel = hasManualRowOverride
+      ? 'Linha Única (Calibrado)'
+      : 'Linha Única / Estático';
+  } else if (effectivePreset === 'ro_paired_fb') {
+    const pairFB = (
+      manualRow1Based: number | undefined,
+      pairStartZeroBased: number,
+      fallbackF: SpriteFrameBox[],
+      fallbackB: SpriteFrameBox[],
+    ) => {
+      if (manualRow1Based && manualRow1Based > 0) {
+        const start = Math.min(detectedRowsAll.length - 1, manualRow1Based - 1);
+        const f = detectedRowsAll[start]?.frames ?? fallbackF;
+        const b = detectedRowsAll[start + 1]?.frames ?? f;
+        return swapFB ? { front: b, back: f } : { front: f, back: b };
+      }
+      if (pairStartZeroBased >= activeRows.length) {
+        return { front: fallbackF, back: fallbackB };
+      }
+      const f = activeRows[pairStartZeroBased].frames;
+      const b = activeRows[pairStartZeroBased + 1]?.frames;
+      if (!b) {
+        // Odd final row (e.g. Row 7 shared Hurt/Dead) -> split horizontally
+        return splitRow(f, fallbackF);
+      }
+      return swapFB ? { front: b, back: f } : { front: f, back: b };
+    };
+
+    const hasWalkPair = activeRows.length >= 7;
+    const standP = pairFB(config?.rowIdle, 0, activeRows[0].frames, activeRows[0].frames);
+    const walkP = hasWalkPair
+      ? pairFB(config?.rowWalk, 2, standP.front, standP.back)
+      : config?.rowWalk && config.rowWalk > 0
+        ? pairFB(config.rowWalk, 2, standP.front, standP.back)
+        : standP;
+    const atkPairIdx = hasWalkPair ? 4 : 2;
+    const hurtPairIdx = hasWalkPair ? 6 : 4;
+    const skillPairIdx = hasWalkPair ? 8 : 6;
+    const atkP = pairFB(config?.rowAttack, atkPairIdx, walkP.front, walkP.back);
+    const hurtP = pairFB(config?.rowHurtDead, hurtPairIdx, [standP.front[0]], [standP.back[0]]);
+    const skillP =
+      (config?.rowSkill && config.rowSkill > 0) || activeRows.length > skillPairIdx
+        ? pairFB(config?.rowSkill, skillPairIdx, atkP.front, atkP.back)
+        : atkP;
+
+    idleFront = standP.front;
+    idleBack = standP.back;
+    walkFront = synthesizeMonsterWalk(idleFront, walkP.front);
+    walkBack = synthesizeMonsterWalk(idleBack, walkP.back);
+    attackFront = atkP.front;
+    attackBack = atkP.back;
+    skillFront = skillP.front;
+    skillBack = skillP.back;
+    const hd = extractHurtAndDeadClips(hurtP.front, hurtP.back, [idleFront[0]], [idleBack[0]]);
+    hitFront = hd.hitFront;
+    hitBack = hd.hitBack;
+    deadFront = hd.deadFront;
+    deadBack = hd.deadBack;
+    layoutLabel =
+      preset === 'auto'
+        ? 'RO Linhas Pareadas F/C (Auto)'
+        : 'RO Linhas Pareadas F/C';
+  } else if (effectivePreset === 'ro_3row') {
+    const r0 = splitRow(getRowBy1Based(config?.rowIdle, 0), activeRows[0].frames);
+    const rWalk =
+      config?.rowWalk && config.rowWalk > 0
+        ? splitRow(getRowBy1Based(config.rowWalk, 0), r0.front)
+        : r0;
+    const rAtk = splitRow(
+      getRowBy1Based(config?.rowAttack, Math.min(1, activeRows.length - 1)),
+      r0.front,
+    );
+    const rHurt = splitRow(
+      getRowBy1Based(config?.rowHurtDead, Math.min(2, activeRows.length - 1)),
+      [r0.front[0]],
+    );
+    const rSkill =
+      (config?.rowSkill && config.rowSkill > 0) || activeRows.length >= 4
+        ? splitRow(getRowBy1Based(config?.rowSkill, 3), rAtk.front)
+        : rAtk;
+
+    idleFront = r0.front;
+    idleBack = r0.back;
+    walkFront = rWalk.front;
+    walkBack = rWalk.back;
+    attackFront = rAtk.front;
+    attackBack = rAtk.back;
+    skillFront = rSkill.front;
+    skillBack = rSkill.back;
+    const hd = extractHurtAndDeadClips(rHurt.front, rHurt.back, [idleFront[0]], [idleBack[0]]);
+    hitFront = hd.hitFront;
+    hitBack = hd.hitBack;
+    deadFront = hd.deadFront;
+    deadBack = hd.deadBack;
+    layoutLabel =
+      preset === 'auto' ? 'RO 3 Linhas Compacta (Auto)' : 'RO 3 Linhas Compacta';
+  } else if (effectivePreset === 'ro_5row') {
+    const rStand = splitRow(getRowBy1Based(config?.rowIdle, 0), activeRows[0].frames);
+    const rWalkRaw = splitRow(
+      getRowBy1Based(config?.rowWalk, Math.min(1, activeRows.length - 1)),
+      rStand.front,
+    );
+    const rAtk = splitRow(
+      getRowBy1Based(config?.rowAttack, Math.min(2, activeRows.length - 1)),
+      rStand.front,
+    );
+
+    // Auto-detect whether Row 3 or Row 4 holds Hurt & Dying (fallen poses are wider)
+    let defaultHurtIdx = Math.min(3, activeRows.length - 1);
+    let defaultSkillIdx = Math.min(4, activeRows.length - 1);
+    if (activeRows.length >= 5 && !config?.rowHurtDead && !config?.rowSkill) {
+      const avgAspect = (list: SpriteFrameBox[]) =>
+        list.reduce((s, f) => s + f.aspect, 0) / Math.max(1, list.length);
+      const a3 = avgAspect(activeRows[3].frames);
+      const a4 = avgAspect(activeRows[4].frames);
+      if (a4 > a3 * 1.18 && activeRows[3].frames.length >= 4) {
+        defaultHurtIdx = 4;
+        defaultSkillIdx = 3;
+      }
+    }
+
+    const rHurt = splitRow(
+      getRowBy1Based(config?.rowHurtDead, defaultHurtIdx),
+      [rStand.front[0]],
+    );
+    const rSkill = splitRow(
+      getRowBy1Based(config?.rowSkill, defaultSkillIdx),
+      rAtk.front,
+    );
+
+    idleFront = rStand.front;
+    idleBack = rStand.back;
+    walkFront = synthesizeMonsterWalk(idleFront, rWalkRaw.front);
+    walkBack = synthesizeMonsterWalk(idleBack, rWalkRaw.back);
+    attackFront = rAtk.front;
+    attackBack = rAtk.back;
+    skillFront = rSkill.front;
+    skillBack = rSkill.back;
+    const hd = extractHurtAndDeadClips(rHurt.front, rHurt.back, [idleFront[0]], [idleBack[0]]);
+    hitFront = hd.hitFront;
+    hitBack = hd.hitBack;
+    deadFront = hd.deadFront;
+    deadBack = hd.deadBack;
+    layoutLabel =
+      preset === 'auto' ? 'RO 5 Linhas + Skill (Auto)' : 'RO 5 Linhas + Skill';
+  } else {
+    // Standard RO 4-Row (Stand / Walk / Attack / Hurt & Dying) — also handles 2-row fallback cleanly
+    const rStand = splitRow(getRowBy1Based(config?.rowIdle, 0), activeRows[0].frames);
+    const rWalkRaw =
+      activeRows.length >= 2
+        ? splitRow(getRowBy1Based(config?.rowWalk, 1), rStand.front)
+        : rStand;
+    const rAtk =
+      activeRows.length >= 3
+        ? splitRow(getRowBy1Based(config?.rowAttack, 2), rWalkRaw.front)
+        : config?.rowAttack && config.rowAttack > 0
+          ? splitRow(getRowBy1Based(config.rowAttack, 1), rWalkRaw.front)
+          : rWalkRaw;
+    const rHurt =
+      activeRows.length >= 4
+        ? splitRow(getRowBy1Based(config?.rowHurtDead, 3), [rStand.front[0]])
+        : config?.rowHurtDead && config.rowHurtDead > 0
+          ? splitRow(getRowBy1Based(config.rowHurtDead, activeRows.length - 1), [rStand.front[0]])
+          : { front: [rStand.front[0]], back: [rStand.back[0]] };
+    const rSkill =
+      config?.rowSkill && config.rowSkill > 0
+        ? splitRow(getRowBy1Based(config.rowSkill, 2), rAtk.front)
+        : rAtk;
+
+    idleFront = rStand.front;
+    idleBack = rStand.back;
+    walkFront = synthesizeMonsterWalk(idleFront, rWalkRaw.front);
+    walkBack = synthesizeMonsterWalk(idleBack, rWalkRaw.back);
+    attackFront = rAtk.front;
+    attackBack = rAtk.back;
+    skillFront = rSkill.front;
+    skillBack = rSkill.back;
+    const hd = extractHurtAndDeadClips(rHurt.front, rHurt.back, [idleFront[0]], [idleBack[0]]);
+    hitFront = hd.hitFront;
+    hitBack = hd.hitBack;
+    deadFront = hd.deadFront;
+    deadBack = hd.deadBack;
+    layoutLabel =
+      preset === 'auto' ? 'RO 4 Linhas Padrão (Auto)' : 'RO 4 Linhas Padrão';
+  }
+
+  if (hasManualRowOverride) {
+    layoutLabel = `${layoutLabel} · Manual`;
+  }
+
+  const baseHeightPx = medianHeight(idleFront);
+
+  return {
+    url,
+    mode: 'monster',
+    imgWidth: imgW,
+    imgHeight: imgH,
+    kind: 'multi_row',
+    rowCount: activeRows.length,
+    totalFrames,
+    baseHeightPx,
+    idle: [idleFront, idleFront, idleFront, idleBack, idleBack],
+    walk: [walkFront, walkFront, walkFront, walkBack, walkBack],
+    attackFront,
+    attackBack,
+    skillFront,
+    skillBack,
+    hitFront,
+    hitBack,
+    deadFront,
+    deadBack,
+    previewFrame: idleFront[0],
+    detectedRows: detectedRowsAll,
+    detectedLayoutLabel: layoutLabel,
+    flipHorizontal: flipH,
+    processedCanvas,
+  };
 }
 
 function extractRawRowsFromImage(
@@ -1188,7 +2048,13 @@ function sliceImagePixels(
   img: HTMLImageElement,
   mode: SpriteSheetMode,
   rowIndex?: number,
+  monsterConfig?: MonsterSheetSlicerConfig,
 ): AnalyzedSpriteSheet {
+  // Smart Spriters Resource / RO monster sheet auto-slicer with full override support
+  if (mode === 'monster') {
+    return buildSmartMonsterSheet(url, img, monsterConfig);
+  }
+
   // Check for box-divided RO sheets (1px dark border grid, e.g. Gunslinger Male) first
   if (mode !== 'head') {
     const imgW = img.naturalWidth || img.width || 1;
@@ -1422,103 +2288,7 @@ function sliceImagePixels(
     };
   }
 
-  // CLASSIC SPRITERS RESOURCE RO MONSTER SHEET (3–4 rows, often with English text labels on right)
-  // Row 0: Stand & Walk (Front half + Back half)
-  // Row 1: Attacking (Front half + Back half)
-  // Row 2: Hurt & Dying ([hurtFront, deadFront, hurtBack, deadBack] or Front half + Back half)
-  // Row 3 (optional): Special / Skill / Transform (Front half + Back half, e.g. Fabre -> Pupa)
-  if (
-    mode === 'monster' &&
-    rowFrames.length >= 3 &&
-    rowFrames.length <= 5 &&
-    (hadTextLabels ||
-      (rowFrames[0].length >= 6 &&
-        rowFrames[2].length === 4 &&
-        rowFrames[2][1].w > rowFrames[2][0].w * 1.25))
-  ) {
-    const splitHalf = (frames: SpriteFrameBox[], fallback: SpriteFrameBox[]) => {
-      if (!frames || frames.length === 0) return { front: fallback, back: fallback };
-      if (frames.length === 1) return { front: frames, back: frames };
-      const splitIdx = Math.ceil(frames.length / 2);
-      return {
-        front: frames.slice(0, splitIdx),
-        back: frames.slice(splitIdx),
-      };
-    };
-
-    const standWalk = splitHalf(rowFrames[0], [rowFrames[0][0]]);
-    const attack = splitHalf(rowFrames[1], standWalk.front);
-    const hurtRow = rowFrames[2];
-    const hasPairedHurtDead =
-      hurtRow.length === 4 &&
-      (hurtRow[1].w > hurtRow[0].w * 1.18 || hurtRow[3].w > hurtRow[2].w * 1.18);
-
-    const hitFront = hasPairedHurtDead
-      ? [hurtRow[0]]
-      : [splitHalf(hurtRow, [standWalk.front[0]]).front[0]];
-    const deadFront = hasPairedHurtDead
-      ? [{ ...hurtRow[1], isFallenPose: true }]
-      : [
-          {
-            ...splitHalf(hurtRow, [standWalk.front[0]]).front.slice(-1)[0],
-            isFallenPose: true,
-          },
-        ];
-    const hitBack = hasPairedHurtDead
-      ? [hurtRow[2]]
-      : [splitHalf(hurtRow, [standWalk.back[0]]).back[0]];
-    const deadBack = hasPairedHurtDead
-      ? [{ ...hurtRow[3], isFallenPose: true }]
-      : [
-          {
-            ...splitHalf(hurtRow, [standWalk.back[0]]).back.slice(-1)[0],
-            isFallenPose: true,
-          },
-        ];
-
-    const skill =
-      rowFrames.length >= 4 && rowFrames[3].length >= 2
-        ? splitHalf(rowFrames[3], attack.front)
-        : attack;
-
-    const baseHeightPx = medianHeight(standWalk.front);
-
-    return {
-      url,
-      mode,
-      imgWidth: imgW,
-      imgHeight: imgH,
-      kind: 'multi_row',
-      rowCount: rowFrames.length,
-      totalFrames,
-      baseHeightPx,
-      idle: [
-        standWalk.front,
-        standWalk.front,
-        standWalk.front,
-        standWalk.back,
-        standWalk.back,
-      ],
-      walk: [
-        standWalk.front,
-        standWalk.front,
-        standWalk.front,
-        standWalk.back,
-        standWalk.back,
-      ],
-      attackFront: attack.front,
-      attackBack: attack.back,
-      skillFront: skill.front,
-      skillBack: skill.back,
-      hitFront,
-      hitBack,
-      deadFront,
-      deadBack,
-      previewFrame: standWalk.front[0],
-    };
-  }
-
-  // COMPACT / GENERIC MULTI-ROW MONSTER OR CHARACTER SHEET (1–9 rows)
+  // COMPACT / GENERIC MULTI-ROW CHARACTER SHEET (1–9 rows)
   // Typical RO monster sheets have:
   // - Row 0: Idle (front + back or animated loop)
   // - Row 1: Walk (front + back or loop)
@@ -1657,6 +2427,7 @@ const pendingCache = new Map<string, Promise<AnalyzedSpriteSheet | null>>();
 const imageCache = new Map<string, HTMLImageElement>();
 const headAtlasRowsCache = new Map<string, AnalyzedSpriteSheet[]>();
 const headAtlasPendingCache = new Map<string, Promise<AnalyzedSpriteSheet[]>>();
+const monsterSlicerOverrides = new Map<string, MonsterSheetSlicerConfig>();
 
 function makeSheetCacheKey(
   url: string,
@@ -1668,6 +2439,69 @@ function makeSheetCacheKey(
     : `${mode}|${url}`;
 }
 
+export function clearAnalyzedCacheForUrl(url: string): void {
+  analyzedCache.delete(makeSheetCacheKey(url, 'monster'));
+  pendingCache.delete(makeSheetCacheKey(url, 'monster'));
+  analyzedCache.delete(makeSheetCacheKey(url, 'body'));
+  pendingCache.delete(makeSheetCacheKey(url, 'body'));
+}
+
+export function setMonsterSlicerConfigForUrl(
+  url: string,
+  config: MonsterSheetSlicerConfig | null,
+): void {
+  if (!url) return;
+  if (!config) {
+    if (!monsterSlicerOverrides.has(url)) return;
+    monsterSlicerOverrides.delete(url);
+  } else {
+    monsterSlicerOverrides.set(url, { ...config });
+  }
+  clearAnalyzedCacheForUrl(url);
+}
+
+export function getMonsterSlicerConfigForUrl(
+  url: string,
+): MonsterSheetSlicerConfig | undefined {
+  return monsterSlicerOverrides.get(url);
+}
+
+/**
+ * Live preview analyzer used inside the Sprites tab visual slicer editor
+ * (does not mutate global caches until the user clicks Save).
+ */
+export async function analyzeMonsterSheetPreview(
+  url: string,
+  config: MonsterSheetSlicerConfig,
+): Promise<AnalyzedSpriteSheet | null> {
+  const baseUrl = url.split('#')[0];
+  const img = await loadImageCached(baseUrl);
+  if (!img) return null;
+  const isDefaultCfg =
+    config.preset === 'auto' &&
+    config.frontBackMode === 'auto' &&
+    !config.swapFrontBack &&
+    !config.flipHorizontal &&
+    !config.maxRows &&
+    !config.rowIdle &&
+    !config.rowWalk &&
+    !config.rowAttack &&
+    !config.rowSkill &&
+    !config.rowHurtDead &&
+    !config.cropTopPct &&
+    !config.cropBottomPct &&
+    !config.cropLeftPct &&
+    !config.cropRightPct &&
+    !config.removeSolidBg;
+  if (isDefaultCfg && url.includes(RODA_FROG_SHEET_MARKER)) {
+    return buildRodaOrTharaFrogSheetFromImage(url, img);
+  }
+  if (isDefaultCfg && url.includes(THIEF_BUG_SHEET_MARKER)) {
+    return buildThiefBugSheetFromImage(url, img);
+  }
+  return buildSmartMonsterSheet(url, img, config);
+}
+
 export function getCachedAnalyzedSheet(
   url: string,
   mode: SpriteSheetMode = 'body',
@@ -1677,7 +2511,7 @@ export function getCachedAnalyzedSheet(
 }
 
 export function getCachedLoadedImage(url: string): HTMLImageElement | null {
-  return imageCache.get(url) ?? null;
+  return imageCache.get(url) ?? imageCache.get(url.split('#')[0]) ?? null;
 }
 
 export function getCachedHeadAtlasRowCount(url: string): number {
@@ -2501,6 +3335,474 @@ function buildRockerSheetFromImage(
   };
 }
 
+const MANDRAGORA_SHEET_MARKER = 'Enemies_-_Mandragora';
+
+const MANDRAGORA_IDLE_FRONT: Rect4[] = [
+  [9, 12, 84, 63],
+  [119, 17, 80, 62],
+  [232, 19, 75, 57],
+  [340, 19, 75, 59],
+  [445, 18, 78, 57],
+  [553, 18, 79, 59],
+];
+const MANDRAGORA_IDLE_BACK: Rect4[] = [
+  [8, 105, 84, 63],
+  [120, 104, 82, 65],
+  [231, 102, 79, 64],
+  [339, 101, 76, 63],
+  [441, 99, 83, 60],
+  [554, 102, 82, 57],
+];
+const MANDRAGORA_ATTACK_FRONT: Rect4[] = [
+  [14, 193, 75, 55],
+  [121, 196, 76, 53],
+  [229, 196, 80, 55],
+  [341, 196, 78, 61],
+  [447, 194, 81, 61],
+  [559, 193, 82, 62],
+];
+const MANDRAGORA_ATTACK_BACK: Rect4[] = [
+  [12, 277, 82, 64],
+  [121, 279, 73, 57],
+  [226, 275, 74, 56],
+  [337, 281, 63, 62],
+  [434, 277, 76, 63],
+  [540, 280, 77, 63],
+];
+const MANDRAGORA_HURT_DEAD_FRONT: Rect4[] = [
+  [4, 388, 84, 65],
+  [117, 379, 91, 66],
+  [233, 399, 97, 50],
+];
+const MANDRAGORA_HURT_DEAD_BACK: Rect4[] = [
+  [357, 380, 81, 66],
+  [467, 372, 78, 75],
+  [578, 389, 87, 46],
+];
+
+function buildMandragoraSheetFromImage(
+  url: string,
+  img: HTMLImageElement,
+): AnalyzedSpriteSheet {
+  const imgW = img.naturalWidth || img.width || 741;
+  const imgH = img.naturalHeight || img.height || 571;
+  const idleFront = MANDRAGORA_IDLE_FRONT.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const idleBack = MANDRAGORA_IDLE_BACK.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const attackFront = MANDRAGORA_ATTACK_FRONT.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const attackBack = MANDRAGORA_ATTACK_BACK.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const hurtDeadFront = MANDRAGORA_HURT_DEAD_FRONT.map((r, i) =>
+    makeFixedRectFrameBox(imgW, imgH, r, i === 2),
+  );
+  const hurtDeadBack = MANDRAGORA_HURT_DEAD_BACK.map((r, i) =>
+    makeFixedRectFrameBox(imgW, imgH, r, i === 2),
+  );
+
+  return {
+    url,
+    mode: 'monster',
+    imgWidth: imgW,
+    imgHeight: imgH,
+    kind: 'multi_row',
+    rowCount: 5,
+    totalFrames:
+      idleFront.length +
+      idleBack.length +
+      attackFront.length +
+      attackBack.length +
+      hurtDeadFront.length +
+      hurtDeadBack.length,
+    baseHeightPx: 54,
+    idle: [idleFront, idleFront, idleFront, idleBack, idleBack],
+    walk: [idleFront, idleFront, idleFront, idleBack, idleBack],
+    attackFront,
+    attackBack,
+    skillFront: attackFront,
+    skillBack: attackBack,
+    hitFront: [hurtDeadFront[0]],
+    hitBack: [hurtDeadBack[0]],
+    deadFront: hurtDeadFront.slice(1),
+    deadBack: hurtDeadBack.slice(1),
+    previewFrame: idleFront[0],
+  };
+}
+
+const GOLDEN_THIEF_BUG_SHEET_MARKER = 'Enemies_-_Golden_Thiefbug';
+
+const GOLDEN_BUG_STANDING_FRONT: Rect4[] = [
+  [11, 12, 50, 38],
+  [80, 12, 53, 38],
+];
+const GOLDEN_BUG_STANDING_BACK: Rect4[] = [
+  [151, 10, 49, 41],
+  [217, 9, 52, 43],
+];
+const GOLDEN_BUG_WALK_FRONT: Rect4 = [13, 71, 45, 37];
+const GOLDEN_BUG_WALK_BACK: Rect4 = [76, 70, 46, 40];
+const GOLDEN_BUG_ATTACK_FRONT: Rect4[] = [
+  [12, 130, 50, 41],
+  [84, 126, 65, 48],
+  [169, 124, 67, 51],
+];
+const GOLDEN_BUG_ATTACK_BACK: Rect4[] = [
+  [257, 130, 45, 38],
+  [320, 125, 58, 48],
+  [396, 124, 57, 50],
+];
+const GOLDEN_BUG_HURT_DEAD_FRONT: Rect4[] = [
+  [12, 202, 43, 51],
+  [72, 210, 52, 39],
+  [142, 213, 55, 41],
+];
+const GOLDEN_BUG_HURT_DEAD_BACK: Rect4[] = [
+  [218, 200, 41, 61],
+  [276, 216, 58, 40],
+  [345, 215, 63, 41],
+];
+const GOLDEN_BUG_SKILL_FRONT: Rect4[] = [
+  [9, 290, 50, 38],
+  [75, 287, 52, 41],
+];
+const GOLDEN_BUG_SKILL_BACK: Rect4[] = [
+  [144, 287, 49, 41],
+  [210, 287, 50, 41],
+];
+
+function buildGoldenThiefBugSheetFromImage(
+  url: string,
+  img: HTMLImageElement,
+): AnalyzedSpriteSheet {
+  const imgW = img.naturalWidth || img.width || 518;
+  const imgH = img.naturalHeight || img.height || 340;
+  const idleFront = GOLDEN_BUG_STANDING_FRONT.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const idleBack = GOLDEN_BUG_STANDING_BACK.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const walkStepFront = makeFixedRectFrameBox(imgW, imgH, GOLDEN_BUG_WALK_FRONT);
+  const walkStepBack = makeFixedRectFrameBox(imgW, imgH, GOLDEN_BUG_WALK_BACK);
+  const walkFront = [idleFront[0], walkStepFront, idleFront[1], walkStepFront];
+  const walkBack = [idleBack[0], walkStepBack, idleBack[1], walkStepBack];
+  const attackFront = GOLDEN_BUG_ATTACK_FRONT.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const attackBack = GOLDEN_BUG_ATTACK_BACK.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const hurtDeadFront = GOLDEN_BUG_HURT_DEAD_FRONT.map((r, i) =>
+    makeFixedRectFrameBox(imgW, imgH, r, i === 2),
+  );
+  const hurtDeadBack = GOLDEN_BUG_HURT_DEAD_BACK.map((r, i) =>
+    makeFixedRectFrameBox(imgW, imgH, r, i === 2),
+  );
+  const skillFront = GOLDEN_BUG_SKILL_FRONT.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const skillBack = GOLDEN_BUG_SKILL_BACK.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+
+  return {
+    url,
+    mode: 'monster',
+    imgWidth: imgW,
+    imgHeight: imgH,
+    kind: 'multi_row',
+    rowCount: 5,
+    totalFrames:
+      idleFront.length +
+      idleBack.length +
+      2 +
+      attackFront.length +
+      attackBack.length +
+      hurtDeadFront.length +
+      hurtDeadBack.length +
+      skillFront.length +
+      skillBack.length,
+    baseHeightPx: 41,
+    idle: [idleFront, idleFront, idleFront, idleBack, idleBack],
+    walk: [walkFront, walkFront, walkFront, walkBack, walkBack],
+    attackFront,
+    attackBack,
+    skillFront,
+    skillBack,
+    hitFront: [hurtDeadFront[0]],
+    hitBack: [hurtDeadBack[0]],
+    deadFront: hurtDeadFront.slice(1),
+    deadBack: hurtDeadBack.slice(1),
+    previewFrame: idleFront[0],
+  };
+}
+
+const RODA_FROG_SHEET_MARKER = 'Enemies_-_Roda_Frog';
+
+// Pixel-verified bounding boxes for the 895x383 Spriters Resource Roda Frog / Thara Frog sheet:
+// Row 0 (10f): 0..2 Idle Front, 3..4 Hop Front, 5..7 Idle Back, 8..9 Hop Back
+// Row 1 (7f):  ALL Attack/Skill Front (belly puff & roar)
+// Row 2 (7f):  ALL Attack/Skill Back
+// Row 3 (4f):  0 Hit Front, 1 Dead Front, 2 Hit Back, 3 Dead Back
+const FROG_ROW0_FRONT: Rect4[] = [
+  [23, 19, 44, 52],
+  [113, 20, 43, 49],
+  [203, 18, 44, 53],
+  [286, 12, 57, 65],
+  [379, 18, 51, 54],
+];
+const FROG_ROW0_BACK: Rect4[] = [
+  [473, 19, 44, 51],
+  [563, 20, 44, 49],
+  [653, 19, 44, 51],
+  [743, 5, 44, 79],
+  [821, 15, 49, 59],
+];
+const FROG_ATTACK_FRONT: Rect4[] = [
+  [12, 121, 51, 54],
+  [106, 117, 44, 61],
+  [195, 112, 46, 72],
+  [285, 110, 46, 75],
+  [373, 110, 50, 75],
+  [457, 114, 62, 67],
+  [547, 116, 62, 63],
+];
+const FROG_ATTACK_BACK: Rect4[] = [
+  [16, 218, 49, 59],
+  [102, 218, 44, 60],
+  [188, 214, 51, 67],
+  [280, 214, 48, 67],
+  [370, 214, 47, 67],
+  [461, 218, 46, 59],
+  [551, 219, 46, 58],
+];
+const FROG_HURT_DEAD_FRONT: Rect4[] = [
+  [12, 318, 51, 54],
+  [103, 318, 49, 53],
+];
+const FROG_HURT_DEAD_BACK: Rect4[] = [
+  [193, 315, 49, 59],
+  [282, 318, 54, 51],
+];
+
+// Authentic 9-color Ragnarok Online palette map: Roda Frog (olive green) -> Thara Frog (ruby crimson)
+const THARA_PALETTE_MAP: ReadonlyArray<
+  readonly [readonly [number, number, number], readonly [number, number, number]]
+> = [
+  [[255, 255, 192], [255, 224, 220]], // brightest belly/fin specular
+  [[222, 230, 171], [244, 178, 182]], // light belly highlight
+  [[182, 198, 153], [222, 108, 120]], // light skin / upper back
+  [[142, 166, 135], [192, 64, 82]],   // primary Thara crimson body
+  [[102, 134, 116], [144, 40, 58]],   // mid-shadow skin
+  [[76, 104, 100], [102, 28, 44]],    // dark spots / fin shadow
+  [[49, 74, 84], [68, 20, 34]],       // dark wine outline
+  [[22, 43, 67], [42, 14, 26]],       // deep inner shade
+  [[0, 0, 0], [0, 0, 0]],             // pure black pupils/mouth
+];
+
+function buildTharaFrogRecoloredCanvas(
+  img: HTMLImageElement,
+): HTMLCanvasElement | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const imgW = img.naturalWidth || img.width || 895;
+  const imgH = img.naturalHeight || img.height || 383;
+  const canvas = document.createElement('canvas');
+  canvas.width = imgW;
+  canvas.height = imgH;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return undefined;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, 0, 0, imgW, imgH);
+  try {
+    const imgData = ctx.getImageData(0, 0, imgW, imgH);
+    const data = imgData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 16) continue;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      let bestDist = Infinity;
+      let bestDst = THARA_PALETTE_MAP[0][1];
+      for (let p = 0; p < THARA_PALETTE_MAP.length; p++) {
+        const src = THARA_PALETTE_MAP[p][0];
+        const dr = r - src[0];
+        const dg = g - src[1];
+        const db = b - src[2];
+        const d = dr * dr + dg * dg + db * db;
+        if (d < bestDist) {
+          bestDist = d;
+          bestDst = THARA_PALETTE_MAP[p][1];
+          if (d === 0) break;
+        }
+      }
+      data[i] = bestDst[0];
+      data[i + 1] = bestDst[1];
+      data[i + 2] = bestDst[2];
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return canvas;
+  } catch {
+    return undefined;
+  }
+}
+
+function buildRodaOrTharaFrogSheetFromImage(
+  url: string,
+  img: HTMLImageElement,
+): AnalyzedSpriteSheet {
+  const imgW = img.naturalWidth || img.width || 895;
+  const imgH = img.naturalHeight || img.height || 383;
+  const isThara = url.endsWith('#thara');
+  const processedCanvas = isThara ? buildTharaFrogRecoloredCanvas(img) : undefined;
+
+  const row0FrontBoxes = FROG_ROW0_FRONT.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const row0BackBoxes = FROG_ROW0_BACK.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+
+  // Idle: gentle 3-frame breathing crouch; Walk: energetic 4-frame hop cycle (crouch -> coil -> leap -> land)
+  const idleFront = [row0FrontBoxes[0], row0FrontBoxes[1], row0FrontBoxes[2]];
+  const idleBack = [row0BackBoxes[0], row0BackBoxes[1], row0BackBoxes[2]];
+  const walkFront = [
+    row0FrontBoxes[0],
+    row0FrontBoxes[2],
+    row0FrontBoxes[3],
+    row0FrontBoxes[4],
+  ];
+  const walkBack = [
+    row0BackBoxes[0],
+    row0BackBoxes[2],
+    row0BackBoxes[3],
+    row0BackBoxes[4],
+  ];
+
+  const attackFront = FROG_ATTACK_FRONT.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const attackBack = FROG_ATTACK_BACK.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+
+  const hurtDeadFront = FROG_HURT_DEAD_FRONT.map((r, i) =>
+    makeFixedRectFrameBox(imgW, imgH, r, i === 1),
+  );
+  const hurtDeadBack = FROG_HURT_DEAD_BACK.map((r, i) =>
+    makeFixedRectFrameBox(imgW, imgH, r, i === 1),
+  );
+
+  const detectedRows: DetectedSheetRowInfo[] = [
+    { index: 0, y0: 5, y1: 83, frames: [...row0FrontBoxes, ...row0BackBoxes] },
+    { index: 1, y0: 110, y1: 184, frames: attackFront },
+    { index: 2, y0: 214, y1: 280, frames: attackBack },
+    { index: 3, y0: 315, y1: 373, frames: [...hurtDeadFront, ...hurtDeadBack] },
+  ];
+
+  return {
+    url,
+    mode: 'monster',
+    imgWidth: imgW,
+    imgHeight: imgH,
+    kind: 'multi_row',
+    rowCount: 4,
+    totalFrames:
+      row0FrontBoxes.length +
+      row0BackBoxes.length +
+      attackFront.length +
+      attackBack.length +
+      hurtDeadFront.length +
+      hurtDeadBack.length,
+    baseHeightPx: 52,
+    idle: [idleFront, idleFront, idleFront, idleBack, idleBack],
+    walk: [walkFront, walkFront, walkFront, walkBack, walkBack],
+    attackFront,
+    attackBack,
+    skillFront: attackFront,
+    skillBack: attackBack,
+    hitFront: [hurtDeadFront[0]],
+    hitBack: [hurtDeadBack[0]],
+    deadFront: [hurtDeadFront[1]],
+    deadBack: [hurtDeadBack[1]],
+    previewFrame: idleFront[0],
+    processedCanvas,
+    detectedRows,
+  };
+}
+
+const THIEF_BUG_SHEET_MARKER = 'Enemies_-_Thief_Bug';
+
+// Pixel-verified bounding boxes for the 333x139 Spriters Resource Thief Bug sheet:
+// Row 0 (6f): 0..1 Standing Front, 2..3 Standing Back, 4 Walk Front, 5 Walk Back
+// Row 1 (6f): 0..2 Attack Front, 3..5 Attack Back (merged with 1px detached antenna tips)
+// Row 2 (6f): 0 Hit Front, 1..2 Dead Front, 3 Hit Back, 4..5 Dead Back
+const THIEF_BUG_STANDING_FRONT: Rect4[] = [
+  [7, 7, 34, 26],
+  [53, 8, 36, 26],
+];
+const THIEF_BUG_STANDING_BACK: Rect4[] = [
+  [98, 4, 34, 29],
+  [145, 5, 36, 30],
+];
+const THIEF_BUG_WALK_FRONT: Rect4 = [195, 9, 31, 25];
+const THIEF_BUG_WALK_BACK: Rect4 = [244, 9, 32, 28];
+const THIEF_BUG_ATTACK_FRONT: Rect4[] = [
+  [9, 49, 34, 27],
+  [58, 46, 45, 30],
+  [118, 44, 47, 35],
+];
+const THIEF_BUG_ATTACK_BACK: Rect4[] = [
+  [181, 51, 31, 26],
+  [230, 49, 38, 33],
+  [278, 47, 40, 35],
+];
+const THIEF_BUG_HURT_DEAD_FRONT: Rect4[] = [
+  [11, 91, 30, 36],
+  [61, 98, 36, 25],
+  [114, 99, 39, 25],
+];
+const THIEF_BUG_HURT_DEAD_BACK: Rect4[] = [
+  [172, 91, 29, 43],
+  [217, 101, 40, 28],
+  [272, 101, 44, 29],
+];
+
+function buildThiefBugSheetFromImage(
+  url: string,
+  img: HTMLImageElement,
+): AnalyzedSpriteSheet {
+  const imgW = img.naturalWidth || img.width || 333;
+  const imgH = img.naturalHeight || img.height || 139;
+
+  const idleFront = THIEF_BUG_STANDING_FRONT.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const idleBack = THIEF_BUG_STANDING_BACK.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const walkStepFront = makeFixedRectFrameBox(imgW, imgH, THIEF_BUG_WALK_FRONT);
+  const walkStepBack = makeFixedRectFrameBox(imgW, imgH, THIEF_BUG_WALK_BACK);
+  const walkFront = [idleFront[0], walkStepFront, idleFront[1], walkStepFront];
+  const walkBack = [idleBack[0], walkStepBack, idleBack[1], walkStepBack];
+
+  const attackFront = THIEF_BUG_ATTACK_FRONT.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+  const attackBack = THIEF_BUG_ATTACK_BACK.map((r) => makeFixedRectFrameBox(imgW, imgH, r));
+
+  const hurtDeadFront = THIEF_BUG_HURT_DEAD_FRONT.map((r, i) =>
+    makeFixedRectFrameBox(imgW, imgH, r, i >= 1),
+  );
+  const hurtDeadBack = THIEF_BUG_HURT_DEAD_BACK.map((r, i) =>
+    makeFixedRectFrameBox(imgW, imgH, r, i >= 1),
+  );
+
+  const detectedRows: DetectedSheetRowInfo[] = [
+    {
+      index: 0,
+      y0: 4,
+      y1: 36,
+      frames: [...idleFront, ...idleBack, walkStepFront, walkStepBack],
+    },
+    { index: 1, y0: 44, y1: 81, frames: [...attackFront, ...attackBack] },
+    { index: 2, y0: 91, y1: 133, frames: [...hurtDeadFront, ...hurtDeadBack] },
+  ];
+
+  return {
+    url,
+    mode: 'monster',
+    imgWidth: imgW,
+    imgHeight: imgH,
+    kind: 'multi_row',
+    rowCount: 3,
+    totalFrames: 18,
+    baseHeightPx: 29,
+    idle: [idleFront, idleFront, idleFront, idleBack, idleBack],
+    walk: [walkFront, walkFront, walkFront, walkBack, walkBack],
+    attackFront,
+    attackBack,
+    skillFront: attackFront,
+    skillBack: attackBack,
+    hitFront: [hurtDeadFront[0]],
+    hitBack: [hurtDeadBack[0]],
+    deadFront: hurtDeadFront.slice(1),
+    deadBack: hurtDeadBack.slice(1),
+    previewFrame: idleFront[0],
+    detectedRows,
+  };
+}
+
 export function analyzeSpriteSheetUrl(
   url: string,
   mode: SpriteSheetMode = 'body',
@@ -2522,8 +3824,11 @@ export function analyzeSpriteSheetUrl(
   const inFlight = pendingCache.get(cacheKey);
   if (inFlight) return inFlight;
 
+  const customMonsterConfig =
+    mode === 'monster' ? monsterSlicerOverrides.get(url) : undefined;
+
   // Dedicated Poring & winged Angeling handler for the combo Spriters Resource sheet
-  if (mode === 'monster' && url.includes(PORING_COMBO_MARKER)) {
+  if (mode === 'monster' && !customMonsterConfig && url.includes(PORING_COMBO_MARKER)) {
     const baseUrl = url.split('#')[0];
     const isAngeling = url.endsWith('#angeling');
     const promise = loadImageCached(baseUrl).then(async (srcImg) => {
@@ -2543,7 +3848,7 @@ export function analyzeSpriteSheetUrl(
   }
 
   // Dedicated Lunatic handler (slices only the 4 enemy rows above the Pet/Xmas divider)
-  if (mode === 'monster' && url.includes(LUNATIC_SHEET_MARKER)) {
+  if (mode === 'monster' && !customMonsterConfig && url.includes(LUNATIC_SHEET_MARKER)) {
     const promise = loadImageCached(url).then((srcImg) => {
       pendingCache.delete(cacheKey);
       if (!srcImg) return null;
@@ -2556,7 +3861,7 @@ export function analyzeSpriteSheetUrl(
   }
 
   // Dedicated Pupa handler (13-frame single-row cocoon strip)
-  if (mode === 'monster' && url.includes(PUPA_SHEET_MARKER)) {
+  if (mode === 'monster' && !customMonsterConfig && url.includes(PUPA_SHEET_MARKER)) {
     const promise = loadImageCached(url).then((srcImg) => {
       pendingCache.delete(cacheKey);
       if (!srcImg) return null;
@@ -2569,7 +3874,7 @@ export function analyzeSpriteSheetUrl(
   }
 
   // Dedicated Chonchon handler (composites flapping insect wings onto body frames)
-  if (mode === 'monster' && url.includes(CHONCHON_SHEET_MARKER)) {
+  if (mode === 'monster' && !customMonsterConfig && url.includes(CHONCHON_SHEET_MARKER)) {
     const baseUrl = url.split('#')[0];
     const promise = loadImageCached(baseUrl).then(async (srcImg) => {
       pendingCache.delete(cacheKey);
@@ -2585,7 +3890,7 @@ export function analyzeSpriteSheetUrl(
   }
 
   // Dedicated Rocker handler (slices only the 5 enemy rows above Parts/Pet sections)
-  if (mode === 'monster' && url.includes(ROCKER_SHEET_MARKER)) {
+  if (mode === 'monster' && !customMonsterConfig && url.includes(ROCKER_SHEET_MARKER)) {
     const promise = loadImageCached(url).then((srcImg) => {
       pendingCache.delete(cacheKey);
       if (!srcImg) return null;
@@ -2597,10 +3902,64 @@ export function analyzeSpriteSheetUrl(
     return promise;
   }
 
-  const promise = loadImageCached(url).then((img) => {
+  // Dedicated Mandragora handler (slices Standing, Attacking, and Hurt/Dying rows only)
+  if (mode === 'monster' && !customMonsterConfig && url.includes(MANDRAGORA_SHEET_MARKER)) {
+    const promise = loadImageCached(url).then((srcImg) => {
+      pendingCache.delete(cacheKey);
+      if (!srcImg) return null;
+      const sheet = buildMandragoraSheetFromImage(url, srcImg);
+      analyzedCache.set(cacheKey, sheet);
+      return sheet;
+    });
+    pendingCache.set(cacheKey, promise);
+    return promise;
+  }
+
+  // Dedicated Golden Thief Bug MVP handler (slices all 5 enemy rows cleanly without labels)
+  if (mode === 'monster' && !customMonsterConfig && url.includes(GOLDEN_THIEF_BUG_SHEET_MARKER)) {
+    const promise = loadImageCached(url).then((srcImg) => {
+      pendingCache.delete(cacheKey);
+      if (!srcImg) return null;
+      const sheet = buildGoldenThiefBugSheetFromImage(url, srcImg);
+      analyzedCache.set(cacheKey, sheet);
+      return sheet;
+    });
+    pendingCache.set(cacheKey, promise);
+    return promise;
+  }
+
+  // Dedicated Roda Frog & Thara Frog (#thara crimson recolor) handler for hybrid 4-row sheet
+  if (mode === 'monster' && !customMonsterConfig && url.includes(RODA_FROG_SHEET_MARKER)) {
+    const frogBaseUrl = url.split('#')[0];
+    const promise = loadImageCached(frogBaseUrl).then((srcImg) => {
+      pendingCache.delete(cacheKey);
+      if (!srcImg) return null;
+      const sheet = buildRodaOrTharaFrogSheetFromImage(url, srcImg);
+      analyzedCache.set(cacheKey, sheet);
+      return sheet;
+    });
+    pendingCache.set(cacheKey, promise);
+    return promise;
+  }
+
+  // Dedicated Thief Bug handler (merged Standing+Walk row & detached antenna tip boxes)
+  if (mode === 'monster' && !customMonsterConfig && url.includes(THIEF_BUG_SHEET_MARKER)) {
+    const promise = loadImageCached(url).then((srcImg) => {
+      pendingCache.delete(cacheKey);
+      if (!srcImg) return null;
+      const sheet = buildThiefBugSheetFromImage(url, srcImg);
+      analyzedCache.set(cacheKey, sheet);
+      return sheet;
+    });
+    pendingCache.set(cacheKey, promise);
+    return promise;
+  }
+
+  const baseUrl = url.split('#')[0];
+  const promise = loadImageCached(baseUrl).then((img) => {
     pendingCache.delete(cacheKey);
     if (!img) return null;
-    const sheet = sliceImagePixels(url, img, mode, rowIndex);
+    const sheet = sliceImagePixels(url, img, mode, rowIndex, customMonsterConfig);
     analyzedCache.set(cacheKey, sheet);
     return sheet;
   });

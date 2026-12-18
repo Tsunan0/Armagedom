@@ -772,30 +772,34 @@ export function buildAct0CampaignNodes(
     }
   }
 
-  // Clímax do Ato 0 — Arena do MVP (Rota A Campos: Sasquatch exclusivo · Rota B Esgotos: Angeling ou Deviling)
+  // Clímax do Ato 0 — Arena do MVP (Rota A Campos: Angeling ou Deviling aleatório · Rota B Esgotos: Besouro-Ladrão Dourado)
   const act0MvpCard = buildBudgetArenaCard(
     {
       id: 'act0_mvp_arena',
       districtId: isSewers ? 'cavern_depths' : 'wind_forest',
       indexInDistrict: 9,
-      name: isWoods
-        ? 'Clímax do Ato 0 · Covil do Sasquatch (Campos de Prontera)'
-        : 'Clímax do Ato 0 · Arena do MVP de Prontera',
-      subtitle: isWoods
-        ? 'MVP Exclusivo dos Campos (Sasquatch) · H_esp = 4 · Escolta B_base = 4'
-        : isSewers
-          ? 'MVP Aleatório dos Esgotos (Angeling ou Deviling) · H_esp = 4 · Escolta B_base = 4'
+      name: isSewers
+        ? 'Clímax do Ato 0 · Covil do Besouro-Ladrão Dourado (Esgotos)'
+        : isWoods
+          ? 'Clímax do Ato 0 · Arena do MVP dos Campos de Prontera'
+          : 'Clímax do Ato 0 · Arena do MVP de Prontera',
+      subtitle: isSewers
+        ? 'MVP Exclusivo dos Esgotos (Besouro-Ladrão Dourado) · H_esp = 4 · Escolta B_base = 4'
+        : isWoods
+          ? 'MVP Aleatório dos Campos (Angeling ou Deviling) · H_esp = 4 · Escolta B_base = 4'
           : 'MVP do Ato 0 (definido pela bifurcação) · H_esp = 4 · Escolta B_base = 4',
-      description: isWoods
-        ? 'Confronto decisivo nos Campos de Prontera contra o colossal Sasquatch (Terra · 2×2) e sua escolta silvestre. Vença para abrir a passagem ao Ato 1: Payon!'
-        : 'Confronto decisivo do Ato 0 contra o MVP da rota sorteada (Sasquatch nos Campos; Angeling ou Deviling nos Esgotos) e sua escolta temática. Vença para abrir a passagem ao Ato 1: Payon!',
+      description: isSewers
+        ? 'Confronto decisivo nos Esgotos de Prontera contra o encouraçado Besouro-Ladrão Dourado (Fogo · 2×2) e sua escolta de enxame. Vença para abrir a passagem ao Ato 1: Payon!'
+        : isWoods
+          ? 'Confronto decisivo nos Campos de Prontera contra Angeling ou Deviling (sorteado aleatoriamente) e sua escolta temática. Vença para abrir a passagem ao Ato 1: Payon!'
+          : 'Confronto decisivo do Ato 0 contra o MVP da rota sorteada (Angeling ou Deviling nos Campos; Besouro-Ladrão Dourado nos Esgotos) e sua escolta temática. Vença para abrir a passagem ao Ato 1: Payon!',
       mapSize: 12,
-      weather: isSewers ? 'darkness' : 'clear',
-      layoutId: isWoods ? 'prontera_woods' : isSewers ? 'climax_profane' : 'climax_sanctuary',
-      biome: isWoods ? 'prontera_woods' : isSewers ? 'climax_profane' : 'climax_sanctuary',
-      primaryObjective: isWoods
-        ? 'Derrotar o MVP Sasquatch nos Campos de Prontera e destravar o Ato 1 (Payon)!'
-        : 'Derrotar o MVP de Prontera e destravar o Ato 1 (Payon)!',
+      weather: isSewers ? 'cave' : 'clear',
+      layoutId: isSewers ? 'prontera_sewers' : 'climax_sanctuary',
+      biome: isSewers ? 'prontera_sewers' : 'climax_sanctuary',
+      primaryObjective: isSewers
+        ? 'Derrotar o MVP Besouro-Ladrão Dourado nos Esgotos de Prontera e destravar o Ato 1 (Payon)!'
+        : 'Derrotar o MVP dos Campos de Prontera e destravar o Ato 1 (Payon)!',
       secondaryChallengeId: 'no_deaths',
       secondaryChallengeLabel: 'Derrotar o MVP do Ato 0 sem nenhuma baixa.',
       secondaryGoldBonus: 55,
@@ -809,13 +813,13 @@ export function buildAct0CampaignNodes(
         baseBudget: 4,
         minPoolCost: 1,
         bossOutsideBudget: {
-          pickOneOf: isWoods ? ['sasquatch'] : ['angeling', 'deviling'],
+          pickOneOf: isSewers ? ['besouro_ladrao_dourado'] : ['angeling', 'deviling'],
           escortPoolByBoss: {
-            sasquatch: [
-              { subclass: 'zangao', maxCount: 2 },
-              { subclass: 'caramelo', maxCount: 2 },
-              { subclass: 'creamy', maxCount: 1 },
-              { subclass: 'selvagem', maxCount: 1 },
+            besouro_ladrao_dourado: [
+              { subclass: 'besouro_ladrao', maxCount: 2 },
+              { subclass: 'ovo_besouro_ladrao', maxCount: 2 },
+              { subclass: 'sapo_rodda', maxCount: 2 },
+              { subclass: 'sapo_thara', maxCount: 1 },
             ],
             angeling: [
               { subclass: 'poring', maxCount: 2 },
@@ -824,17 +828,17 @@ export function buildAct0CampaignNodes(
               { subclass: 'creamy', maxCount: 1 },
             ],
             deviling: [
-              { subclass: 'ovo_besouro_ladrao', maxCount: 2 },
               { subclass: 'zangao', maxCount: 2 },
-              { subclass: 'besouro_ladrao', maxCount: 2 },
-              { subclass: 'sapo_thara', maxCount: 1 },
+              { subclass: 'caramelo', maxCount: 2 },
+              { subclass: 'creamy', maxCount: 1 },
+              { subclass: 'yoyo', maxCount: 1 },
             ],
           },
         },
-        pool: isWoods
+        pool: isSewers
           ? [
-              { subclass: 'zangao', maxCount: 2 },
-              { subclass: 'caramelo', maxCount: 2 },
+              { subclass: 'besouro_ladrao', maxCount: 2 },
+              { subclass: 'ovo_besouro_ladrao', maxCount: 2 },
             ]
           : [
               { subclass: 'poring', maxCount: 2 },
@@ -847,12 +851,14 @@ export function buildAct0CampaignNodes(
     seed,
   );
 
-  const act0IsSasquatch = act0MvpCard.enemies.some((e) => e.subclass === 'sasquatch');
+  const act0IsGoldenBug = act0MvpCard.enemies.some(
+    (e) => e.subclass === 'besouro_ladrao_dourado',
+  );
   const act0IsDeviling = act0MvpCard.enemies.some((e) => e.subclass === 'deviling');
-  if (act0IsSasquatch) {
-    act0MvpCard.biome = 'prontera_woods';
-    act0MvpCard.layoutId = 'prontera_woods';
-    act0MvpCard.weather = 'clear';
+  if (act0IsGoldenBug) {
+    act0MvpCard.biome = 'prontera_sewers';
+    act0MvpCard.layoutId = 'prontera_sewers';
+    act0MvpCard.weather = 'cave';
   } else {
     act0MvpCard.biome = act0IsDeviling ? 'climax_profane' : 'climax_sanctuary';
     act0MvpCard.layoutId = act0IsDeviling ? 'climax_profane' : 'climax_sanctuary';
@@ -863,7 +869,7 @@ export function buildAct0CampaignNodes(
     route === null
       ? 'A Revelar na Bifurcação'
       : act0MvpCard.enemies.find((e) => e.isBoss)?.label.replace(/\s*\[MVP\]$/, '') ??
-        (isWoods ? 'Sasquatch' : 'Angeling / Deviling');
+        (isSewers ? 'Besouro-Ladrão Dourado' : 'Angeling / Deviling');
 
   nodes.push({
     index: idx++,
@@ -871,11 +877,11 @@ export function buildAct0CampaignNodes(
     stageCode: 'MVP Ato 0',
     title: `Clímax · Arena do MVP (${act0BossName})`,
     subtitle: 'Chefe do Ato 0 · Libera Checkpoint do Ato 1 (Payon)',
-    description: isWoods
-      ? 'Derrote o MVP exclusivo dos Campos de Prontera (Sasquatch) e sua escolta para concluir o Ato 0, reabrir o Baú Espiritual e desbloquear o Ato 1: Payon!'
+    description: isSewers
+      ? 'Derrote o MVP exclusivo dos Esgotos de Prontera (Besouro-Ladrão Dourado) e sua escolta para concluir o Ato 0, reabrir o Baú Espiritual e desbloquear o Ato 1: Payon!'
       : route === null
-        ? 'O MVP final será revelado pela bifurcação do Ato 0 (Sasquatch nos Campos de Prontera; Angeling ou Deviling nos Esgotos). Vença para desbloquear o Ato 1: Payon!'
-        : 'Derrote o MVP de Prontera (Angeling ou Deviling) e sua escolta para concluir o Ato 0, reabrir o Baú Espiritual e desbloquear o Ato 1: Payon!',
+        ? 'O MVP final será revelado pela bifurcação do Ato 0 (Angeling ou Deviling nos Campos de Prontera; Besouro-Ladrão Dourado nos Esgotos). Vença para desbloquear o Ato 1: Payon!'
+        : 'Derrote o MVP dos Campos de Prontera (Angeling ou Deviling) e sua escolta para concluir o Ato 0, reabrir o Baú Espiritual e desbloquear o Ato 1: Payon!',
     kind: 'boss',
     completed: false,
     arenaCard: act0MvpCard,
@@ -915,7 +921,7 @@ export function buildAct0SideContracts(
       districtId: isSewers ? 'wind_forest' : 'cavern_depths',
       indexInDistrict: 10,
       name: 'Contrato 0.1 — Extração de Minério Bruto',
-      subtitle: 'H_esp 3 · B_base 8 + Ondas Budget 3–4 a cada 2 rodadas após o 1º pacote',
+      subtitle: 'H_esp 3 · B_base 5 + 1 Reforço leve (Budget 1–2) a cada 2 rodadas após o 1º pacote',
       description:
         'Colete até 4 pacotes de minério bruto (2 espaços na mochila cada; carregar aplica Diminuir Agilidade: -1 AGI e -1 Esquiva) e acione o recuo na Zona Segura.',
       mapSize: 12,
@@ -933,17 +939,17 @@ export function buildAct0SideContracts(
         stageKey: 'act0_contract_01_extraction',
         actId: 0,
         expectedHeroes: 3,
-        baseBudget: 8,
-        minPoolCost: 2,
-        mustGroups: [{ pickOneOf: ['metaling', 'besouro_ladrao'] }],
+        baseBudget: 5,
+        minPoolCost: 1,
+        mustGroups: [{ pickOneOf: ['besouro_ladrao'] }],
         pool: [
+          { subclass: 'poring', maxCount: 2 },
+          { subclass: 'lunatico', maxCount: 2 },
+          { subclass: 'fabre', maxCount: 2 },
           { subclass: 'zangao', maxCount: 2 },
-          { subclass: 'caramelo', maxCount: 2 },
-          { subclass: 'poeira', maxCount: 2 },
-          { subclass: 'sapo_rodda', maxCount: 2 },
-          { subclass: 'besouro_ladrao', maxCount: 3 },
-          { subclass: 'metaling', maxCount: 2 },
-          { subclass: 'stapo', maxCount: 1 },
+          { subclass: 'sapo_rodda', maxCount: 1 },
+          { subclass: 'poeira', maxCount: 1 },
+          { subclass: 'besouro_ladrao', maxCount: 2 },
         ],
         ruleIds: ['contract_01_extraction'],
         roomSeedOffset: 101,
@@ -1017,9 +1023,9 @@ export function buildAct0SideContracts(
       code: '0.1',
       kind: 'extraction',
       title: 'Extração: Minério Bruto de Prontera',
-      subtitle: '4 pacotes (2 slots + -1 AGI / -1 ESQ) · Ondas Budget 3–4 após 1º pacote',
+      subtitle: '4 pacotes (2 slots + -1 AGI / -1 ESQ) · 1 reforço leve a cada 2 rodadas após 1º pacote',
       description:
-        'Colete até 4 pacotes de minério bruto (2 espaços na mochila cada, aplicando -1 AGI e -1 Esquiva enquanto carregado) e acione o recuo pela Zona Segura. Metaling ou Besouro-Ladrão tentam saquear os pacotes.',
+        'Colete até 4 pacotes de minério bruto (2 espaços na mochila cada, aplicando -1 AGI e -1 Esquiva enquanto carregado) e acione o recuo pela Zona Segura. Besouros-Ladrão e criaturas locais tentam interceptar o carregamento.',
       rewardSummary: 'Fragmentos de Forja (refinos +1 garantidos) + Ouro por pacote',
       unlockedAtNode: bifurcationNodeIdx,
       unlockStageLabel: 'Bifurcação do Ato 0',

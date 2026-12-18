@@ -8141,6 +8141,81 @@ function buildStage1BestiaryModel(
     return true;
   }
 
+  // Besouro-Ladrão Dourado (MVP dos Esgotos · 2×2 · Fogo)
+  if (monsterSubclass === 'besouro_ladrao_dourado') {
+    const group = new THREE.Group();
+    const goldShellMat = new THREE.MeshStandardMaterial({
+      color: 0xd99b26,
+      roughness: 0.28,
+      metalness: 0.65,
+      emissive: 0x452204,
+      emissiveIntensity: 0.22,
+    });
+    const darkBronzeMat = new THREE.MeshStandardMaterial({
+      color: 0x6b4212,
+      roughness: 0.45,
+      metalness: 0.48,
+    });
+    const mandibleMat = new THREE.MeshStandardMaterial({
+      color: 0xfde047,
+      roughness: 0.25,
+      metalness: 0.72,
+    });
+    const emberEyeMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xf97316,
+      emissiveIntensity: 0.9,
+      roughness: 0.2,
+    });
+
+    // Armored golden carapace dome
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), goldShellMat);
+    body.scale.set(1.15, 0.72, 1.48);
+    body.position.set(0, 0.38, -0.04);
+    body.castShadow = true;
+    group.add(body);
+
+    // Dorsal golden crest ridges
+    for (let i = 0; i < 4; i++) {
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.12), mandibleMat);
+      ridge.position.set(0, 0.66 - i * 0.025, 0.24 - i * 0.18);
+      group.add(ridge);
+    }
+
+    // Pronounced head plate + glowing ember eyes + twin curved mandibles + antennae
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), darkBronzeMat);
+    head.scale.set(1.1, 0.78, 1.0);
+    head.position.set(0, 0.34, 0.56);
+    group.add(head);
+
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), emberEyeMat);
+      eye.position.set(side * 0.14, 0.39, 0.68);
+      group.add(eye);
+
+      const mandible = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.28, 6), mandibleMat);
+      mandible.rotation.set(Math.PI * 0.46, 0, side * -0.35);
+      mandible.position.set(side * 0.15, 0.27, 0.78);
+      group.add(mandible);
+
+      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.46, 6), darkBronzeMat);
+      antenna.rotation.set(Math.PI * 0.36, 0, side * 0.32);
+      antenna.position.set(side * 0.2, 0.46, 0.8);
+      group.add(antenna);
+
+      // 3 robust segmented legs per side
+      for (const lz of [-0.28, 0.02, 0.3]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.026, 0.44, 6), darkBronzeMat);
+        leg.rotation.z = side * 0.68;
+        leg.position.set(side * 0.48, 0.22, lz);
+        group.add(leg);
+      }
+    }
+
+    addShadowMesh(group);
+    return true;
+  }
+
   return false;
 }
 

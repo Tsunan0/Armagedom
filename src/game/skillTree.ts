@@ -369,7 +369,7 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       cooldown: 3,
       cooldownByLevel: [3, 4, 5],
       requiresWeaponCategories: ['longbow_2h', 'crossbow_1h'],
-      summary: 'Dispara 2 flechas rápidas no mesmo alvo, testando esquiva 2 vezes (Rec 3–5t).',
+      summary: 'Dispara 2 flechas rápidas no mesmo alvo (não combina com Ataque Básico no mesmo turno · Rec 3–5t).',
       levelEffects: [
         'Nv 1: 2 tiros causando 60% do dano básico cada (Rec 3t).',
         'Nv 2: 2 tiros causando 75% do dano básico cada (Rec 4t).',
@@ -475,11 +475,11 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       kind: 'passive',
       maxLevel: 3,
       tier: 1,
-      summary: 'Regenera pontos de vida automaticamente no início de cada rodada.',
+      summary: 'Regenera uma porcentagem do PV máximo automaticamente no início de cada turno.',
       levelEffects: [
-        'Nv 1: Regenera +2 PV no início de cada turno.',
-        'Nv 2: Regenera +6 PV no início de cada turno.',
-        'Nv 3: Regenera +12 PV no início de cada turno.',
+        'Nv 1: Regenera 2% do PV máximo no início de cada turno.',
+        'Nv 2: Regenera 4% do PV máximo no início de cada turno.',
+        'Nv 3: Regenera 6% do PV máximo no início de cada turno.',
       ],
     },
     {
@@ -860,7 +860,7 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       cooldown: 2,
       cooldownByLevel: [2, 3, 4],
       requiresElementChoice: ['Fogo', 'Água', 'Vento'],
-      summary: 'Alcance 5 (Rec 2–4t): conjura lanças de Fogo, Gelo (Água) ou Raios (Vento) à sua escolha.',
+      summary: 'Alcance 7 (Rec 2–4t): conjura lanças de Fogo, Gelo (Água) ou Raios (Vento) à sua escolha.',
       levelEffects: [
         'Nv 1: Dano mágico base 8 + INT×2,5 no elemento escolhido (Rec 2t).',
         'Nv 2: Dano mágico base 12 + INT×2,5 no elemento escolhido (Rec 3t).',
@@ -878,11 +878,11 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       pmCost: 3,
       cooldown: 3,
       cooldownByLevel: [3, 4, 5],
-      summary: 'Alcance 3: tenta petrificar o inimigo por 2–4 turnos (Rec 3–5t · chance 40–60% + INT×3%).',
+      summary: 'Alcance 5: tenta petrificar o inimigo por 2–4 turnos (Rec 3–5t · chance +20% reforçada).',
       levelEffects: [
-        'Nv 1: Chance 40% + INT×3% de Petrificar por 2t (Rec 3t).',
-        'Nv 2: Chance 50% + INT×3% de Petrificar por 3t (Rec 4t).',
-        'Nv 3: Chance 60% + INT×3% de Petrificar por 4t (Rec 5t).',
+        'Nv 1: Chance 60% + INT×3% de Petrificar por 2t (Rec 3t).',
+        'Nv 2: Chance 70% + INT×3% de Petrificar por 3t (Rec 4t).',
+        'Nv 3: Chance 80% + INT×3% de Petrificar por 4t (Rec 5t).',
       ],
     },
     {
@@ -915,7 +915,7 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       pmCost: 3,
       cooldown: 2,
       cooldownByLevel: [2, 3, 4],
-      summary: 'Alcance 5 (Rec 2–4t): explosão arcana 3×3 de Fogo que incendeia múltiplos alvos (Combustão 3–4t em Nv 2–3).',
+      summary: 'Alcance 7 (Rec 2–4t): explosão arcana 3×3 de Fogo que incendeia múltiplos alvos (Combustão 3–4t em Nv 2–3).',
       levelEffects: [
         'Nv 1: Área 3×3 com dano mágico de Fogo (9 + INT×2,25 · Rec 2t).',
         'Nv 2: Área 3×3 com dano mágico de Fogo (14 + INT×2,5) + Combustão 3t (Rec 3t).',
@@ -934,11 +934,11 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       pmCost: 3,
       cooldown: 2,
       cooldownByLevel: [2, 3, 4],
-      summary: 'Alcance 4 (Rec 2–4t): magia de Água/Gelo com 50% de chance de Congelar ou 50% de deixar Lento (2–4t).',
+      summary: 'Alcance 6 (Rec 2–4t): magia de Água/Gelo com chance ampliada de Congelar ou deixar Lento (2–4t).',
       levelEffects: [
-        'Nv 1: Dano mágico de Água (8 + INT×2,25) · 50% Congelar / 50% Lento 2t (Rec 2t).',
-        'Nv 2: Dano mágico de Água (12 + INT×2,5) · 50% Congelar / 50% Lento 3t (Rec 3t).',
-        'Nv 3: Dano mágico de Água (16 + INT×3) · 50% Congelar / 50% Lento 4t (Rec 4t).',
+        'Nv 1: Dano mágico de Água (8 + INT×2,25) · Congelar / Lento 2t (Rec 2t).',
+        'Nv 2: Dano mágico de Água (12 + INT×2,5) · Congelar / Lento 3t (Rec 3t).',
+        'Nv 3: Dano mágico de Água (16 + INT×3) · Congelar / Lento 4t (Rec 4t).',
       ],
     },
     {
@@ -1055,9 +1055,9 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       paCost: 2,
       pmCost: 0,
       cooldown: 2,
-      summary: 'Máx Nv 1 (Rec 2t): Ataque básico adjacente; se acertar, aplica um 2º golpe imediato garantido sem teste de esquiva.',
+      summary: 'Máx Nv 1 (Rec 2t): Ataque básico adjacente; se acertar, aplica um 2º golpe imediato garantido sem teste de esquiva. Não combina com Ataque Básico no mesmo turno.',
       levelEffects: [
-        'Nv 1 (Máx): Acertar o golpe ativa 2º ataque básico automático garantido (Rec 2t).',
+        'Nv 1 (Máx): Acertar o golpe ativa 2º ataque básico automático garantido (Rec 2t; não combina com Ataque Básico no mesmo turno).',
       ],
     },
     {
@@ -1092,13 +1092,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 2,
       pmCost: 3,
-      cooldown: 2,
-      cooldownByLevel: [2, 3, 4],
-      summary: 'Alcance 4 (Rec 2–4t): restaura PV de aliado (ou causa dano mágico Sagrado em Mortos-Vivos/Sombrios).',
+      cooldown: 1,
+      cooldownByLevel: [1, 1, 1],
+      summary: 'Alcance 6 (Rec 1t): restaura PV de aliado (ou causa dano mágico Sagrado em Mortos-Vivos/Sombrios).',
       levelEffects: [
-        'Nv 1: Cura 15 + INT×2 PV ou dano Sagrado em Mortos-Vivos (Rec 2t).',
-        'Nv 2: Cura 30 + INT×2 PV ou dano Sagrado em Mortos-Vivos (Rec 3t).',
-        'Nv 3: Cura 45 + INT×3 PV ou dano Sagrado em Mortos-Vivos (Rec 4t).',
+        'Nv 1: Cura 15 + INT×2 PV ou dano Sagrado em Mortos-Vivos (Rec 1t).',
+        'Nv 2: Cura 30 + INT×2 PV ou dano Sagrado em Mortos-Vivos (Rec 1t).',
+        'Nv 3: Cura 45 + INT×3 PV ou dano Sagrado em Mortos-Vivos (Rec 1t).',
       ],
     },
     {
@@ -1112,7 +1112,7 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       pmCost: 2,
       cooldown: 2,
       cooldownByLevel: [2, 3, 4],
-      summary: 'Alcance 4 (Rec 2–4t): dispara um raio concentrado de dano mágico Sagrado.',
+      summary: 'Alcance 6 (Rec 2–4t): dispara um raio concentrado de dano mágico Sagrado.',
       levelEffects: [
         'Nv 1: Dano mágico Sagrado (8 + INT×2,25 · Rec 2t).',
         'Nv 2: Dano mágico Sagrado (12 + INT×2,5 · Rec 3t).',
@@ -1128,13 +1128,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 1,
       pmCost: 2,
-      cooldown: 2,
-      cooldownByLevel: [2, 3, 4],
-      summary: 'Purifica efeitos negativos (Cegueira, Veneno, Lento, Sangramento, Queimadura) em aliado adjacente ou em si (Rec 2–4t).',
+      cooldown: 1,
+      cooldownByLevel: [1, 1, 1],
+      summary: 'Alcance 3 (Rec 1t): purifica efeitos negativos (Cegueira, Veneno, Lento, Sangramento, Queimadura) em aliado ou em si.',
       levelEffects: [
-        'Nv 1: Purifica 1 status negativo em si ou aliado adjacente (Rec 2t).',
-        'Nv 2: Purifica até 2 status negativos em si ou aliado adjacente (Rec 3t).',
-        'Nv 3: Purifica até 3 status negativos e restaura 12 PV (Rec 4t).',
+        'Nv 1: Purifica 1 status negativo em si ou aliado até 3 caselas (Rec 1t).',
+        'Nv 2: Purifica até 2 status negativos em si ou aliado até 3 caselas (Rec 1t).',
+        'Nv 3: Purifica até 3 status negativos e restaura 12 PV (Rec 1t).',
       ],
     },
     {
@@ -1146,13 +1146,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       tier: 1,
       paCost: 1,
       pmCost: 1,
-      cooldown: 2,
-      cooldownByLevel: [2, 3, 4],
-      summary: 'Revela inimigos ocultos em área 3×3 centrada no Noviço (Rec 2–4t).',
+      cooldown: 1,
+      cooldownByLevel: [1, 1, 1],
+      summary: 'Revela inimigos ocultos em área 3×3 centrada no Noviço (Rec 1t).',
       levelEffects: [
-        'Nv 1: Revela inimigos ocultos em área 3×3 ao redor (Rec 2t).',
-        'Nv 2: Revela ocultos (3×3) e causa 8 dano Sagrado aos revelados (Rec 3t).',
-        'Nv 3: Revela ocultos (3×3) e causa 14 dano Sagrado aos revelados (Rec 4t).',
+        'Nv 1: Revela inimigos ocultos em área 3×3 ao redor (Rec 1t).',
+        'Nv 2: Revela ocultos (3×3) e causa 8 dano Sagrado aos revelados (Rec 1t).',
+        'Nv 3: Revela ocultos (3×3) e causa 14 dano Sagrado aos revelados (Rec 1t).',
       ],
     },
     {
@@ -1165,13 +1165,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       prerequisite: { skillId: 'acolyte_heal', level: 1 },
       paCost: 1,
       pmCost: 2,
-      cooldown: 4,
-      cooldownByLevel: [4, 5, 6],
-      summary: 'Alcance 4: concede FOR/DEX/INT a um aliado por 3–5t (Rec 4–6t) ou enfraquece Mortos-Vivos/Sombrios (-DC/-RD).',
+      cooldown: 1,
+      cooldownByLevel: [1, 1, 1],
+      summary: 'Alcance 6 (Rec 1t): concede FOR/DEX/INT a um aliado por 3–5t ou enfraquece Mortos-Vivos/Sombrios (-DC/-RD).',
       levelEffects: [
-        'Nv 1: Aliado +1 FOR/DEX/INT (3t) · Morto-Vivo/Sombrio -2 DC e -2 RD (3t · Rec 4t).',
-        'Nv 2: Aliado +2 FOR/DEX/INT (4t) · Morto-Vivo/Sombrio -3 DC e -4 RD (4t · Rec 5t).',
-        'Nv 3: Aliado +3 FOR/DEX/INT (5t) · Morto-Vivo/Sombrio -4 DC e -6 RD (5t · Rec 6t).',
+        'Nv 1: Aliado +1 FOR/DEX/INT (3t) · Morto-Vivo/Sombrio -2 DC e -2 RD (3t · Rec 1t).',
+        'Nv 2: Aliado +2 FOR/DEX/INT (4t) · Morto-Vivo/Sombrio -3 DC e -4 RD (4t · Rec 1t).',
+        'Nv 3: Aliado +3 FOR/DEX/INT (5t) · Morto-Vivo/Sombrio -4 DC e -6 RD (5t · Rec 1t).',
       ],
     },
     {
@@ -1184,13 +1184,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       prerequisite: { skillId: 'acolyte_heal', level: 1 },
       paCost: 1,
       pmCost: 2,
-      cooldown: 4,
-      cooldownByLevel: [4, 5, 6],
-      summary: 'Alcance 4: concede Movimento e Esquiva extras por 3–5t (Rec 4–6t) e cura o status Lento.',
+      cooldown: 1,
+      cooldownByLevel: [1, 1, 1],
+      summary: 'Alcance 6 (Rec 1t): concede Movimento e Esquiva extras por 3–5t e cura o status Lento.',
       levelEffects: [
-        'Nv 1: +1 Movimento e +1 ESQ por 3t (Rec 4t · cura Lento).',
-        'Nv 2: +2 Movimento e +2 ESQ por 4t (Rec 5t · cura Lento).',
-        'Nv 3: +3 Movimento e +3 ESQ por 5t (Rec 6t · cura Lento).',
+        'Nv 1: +1 Movimento e +1 ESQ por 3t (Rec 1t · cura Lento).',
+        'Nv 2: +2 Movimento e +2 ESQ por 4t (Rec 1t · cura Lento).',
+        'Nv 3: +3 Movimento e +3 ESQ por 5t (Rec 1t · cura Lento).',
       ],
     },
     {
@@ -1205,11 +1205,11 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       pmCost: 2,
       cooldown: 4,
       cooldownByLevel: [4, 5, 6],
-      summary: 'Alcance 4–6: aplica Lento (-1 Movimento e -3 ESQ) em um inimigo por 3–5 turnos (Rec 4–6t).',
+      summary: 'Alcance 6–8: aplica Lento (-1 Movimento e -3 ESQ) em um inimigo por 3–5 turnos (Rec 4–6t).',
       levelEffects: [
-        'Nv 1: Aplica Lento (-1 Movimento e -3 ESQ) por 3t (Rec 4t · Alcance 4 · 2 PM).',
-        'Nv 2: Aplica Lento (-1 Movimento e -3 ESQ) por 4t (Rec 5t · Alcance 5 · 3 PM).',
-        'Nv 3: Aplica Lento (-1 Movimento e -3 ESQ) por 5t (Rec 6t · Alcance 6 · 4 PM).',
+        'Nv 1: Aplica Lento (-1 Movimento e -3 ESQ) por 3t (Rec 4t · Alcance 6 · 2 PM).',
+        'Nv 2: Aplica Lento (-1 Movimento e -3 ESQ) por 4t (Rec 5t · Alcance 7 · 2 PM).',
+        'Nv 3: Aplica Lento (-1 Movimento e -3 ESQ) por 5t (Rec 6t · Alcance 8 · 2 PM).',
       ],
     },
     {
@@ -1222,13 +1222,13 @@ export const SKILL_TREES: Record<ProfessionId, SkillTreeNode[]> = {
       prerequisite: { skillId: 'acolyte_blessing', level: 1 },
       paCost: 2,
       pmCost: 3,
-      cooldown: 3,
-      cooldownByLevel: [3, 4, 5],
-      summary: 'Posiciona barreira de luz por 2–4t (Rec 3–5t) que bloqueia 100% dos ataques à distância que passarem por ela.',
+      cooldown: 1,
+      cooldownByLevel: [1, 1, 1],
+      summary: 'Alcance 6 (Rec 1t): posiciona barreira de luz por 2–4t que bloqueia 100% dos ataques à distância.',
       levelEffects: [
-        'Nv 1: Barreira luminosa na casela escolhida por 2 turnos (Rec 3t · bloqueia 100% Ranged).',
-        'Nv 2: Barreira luminosa na casela escolhida por 3 turnos (Rec 4t · bloqueia 100% Ranged).',
-        'Nv 3: Barreira luminosa em cruz (alvo + adjacentes livres) por 4 turnos (Rec 5t).',
+        'Nv 1: Barreira luminosa na casela escolhida por 2 turnos (Rec 1t · bloqueia 100% Ranged).',
+        'Nv 2: Barreira luminosa na casela escolhida por 3 turnos (Rec 1t · bloqueia 100% Ranged).',
+        'Nv 3: Barreira luminosa em cruz (alvo + adjacentes livres) por 4 turnos (Rec 1t).',
       ],
     },
   ],
@@ -1676,10 +1676,11 @@ export function buildActiveSkillDefinitionsForHero(
         range: 6,
         cooldown: cd,
         multiHitCount: 2,
+        exclusiveWithBasicAttack: true,
         damageMultiplier: mult,
         requiresWeaponCategories: ['longbow_2h', 'crossbow_1h'],
-        description: `2 PA · 2 PM (Rec ${cd}t): Dispara 2 flechas (${Math.round(mult * 100)}% do dano básico cada).`,
-        synergyHint: 'Aplica flechas elementais e testa esquiva duas vezes.',
+        description: `2 PA · 2 PM (Rec ${cd}t): Dispara 2 flechas (${Math.round(mult * 100)}% do dano básico cada). Não pode combinar com Ataque Básico no mesmo turno.`,
+        synergyHint: 'Aplica flechas elementais e dispara 2 flechas distintas testando esquiva duas vezes.',
       });
     }
     const chargeArrow = lvlOf('archer_charge_arrow');
@@ -2139,14 +2140,14 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'enemy_or_barrel',
         damageKind: 'magic',
         element: 'Fogo',
-        range: 5,
+        range: 7,
         cooldown: cd,
         bonusFlatDamage: base,
         powerStatOverride: 'INT',
         powerStatMultiplier: intMult,
         ignoresHalfCover: true,
         requiresElementChoice: ['Fogo', 'Água', 'Vento'],
-        description: `2 PA · 2 PM (Rec ${cd}t · Alc 5): Escolhe Fogo, Gelo (Água) ou Raios (Vento) · Dano ${base} + INT×${intMult}.`,
+        description: `2 PA · 2 PM (Rec ${cd}t · Alc 7): Escolhe Fogo, Gelo (Água) ou Raios (Vento) · Dano ${base} + INT×${intMult}.`,
         synergyHint: 'Cajado 2M reduz o custo em -1 PM; explore fraquezas elementais.',
       });
     }
@@ -2166,7 +2167,7 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'area_3x3',
         damageKind: 'magic',
         element: 'Fogo',
-        range: 5,
+        range: 7,
         cooldown: cd,
         bonusFlatDamage: base,
         powerStatOverride: 'INT',
@@ -2175,7 +2176,7 @@ export function buildActiveSkillDefinitionsForHero(
         appliesStatus: fireball >= 2 ? 'burning' : undefined,
         statusTurns: burnTurns,
         statusDamage: fireball >= 2 ? 6 : undefined,
-        description: `2 PA · 3 PM (Rec ${cd}t · Alc 5): Explosão 3×3 de Fogo (${base} + INT×${intMult})${burnTurns ? ` + Combustão ${burnTurns}t` : ''}.`,
+        description: `2 PA · 3 PM (Rec ${cd}t · Alc 7): Explosão 3×3 de Fogo (${base} + INT×${intMult})${burnTurns ? ` + Combustão ${burnTurns}t` : ''}.`,
         synergyHint: 'Devasta agrupamentos inimigos e detona barris.',
       });
     }
@@ -2195,7 +2196,7 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'enemy_or_barrel',
         damageKind: 'magic',
         element: 'Água',
-        range: 4,
+        range: 6,
         cooldown: cd,
         bonusFlatDamage: base,
         powerStatOverride: 'INT',
@@ -2203,7 +2204,7 @@ export function buildActiveSkillDefinitionsForHero(
         freezeOrSlowSplit: true,
         statusTurns: ccTurns,
         ignoresHalfCover: true,
-        description: `2 PA · 3 PM (Rec ${cd}t · Alc 4): Dano de Água (${base} + INT×${intMult}) · 50% Congelar / 50% Lento ${ccTurns}t.`,
+        description: `2 PA · 3 PM (Rec ${cd}t · Alc 6): Dano de Água (${base} + INT×${intMult}) · Congelar / Lento ${ccTurns}t.`,
         synergyHint: 'Ótimo controle tático contra monstros de Fogo.',
       });
     }
@@ -2230,7 +2231,7 @@ export function buildActiveSkillDefinitionsForHero(
     }
     const petrify = lvlOf('mage_stone_curse');
     if (petrify > 0) {
-      const basePct = [40, 50, 60][petrify - 1];
+      const basePct = [60, 70, 80][petrify - 1];
       const turns = [2, 3, 4][petrify - 1];
       const cd = turns + 1;
       out.push({
@@ -2241,11 +2242,11 @@ export function buildActiveSkillDefinitionsForHero(
         paCost: 1,
         pmCost: 3,
         targetType: 'enemy',
-        range: 3,
+        range: 5,
         cooldown: cd,
         petrifyBaseChancePct: basePct,
         statusTurns: turns,
-        description: `1 PA · 3 PM (Rec ${cd}t · Alc 3): ${basePct}% + INT×3% de chance de Petrificar por ${turns}t.`,
+        description: `1 PA · 3 PM (Rec ${cd}t · Alc 5): ${basePct}% + INT×3% de chance de Petrificar por ${turns}t.`,
         synergyHint: 'Imobiliza ameaças perigosas por vários turnos.',
       });
     }
@@ -2354,9 +2355,10 @@ export function buildActiveSkillDefinitionsForHero(
         damageKind: 'physical',
         range: 1,
         cooldown: 2,
+        exclusiveWithBasicAttack: true,
         guaranteedFollowupHit: true,
-        description: `2 PA · 0 PM (Rec 2t): Ataque básico adjacente; se acertar, desfere 2º golpe garantido sem esquiva!`,
-        synergyHint: 'Excelente contra alvos ágeis se o primeiro golpe conectar.',
+        description: `2 PA · 0 PM (Rec 2t): Ataque básico adjacente; se acertar, desfere 2º golpe garantido sem esquiva! Não pode combinar com Ataque Básico no mesmo turno.`,
+        synergyHint: 'Excelente contra alvos ágeis se o primeiro golpe conectar (substitui o Ataque Básico do turno).',
       });
     }
   }
@@ -2366,7 +2368,7 @@ export function buildActiveSkillDefinitionsForHero(
     if (heal > 0) {
       const base = [15, 30, 45][heal - 1];
       const intScale = [2, 2, 3][heal - 1];
-      const cd = 1 + heal;
+      const cd = 1;
       out.push({
         id: 'acolyte_heal',
         name: 'Curar',
@@ -2377,12 +2379,12 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'enemy_or_ally',
         damageKind: 'magic',
         element: 'Sagrado',
-        range: 4,
+        range: 6,
         cooldown: cd,
         healBase: base,
         healIntScale: intScale,
         healCanDamageUndeadOrShadow: true,
-        description: `2 PA · 3 PM (Rec ${cd}t · Alc 4): Restaura ${base} + INT×${intScale} PV em aliado ou causa dano Sagrado em Mortos-Vivos/Sombrios.`,
+        description: `2 PA · 3 PM (Rec 1t · Alc 6): Restaura ${base} + INT×${intScale} PV em aliado ou causa dano Sagrado em Mortos-Vivos/Sombrios.`,
         synergyHint: 'Cajado/Bastão 2M amplia a cura em +15% e +1 de alcance.',
       });
     }
@@ -2391,7 +2393,7 @@ export function buildActiveSkillDefinitionsForHero(
       const dcPen = [2, 3, 4][blessing - 1];
       const rdPen = [2, 4, 6][blessing - 1];
       const turns = [3, 4, 5][blessing - 1];
-      const cd = turns + 1;
+      const cd = 1;
       out.push({
         id: 'acolyte_blessing',
         name: 'Bênção',
@@ -2400,20 +2402,20 @@ export function buildActiveSkillDefinitionsForHero(
         paCost: 1,
         pmCost: 2,
         targetType: 'enemy_or_ally',
-        range: 4,
+        range: 6,
         cooldown: cd,
         blessingStatBonus: blessing,
         blessingUndeadDcPenalty: dcPen,
         blessingUndeadRdPenalty: rdPen,
         statusTurns: turns,
-        description: `1 PA · 2 PM (Rec ${cd}t · Alc 4): Aliado +${blessing} FOR/DEX/INT (${turns}t); Morto-Vivo/Sombrio -${dcPen} DC e -${rdPen} RD (${turns}t).`,
+        description: `1 PA · 2 PM (Rec 1t · Alc 6): Aliado +${blessing} FOR/DEX/INT (${turns}t); Morto-Vivo/Sombrio -${dcPen} DC e -${rdPen} RD (${turns}t).`,
         synergyHint: 'Buff versátil prolongado ou debuff potente contra esqueletos e espectros.',
       });
     }
     const incAgi = lvlOf('acolyte_increase_agi');
     if (incAgi > 0) {
       const turns = [3, 4, 5][incAgi - 1];
-      const cd = turns + 1;
+      const cd = 1;
       out.push({
         id: 'acolyte_increase_agi',
         name: 'Aumentar Agilidade',
@@ -2422,17 +2424,17 @@ export function buildActiveSkillDefinitionsForHero(
         paCost: 1,
         pmCost: 2,
         targetType: 'self_or_ally',
-        range: 4,
+        range: 6,
         cooldown: cd,
         agiUpBonus: incAgi,
         statusTurns: turns,
-        description: `1 PA · 2 PM (Rec ${cd}t · Alc 4): +${incAgi} Movimento e +${incAgi} ESQ por ${turns}t; cura Lento.`,
+        description: `1 PA · 2 PM (Rec 1t · Alc 6): +${incAgi} Movimento e +${incAgi} ESQ por ${turns}t; cura Lento.`,
         synergyHint: 'Acelera tanques ou melhora ainda mais a esquiva de Gatunos/Taekwons.',
       });
     }
     const decAgi = lvlOf('acolyte_decrease_agi');
     if (decAgi > 0) {
-      const range = [4, 5, 6][decAgi - 1];
+      const range = [6, 7, 8][decAgi - 1];
       const pmCost = 2;
       const turns = [3, 4, 5][decAgi - 1];
       const cd = turns + 1;
@@ -2455,7 +2457,7 @@ export function buildActiveSkillDefinitionsForHero(
     const pneuma = lvlOf('acolyte_pneuma');
     if (pneuma > 0) {
       const turns = [2, 3, 4][pneuma - 1];
-      const cd = turns + 1;
+      const cd = 1;
       out.push({
         id: 'acolyte_pneuma',
         name: 'Escudo Sagrado',
@@ -2464,10 +2466,10 @@ export function buildActiveSkillDefinitionsForHero(
         paCost: 2,
         pmCost: 3,
         targetType: 'tile_barrier',
-        range: 4,
+        range: 6,
         cooldown: cd,
         placesSacredBarrierTurns: turns,
-        description: `2 PA · 3 PM (Rec ${cd}t · Alc 4): Barreira luminosa por ${turns}t bloqueando 100% dos ataques à distância${pneuma === 3 ? ' (em cruz)' : ''}.`,
+        description: `2 PA · 3 PM (Rec 1t · Alc 6): Barreira luminosa por ${turns}t bloqueando 100% dos ataques à distância${pneuma === 3 ? ' (em cruz)' : ''}.`,
         synergyHint: 'Anula arqueiros e atiradores inimigos por múltiplos turnos.',
       });
     }
@@ -2486,19 +2488,19 @@ export function buildActiveSkillDefinitionsForHero(
         targetType: 'enemy_or_barrel',
         damageKind: 'magic',
         element: 'Sagrado',
-        range: 4,
+        range: 6,
         cooldown: cd,
         bonusFlatDamage: base,
         powerStatOverride: 'INT',
         powerStatMultiplier: intMult,
         ignoresHalfCover: true,
-        description: `2 PA · 2 PM (Rec ${cd}t · Alc 4): Dano mágico Sagrado (${base} + INT×${intMult}).`,
+        description: `2 PA · 2 PM (Rec ${cd}t · Alc 6): Dano mágico Sagrado (${base} + INT×${intMult}).`,
         synergyHint: 'Eficaz contra qualquer alvo e devastador em Sombrios.',
       });
     }
     const cure = lvlOf('acolyte_cure');
     if (cure > 0) {
-      const cd = 1 + cure;
+      const cd = 1;
       out.push({
         id: 'acolyte_cure',
         name: 'Medicar',
@@ -2507,18 +2509,18 @@ export function buildActiveSkillDefinitionsForHero(
         paCost: 1,
         pmCost: 2,
         targetType: 'self_or_ally',
-        range: 1,
+        range: 3,
         cooldown: cd,
         cleanseNegativeCount: cure,
         healBase: cure === 3 ? 12 : 0,
-        description: `1 PA · 2 PM (Rec ${cd}t · Alc 1): Purifica ${cure} status negativo(s) em si ou aliado adjacente${cure === 3 ? ' (+12 PV)' : ''}.`,
-        synergyHint: 'Limpa cegueira, veneno e lentidão de aliados adjacentes.',
+        description: `1 PA · 2 PM (Rec 1t · Alc 3): Purifica ${cure} status negativo(s) em si ou aliado até 3 caselas${cure === 3 ? ' (+12 PV)' : ''}.`,
+        synergyHint: 'Limpa cegueira, veneno e lentidão de aliados próximos.',
       });
     }
     const ruwach = lvlOf('acolyte_ruwach');
     if (ruwach > 0) {
       const dmg = [0, 8, 14][ruwach - 1];
-      const cd = 1 + ruwach;
+      const cd = 1;
       out.push({
         id: 'acolyte_ruwach',
         name: 'Revelação',
@@ -2532,7 +2534,7 @@ export function buildActiveSkillDefinitionsForHero(
         revealsHiddenRadius: 1,
         revealDamage: dmg,
         element: 'Sagrado',
-        description: `1 PA · 1 PM (Rec ${cd}t): Revela inimigos ocultos em área 3×3 ao redor${dmg > 0 ? ` (+${dmg} dano Sagrado)` : ''}.`,
+        description: `1 PA · 1 PM (Rec 1t): Revela inimigos ocultos em área 3×3 ao redor${dmg > 0 ? ` (+${dmg} dano Sagrado)` : ''}.`,
         synergyHint: 'Expõe inimigos escondidos ao redor do Noviço.',
       });
     }

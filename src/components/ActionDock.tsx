@@ -240,6 +240,9 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     if (sk.isBasicAttack && activeUnit.usedBasicAttackThisTurn) {
       return { ok: false, reason: 'Limite: 1 Ataque Básico por turno (use habilidades ou magias)' };
     }
+    if (sk.exclusiveWithBasicAttack && activeUnit.usedBasicAttackThisTurn) {
+      return { ok: false, reason: 'Não pode combinar com Ataque Básico no mesmo turno' };
+    }
 
     // Weapon category requirement
     if (sk.requiresWeaponCategories && !activeUnit.isMonster) {

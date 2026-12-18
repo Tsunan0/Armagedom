@@ -593,6 +593,80 @@ function canEnemyActOrMoveNextTurn(
 }
 
 /**
+ * Returns true if an enemy monster is currently passive / NOT in active combat:
+ * - Static incubators (Pupa, Ovo de Besouro-Ladrão) — cannot move or attack
+ * - Unalerted territorial/passive monsters (`aiProfile === 'territorial' && !territorialEngaged`)
+ *   outside Extraction mode that haven't been aggroed or entered melee
+ * - Immobile sentinels (`speed <= 0`, e.g. Mandrágora) when no living ally is within their attack range
+ *
+ * Bosses and active Sabotage mission targets (in sabotage mode) are never considered passive.
+ */
+function isPassiveUnengagedEnemy(
+  state: GameState,
+  enemy: CombatUnit,
+  allies: CombatUnit[],
+  inRunMode: boolean,
+): boolean {
+  if (!enemy.isMonster) return false;
+  if (enemy.isBoss && !(enemy.aiProfile === 'territorial' && !enemy.territorialEngaged)) {
+    return false;
+  }
+  if (state.contractRuntime?.kind === 'sabotage' && enemy.isSabotageTarget) {
+    return false;
+  }
+  const inMeleeWithAlly = allies.some(
+    (a) => a.alive && !a.isEscortNpc && gridDistance(a, enemy) <= 1,
+  );
+  if (enemy.aiProfile === 'static_incubator') {
+    return true;
+  }
+  if (
+    enemy.aiProfile === 'territorial' &&
+    !enemy.territorialEngaged &&
+    state.contractRuntime?.kind !== 'extraction' &&
+    !inMeleeWithAlly
+  ) {
+    return true;
+  }
+  if (enemy.speed <= 0 && enemy.aiProfile === 'sentinel' && !inMeleeWithAlly) {
+    const enemySkills = getUnitSkillsForCombatUnit(enemy, inRunMode).filter(
+      (s) => Boolean(s.damageKind) && s.id !== 'dodge' && s.id !== 'sprint',
+    );
+    const maxAttackRange = enemySkills.reduce(
+      (m, s) => Math.max(m, getEffectiveSkillRange(enemy, s)),
+      Math.max(1, enemy.weaponRange),
+    );
+    const canThreatenAnyAlly = allies.some(
+      (a) => a.alive && !a.isEscortNpc && gridDistance(a, enemy) <= maxAttackRange,
+    );
+    if (!canThreatenAnyAlly) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Filters candidate enemy targets so allied AI heroes attack passive/unengaged monsters
+ * EXCLUSIVELY when no aggressive / active-combat enemies remain on the battlefield.
+ */
+function filterOutPassiveEnemiesWhileActiveExist(
+  state: GameState,
+  aiUnit: CombatUnit,
+  candidateEnemies: CombatUnit[],
+  allies: CombatUnit[],
+  inRunMode: boolean,
+): CombatUnit[] {
+  if (aiUnit.team !== 'blue' || aiUnit.isMonster || aiUnit.isEscortNpc) {
+    return candidateEnemies;
+  }
+  const activeEnemies = candidateEnemies.filter(
+    (e) => !isPassiveUnengagedEnemy(state, e, allies, inRunMode),
+  );
+  return activeEnemies.length > 0 ? activeEnemies : candidateEnemies;
+}
+
+/**
  * Evaluates whether PREPARADO (Overwatch Reaction) can realistically trigger before aiUnit's next turn.
  * PREPARADO only triggers when a living enemy moves from a non-threatened tile INTO a tile within
  * aiUnit's basic attack range (with valid Line of Sight when range > 1).
@@ -746,6 +820,10 @@ const NON_OFFENSIVE_SELF_IDS = new Set([
   'deviling_summon_poporing',
   'sasquatch_block',
   'sasquatch_summon_minions',
+  'besouro_dourado_assumptio',
+  'besouro_dourado_reflect_shield',
+  'besouro_dourado_teleport',
+  'besouro_dourado_summon_minions',
 ]);
 
 interface EndangeredAllyInfo {
@@ -1178,7 +1256,10 @@ function buildTeamTacticalContext(
       if (eHpRatio < 0.85) reason = `foco coordenado em ${e.name}`;
     }
     if (engagedByTeammateIds.has(e.id)) {
-      fScore += 12;
+      fScore += 20;
+      if (reason === `concentrar fogo em ${e.name}`) {
+        reason = `intervir contra ${e.name} em combate com aliado`;
+      }
     }
     const hasTeamDebuff =
       (e.status.corrodedRdTurns ?? 0) > 0 ||
@@ -2023,15 +2104,23 @@ export function decideNextAiStep(
 
       // 4. Filter combat actions strictly to relevant threats (in range / near path to captive) without walking away
       const myDistToCaptive = gridDistance(aiUnit, captive);
-      const relevantEnemies = allEnemies.filter(
+      const activePoolRescue = filterOutPassiveEnemiesWhileActiveExist(
+        state,
+        aiUnit,
+        allEnemies,
+        allies,
+        inRunMode,
+      );
+      const relevantEnemies = activePoolRescue.filter(
         (e) =>
           gridDistance(aiUnit, e) <= 2 ||
           gridDistance(e, captive) <= myDistToCaptive + 3,
       );
+      const rescueCombatPool = relevantEnemies.length > 0 ? relevantEnemies : activePoolRescue;
       const pCtxRescue = buildPersonaContext(
         state,
         aiUnit,
-        relevantEnemies.length > 0 ? relevantEnemies : allEnemies,
+        rescueCombatPool,
         allies,
         inRunMode,
         persona,
@@ -2041,7 +2130,7 @@ export function decideNextAiStep(
           ? findBestAction(
               state,
               aiUnit,
-              relevantEnemies.length > 0 ? relevantEnemies : allEnemies,
+              rescueCombatPool,
               allies,
               skills,
               options,
@@ -2098,11 +2187,18 @@ export function decideNextAiStep(
           }
         }
         if (aiUnit.pa >= 1) {
-          const pCtxEscort = buildPersonaContext(state, aiUnit, allEnemies, allies, inRunMode, persona);
-          const supportAct = findBestAction(
+          const escortPool = filterOutPassiveEnemiesWhileActiveExist(
             state,
             aiUnit,
             allEnemies,
+            allies,
+            inRunMode,
+          );
+          const pCtxEscort = buildPersonaContext(state, aiUnit, escortPool, allies, inRunMode, persona);
+          const supportAct = findBestAction(
+            state,
+            aiUnit,
+            escortPool,
             allies,
             skills,
             options,
@@ -2167,11 +2263,18 @@ export function decideNextAiStep(
       }
       // If cannot move closer right now, allow attacking an enemy in range, but NEVER wander away!
       if (allEnemies.length > 0) {
-        const pCtxExtract = buildPersonaContext(state, aiUnit, allEnemies, allies, inRunMode, persona);
-        const defensiveAct = findBestAction(
+        const extractPool = filterOutPassiveEnemiesWhileActiveExist(
           state,
           aiUnit,
           allEnemies,
+          allies,
+          inRunMode,
+        );
+        const pCtxExtract = buildPersonaContext(state, aiUnit, extractPool, allies, inRunMode, persona);
+        const defensiveAct = findBestAction(
+          state,
+          aiUnit,
+          extractPool,
           allies,
           skills,
           options,
@@ -2210,11 +2313,18 @@ export function decideNextAiStep(
       }
       // Already at Safe Zone waiting for teammates: attack enemies in range without leaving Safe Zone
       if (allEnemies.length > 0) {
-        const pCtxSafe = buildPersonaContext(state, aiUnit, allEnemies, allies, inRunMode, persona);
-        const guardAct = findBestAction(
+        const safePool = filterOutPassiveEnemiesWhileActiveExist(
           state,
           aiUnit,
           allEnemies,
+          allies,
+          inRunMode,
+        );
+        const pCtxSafe = buildPersonaContext(state, aiUnit, safePool, allies, inRunMode, persona);
+        const guardAct = findBestAction(
+          state,
+          aiUnit,
+          safePool,
           allies,
           skills,
           options,
@@ -2540,9 +2650,15 @@ export function decideNextAiStep(
     }
   }
 
-  const focusEnemies = taunter
+  const baseFocusEnemies = taunter
     ? [taunter]
     : rescueOverrideEnemies ?? sabotageFocusEnemies ?? allEnemies;
+
+  // Strict Passive Monster Rule: allied heroes attack passive/unengaged monsters
+  // EXCLUSIVELY when no aggressive / active-combat enemies exist on the battlefield.
+  const focusEnemies = taunter
+    ? baseFocusEnemies
+    : filterOutPassiveEnemiesWhileActiveExist(state, aiUnit, baseFocusEnemies, allies, inRunMode);
 
   const pCtx = buildPersonaContext(
     state,
@@ -2612,13 +2728,16 @@ export function decideNextAiStep(
   }
 
   // Territorial & Passive monsters hold their ground until an intruder comes within 6 tiles,
-  // they are attacked, OR they are the last living monster left on the board.
+  // they are attacked, an ally is attacked (Assistente), OR they are the last living regular monster.
+  const canStayPassiveTerritorial = aiUnit.assistWakeOnAllyAttacked
+    ? !rescueLockNoFlee
+    : !isLastStandMonster;
   if (
     aiUnit.isMonster &&
     aiUnit.aiProfile === 'territorial' &&
     !aiUnit.territorialEngaged &&
     state.contractRuntime?.kind !== 'extraction' &&
-    !isLastStandMonster &&
+    canStayPassiveTerritorial &&
     !taunter &&
     minEnemyDist > 6
   ) {
@@ -3000,7 +3119,11 @@ export function decideNextAiStep(
       const isEmergencySelfBuff =
         Boolean(s.gunslingerPanicFlee && minEnemyDist <= 2) ||
         Boolean(
-          (s.vigorRdBonus || s.magicShieldRdBonus || s.blockRdBonus || s.reflectMeleePct) &&
+          (s.vigorRdBonus ||
+            s.magicShieldRdBonus ||
+            s.blockRdBonus ||
+            s.reflectMeleePct ||
+            s.assumptioReductionPct) &&
             lowHpSelf,
         ) ||
         Boolean(s.summonSubclasses && s.summonSubclasses.length > 0) ||
@@ -3065,6 +3188,13 @@ export function decideNextAiStep(
         if (hasMagicThreat || aiUnit.hp / Math.max(1, aiUnit.maxHp) < 0.72) {
           return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
         }
+      }
+      if (
+        s.assumptioReductionPct &&
+        (aiUnit.status.assumptioTurns ?? 0) === 0 &&
+        minEnemyDist <= 6
+      ) {
+        return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
       }
       if (s.reflectMeleePct && (aiUnit.status.meleeReflectTurns ?? 0) === 0 && minEnemyDist <= 4) {
         return { type: 'skill', skillId: s.id, tx: aiUnit.x, tz: aiUnit.z };
@@ -3213,8 +3343,8 @@ export function decideNextAiStep(
     }
 
     // 2. Cautious Ranged / Persona repositioning before attacking:
-    // Ignore melee enemies already locked in melee with another ally when deciding whether to flee before firing.
-    const unengagedMeleeEnemies = allEnemies.filter(
+    // Ignore melee enemies already locked in melee with another ally (and passive unengaged monsters) when deciding whether to flee before firing.
+    const unengagedMeleeEnemies = focusEnemies.filter(
       (e) =>
         !e.isRangedWeapon &&
         e.weaponRange <= 2 &&
@@ -3421,6 +3551,12 @@ export function decideNextAiStep(
       !hasGuaranteedKillNow &&
       (!immediateAct || immediateAct.score < 70);
 
+    const canStillActFromTile = (dest: GridCoord): boolean => {
+      const simUnit: CombatUnit = { ...aiUnit, x: dest.x, z: dest.z };
+      const afterAct = findBestAction(state, simUnit, focusEnemies, allies, skills, options, pCtx);
+      return Boolean(afterAct && afterAct.score >= 22);
+    };
+
     if (
       (rangedEndangered ||
         bulwarkNeedsEscort ||
@@ -3443,6 +3579,15 @@ export function decideNextAiStep(
         pCtx,
       );
       if (bestKite) {
+        // Guarantee attack before retreating: if moving away would lose our attack (falling back to Preparar),
+        // fire immediateAct FIRST and retreat with remaining movement afterward!
+        if (
+          immediateAct &&
+          !healerNeedsToReachPatient &&
+          !canStillActFromTile(bestKite)
+        ) {
+          return immediateAct.step;
+        }
         return {
           type: 'move',
           x: bestKite.x,
@@ -3453,13 +3598,43 @@ export function decideNextAiStep(
       if (rangedEndangered && minEnemyDist <= 1) {
         const retreatTile = findRetreatDestination(state, aiUnit, allEnemies, availMove, false);
         if (retreatTile) {
+          if (immediateAct && !canStillActFromTile(retreatTile)) {
+            return immediateAct.step;
+          }
           return { type: 'move', x: retreatTile.x, z: retreatTile.z };
         }
       }
     }
   }
 
-  // 3. Fire immediate high-value action (cautious ranged units avoid point-blank trades if they can still reposition)
+  // 3. Fire immediate high-value action (only step back first if we can STILL attack from the new tile!)
+  let rangedCanRetreatAndStillAttack = false;
+  if (
+    !taunter &&
+    persona !== 'bold_assaulter' &&
+    !hasGuaranteedKillNow &&
+    isRanged &&
+    minEnemyDist <= 1 &&
+    availMove > 0 &&
+    immediateAct &&
+    immediateAct.score < 86
+  ) {
+    const probeMove = findBestMoveDestination(
+      state,
+      aiUnit,
+      focusEnemies,
+      allies,
+      availMove,
+      immediateAct,
+      options,
+      pCtx,
+    );
+    if (probeMove) {
+      const simUnit: CombatUnit = { ...aiUnit, x: probeMove.x, z: probeMove.z };
+      const afterAct = findBestAction(state, simUnit, focusEnemies, allies, skills, options, pCtx);
+      rangedCanRetreatAndStillAttack = Boolean(afterAct && afterAct.score >= 22);
+    }
+  }
   const rangedShouldMoveFirst =
     !taunter &&
     persona !== 'bold_assaulter' &&
@@ -3467,7 +3642,7 @@ export function decideNextAiStep(
     isRanged &&
     minEnemyDist <= 1 &&
     availMove > 0 &&
-    (!immediateAct || immediateAct.score < 86);
+    (!immediateAct || (immediateAct.score < 86 && rangedCanRetreatAndStillAttack));
   const immediateThreshold =
     persona === 'pure_medic'
       ? pCtx.isCleanupPhase || !pCtx.hasOtherAllies
@@ -3500,7 +3675,11 @@ export function decideNextAiStep(
       s.paCost <= aiUnit.pa &&
       getEffectiveSkillPmCost(aiUnit, s, inRunMode) <= aiUnit.pm,
   );
-  if (teleportSkill && focusEnemies.length > 0) {
+  if (
+    teleportSkill &&
+    focusEnemies.length > 0 &&
+    !(aiUnit.monsterSubclass === 'besouro_ladrao_dourado' && availMove > 0)
+  ) {
     const isEscapingSurround =
       Boolean(teleportSkill.teleportWhenSurrounded) && adjacentEnemyCountNow >= 2;
     const rankedFragile = [...focusEnemies].sort(
@@ -3521,9 +3700,15 @@ export function decideNextAiStep(
         flankSpot &&
         (isEscapingSurround
           ? focusEnemies.filter(
-              (e) => Math.abs(flankSpot.coord.x - e.x) + Math.abs(flankSpot.coord.z - e.z) <= 1,
+              (e) =>
+                gridDistance(
+                  { x: flankSpot.coord.x, z: flankSpot.coord.z, footprintSize: aiUnit.footprintSize },
+                  e,
+                ) <= 1,
             ).length <= 1
-          : flankSpot.adjacentToFragile || (availMove <= 0 && flankSpot.score >= 52))
+          : flankSpot.adjacentToFragile ||
+            (availMove <= 0 &&
+              flankSpot.score >= (aiUnit.monsterSubclass === 'besouro_ladrao_dourado' ? 20 : 52)))
       ) {
         return {
           type: 'skill',
@@ -3548,6 +3733,21 @@ export function decideNextAiStep(
       pCtx,
     );
     if (bestMove) {
+      // Never walk away from a valid attack if the destination tile cannot attack (avoids retreating into Preparar)
+      if (immediateAct) {
+        const destMinEnemy = focusEnemies.reduce(
+          (m, e) => Math.min(m, gridDistance(bestMove, e)),
+          Infinity,
+        );
+        const isRetreating = destMinEnemy > minEnemyDist;
+        if (isRetreating) {
+          const simUnit: CombatUnit = { ...aiUnit, x: bestMove.x, z: bestMove.z };
+          const afterAct = findBestAction(state, simUnit, focusEnemies, allies, skills, options, pCtx);
+          if (!afterAct || afterAct.score < 22) {
+            return immediateAct.step;
+          }
+        }
+      }
       return {
         type: 'move',
         x: bestMove.x,
@@ -3566,7 +3766,8 @@ export function decideNextAiStep(
       focusEnemies,
       options,
     );
-    if (flankSpot && flankSpot.score >= 52) {
+    const minTpScore = aiUnit.monsterSubclass === 'besouro_ladrao_dourado' ? 20 : 52;
+    if (flankSpot && flankSpot.score >= minTpScore) {
       return {
         type: 'skill',
         skillId: teleportSkill.id,
@@ -4056,6 +4257,18 @@ function findBestAction(
             prev.aoeTiles!.some((c) => unitOccupiesTile(a, c.x, c.z)),
           );
           if (hitEnemies.length === 0 || hitAllies.length > 0) continue;
+          const wakesUnalertedPassive =
+            aiUnit.team === 'blue' &&
+            !aiUnit.isMonster &&
+            state.units.some(
+              (u) =>
+                u.alive &&
+                u.team !== aiUnit.team &&
+                u.aiProfile === 'territorial' &&
+                !u.territorialEngaged &&
+                !enemies.some((en) => en.id === u.id) &&
+                prev.aoeTiles!.some((c) => unitOccupiesTile(u, c.x, c.z)),
+            );
 
           const atkElem = resolveSkillAttackElement(aiUnit, skill, candElem);
           const baseEstDmg = prev.expectedDamageAvg ?? 22;
@@ -4097,6 +4310,9 @@ function findBestAction(
             }
           }
           score += aoeTeamBonus;
+          if (wakesUnalertedPassive) {
+            score -= 42;
+          }
           if (skill.leavesFireHazard) {
             score += (persona === 'tactical_controller' ? 42 : 10) * hitEnemies.length;
           }
@@ -4578,6 +4794,10 @@ function findBestAction(
           skill.isBasicAttack &&
           enemy.physicalRd <= Math.min(...enemies.map((en) => en.physicalRd)) + 1
             ? 12
+            : 0) +
+          (aiUnit.switchTargetOnProximityOrAssist
+            ? (aiUnit.lastAllyAttackerId === enemy.id ? 32 : 0) +
+              (gridDistance(aiUnit, enemy) <= 1 ? 18 : 0)
             : 0);
 
         // Persona-specific target priority, skill preference & PM economy modifiers
@@ -4768,6 +4988,12 @@ function findBestAction(
           } else if (team.allyTargetedEnemyIds.has(enemy.id) && enemy.hp < enemy.maxHp * 0.85) {
             teamBonus += 12;
           }
+          if (team.engagedByTeammateIds.has(enemy.id)) {
+            teamBonus += 18;
+            if (!teamActionReason) {
+              teamActionReason = `Intervindo contra ${enemy.name} em combate com aliado`;
+            }
+          }
 
           // Anti-Overkill: avoid burning expensive PM nukes on almost-dead regular enemies when a cheap hit kills
           if (
@@ -4954,13 +5180,21 @@ function findBestFlankTeleportTile(
   const mapW = state.mapWidth ?? state.grid[0]?.length ?? state.mapSize;
   const mapH = state.mapHeight ?? state.grid.length ?? state.mapSize;
   const maxRange = skill.dashRange ?? getEffectiveSkillRange(aiUnit, skill);
+  const fpSize = aiUnit.footprintSize ?? 1;
 
-  const rankedByFragility = [...enemies].sort(
-    (a, b) =>
-      a.hp + a.physicalRd * 4 + a.magicRd * 3 - (b.hp + b.physicalRd * 4 + b.magicRd * 3),
-  );
+  const rankedByFragility = [...enemies].sort((a, b) => {
+    const aPunish =
+      aiUnit.switchTargetOnProximityOrAssist && aiUnit.lastAllyAttackerId === a.id ? -120 : 0;
+    const bPunish =
+      aiUnit.switchTargetOnProximityOrAssist && aiUnit.lastAllyAttackerId === b.id ? -120 : 0;
+    return (
+      a.hp + a.physicalRd * 4 + a.magicRd * 3 + aPunish -
+      (b.hp + b.physicalRd * 4 + b.magicRd * 3 + bPunish)
+    );
+  });
   const fragileTarget = rankedByFragility[0];
   const curDistToFragile = gridDistance(aiUnit, fragileTarget);
+  const curMinDist = enemies.reduce((m, e) => Math.min(m, gridDistance(aiUnit, e)), Infinity);
 
   let best: { coord: GridCoord; adjacentToFragile: boolean; score: number } | null = null;
 
@@ -4968,17 +5202,28 @@ function findBestFlankTeleportTile(
     for (let x = 0; x < mapW; x++) {
       const distFromSelf = Math.abs(x - aiUnit.x) + Math.abs(z - aiUnit.z);
       if (distFromSelf < 1 || distFromSelf > maxRange) continue;
-      if ((state.grid[z][x].fireTurns ?? 0) > 0 && !aiUnit.canFly) continue;
+      if (!aiUnit.canFly) {
+        let hitsFire = false;
+        for (let fz = 0; fz < fpSize && !hitsFire; fz++) {
+          for (let fx = 0; fx < fpSize; fx++) {
+            if ((state.grid[z + fz]?.[x + fx]?.fireTurns ?? 0) > 0) {
+              hitsFire = true;
+              break;
+            }
+          }
+        }
+        if (hitsFire) continue;
+      }
       const prev = getSkillPreview(state, aiUnit, skill, x, z, options);
       if (!prev.valid) continue;
 
-      const dFragile = Math.abs(x - fragileTarget.x) + Math.abs(z - fragileTarget.z);
+      const hypotheticalSelf: CombatUnit = { ...aiUnit, x, z };
+      const dFragile = gridDistance(hypotheticalSelf, fragileTarget);
       const adjacentToFragile = dFragile === 1;
 
       let score = 0;
       if (adjacentToFragile) {
         score += 220;
-        const hypotheticalSelf = { ...aiUnit, x, z };
         if (isFlankingTarget(hypotheticalSelf, fragileTarget, state.units)) {
           score += 95;
         }
@@ -4990,24 +5235,31 @@ function findBestFlankTeleportTile(
           score += 55;
         }
         const adjacentEnemies = enemies.filter(
-          (e) => Math.abs(x - e.x) + Math.abs(z - e.z) === 1,
+          (e) => gridDistance(hypotheticalSelf, e) === 1,
         ).length;
         score -= Math.max(0, adjacentEnemies - 1) * 18;
       } else {
         const closestAdjEnemy = rankedByFragility.find(
-          (e) => Math.abs(x - e.x) + Math.abs(z - e.z) === 1,
+          (e) => gridDistance(hypotheticalSelf, e) === 1,
         );
         if (closestAdjEnemy) {
           const rankIdx = rankedByFragility.indexOf(closestAdjEnemy);
           score += Math.max(95, 165 - rankIdx * 25);
-          const hypotheticalSelf = { ...aiUnit, x, z };
           if (isFlankingTarget(hypotheticalSelf, closestAdjEnemy, state.units)) {
             score += 60;
           }
-        } else if (dFragile < curDistToFragile) {
-          score += (curDistToFragile - dFragile) * 26;
         } else {
-          continue;
+          const nextMinDist = enemies.reduce(
+            (m, e) => Math.min(m, gridDistance(hypotheticalSelf, e)),
+            Infinity,
+          );
+          if (dFragile < curDistToFragile) {
+            score += (curDistToFragile - dFragile) * 26;
+          } else if (nextMinDist < curMinDist) {
+            score += (curMinDist - nextMinDist) * 24;
+          } else {
+            continue;
+          }
         }
       }
 
@@ -5848,6 +6100,23 @@ function findBestMoveDestination(
         if (clumpedOnFragile) {
           score -= 9;
         }
+      }
+
+      // 6. Avoid needlessly stepping inside an unalerted territorial/passive monster's 6-tile alert radius
+      //    while marching to fight active enemies
+      const wouldAggroPassive = state.units.some(
+        (u) =>
+          u.alive &&
+          u.team !== aiUnit.team &&
+          u.isMonster &&
+          u.aiProfile === 'territorial' &&
+          !u.territorialEngaged &&
+          !enemies.some((en) => en.id === u.id) &&
+          gridDistance({ x: tx, z: tz }, u) <= 6 &&
+          gridDistance(aiUnit, u) > 6,
+      );
+      if (wouldAggroPassive) {
+        score -= 14;
       }
     }
 

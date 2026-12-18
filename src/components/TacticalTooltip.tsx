@@ -535,6 +535,14 @@ function getUnitStatusBadges(unit: CombatUnit): StatusBadgeItem[] {
       description: `Escudo Refletor: devolve ${Math.round((s.meleeReflectPct ?? 0) * 100)}% do dano físico corpo a corpo ao atacante por ${s.meleeReflectTurns}t.`,
     });
   }
+  if ((s.assumptioTurns ?? 0) > 0 && (s.assumptioReductionPct ?? 0) > 0) {
+    items.push({
+      id: 'assumptio',
+      label: `Assumptio (-${Math.round((s.assumptioReductionPct ?? 0) * 100)}% dano · ${s.assumptioTurns}t)`,
+      badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/40',
+      description: `Assumptio: aura protetora reduzindo em ${Math.round((s.assumptioReductionPct ?? 0) * 100)}% todo dano recebido (físico e mágico) por ${s.assumptioTurns}t.`,
+    });
+  }
   if (unit.summonTurnsRemaining !== undefined && unit.summonTurnsRemaining > 0) {
     items.push({
       id: 'summon_duration',

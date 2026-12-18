@@ -339,8 +339,12 @@ export function generateBudgetRoomEnemies(
   };
 
   // 3. Fill remaining budget
+  const extractionInitialCap = ruleSet.has('contract_01_extraction')
+    ? Math.max(2, H)
+    : Infinity;
   let guard = 0;
   while (guard++ < 28) {
+    if (selected.filter((s) => !s.isBoss).length >= extractionInitialCap) break;
     const remaining = targetBudget - spentBudgetNow();
     if (remaining <= 0) break;
 
@@ -373,7 +377,7 @@ export function generateBudgetRoomEnemies(
   // "Se H > H_esp: Arredonda para cima; se na montagem sobrar budget menor que o menor custo do pool (Min_pool),
   // completa até caber mais 1 monstro de menor budget."
   let effectiveBudgetCap = targetBudget;
-  if (H > H_esp) {
+  if (H > H_esp && selected.filter((s) => !s.isBoss).length < extractionInitialCap) {
     const leftover = targetBudget - spentBudgetNow();
     if (leftover > 0 && leftover < config.minPoolCost) {
       const minCostEligible = activePool

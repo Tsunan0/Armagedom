@@ -177,10 +177,11 @@ export type MonsterSubclassId =
   | 'gato_nove_caudas'
   | 'flor_do_luar'
   | 'eddga'
-  // Chefes MVPs do Ato de Prontera (Angeling, Deviling & Sasquatch)
+  // Chefes MVPs do Ato de Prontera (Angeling, Deviling, Sasquatch & Besouro-Ladrão Dourado)
   | 'angeling'
   | 'deviling'
   | 'sasquatch'
+  | 'besouro_ladrao_dourado'
   | 'goblin_salteador'
   | 'goblin_furtivo'
   | 'goblin_piromaniaco'
@@ -749,6 +750,7 @@ export interface SkillDefinition {
   powerStatMultiplier?: number;
   flatMonsterDamage?: number;
   multiHitCount?: number;
+  exclusiveWithBasicAttack?: boolean;
   lifestealPct?: number;
   ignoresPhysicalRd?: boolean;
   rdSubtraction?: number;
@@ -897,9 +899,11 @@ export interface SkillDefinition {
   aiHealSelfBelowPct?: number;
   aiHealAllyBelowPct?: number;
   teleportWhenSurrounded?: boolean;
-  // Prontera Act MVP Bosses (Angeling, Deviling & Sasquatch) skill properties
+  // Prontera Act MVP Bosses (Angeling, Deviling, Sasquatch & Besouro-Ladrão Dourado) skill properties
   blessingRadius?: number;
   aiPreferLowRdOrRanged?: boolean;
+  assumptioReductionPct?: number;
+  assumptioTurns?: number;
   description: string;
   synergyHint: string;
 }
@@ -969,6 +973,8 @@ export interface MonsterSubclassDefinition {
   };
   canWalkOnWater?: boolean;
   holyVulnerabilityMult?: number;
+  assistWakeOnAllyAttacked?: boolean;
+  switchTargetOnProximityOrAssist?: boolean;
   skills: SkillDefinition[];
 }
 
@@ -1066,6 +1072,8 @@ export interface UnitStatus {
   blockRdTurns?: number;
   blockRdBonus?: number;
   blockPhysicalOnly?: boolean;
+  assumptioTurns?: number;
+  assumptioReductionPct?: number;
   // Bestiary Batch 2 (Nv 21–30) statuses
   silencedTurns?: number;
   asleepTurns?: number;
@@ -1219,6 +1227,9 @@ export interface CombatUnit {
   canWalkOnWater?: boolean;
   holyVulnerabilityMult?: number;
   territorialEngaged?: boolean;
+  assistWakeOnAllyAttacked?: boolean;
+  switchTargetOnProximityOrAssist?: boolean;
+  lastAllyAttackerId?: string | null;
   visionAlerted?: boolean;
   summonTurnsRemaining?: number;
   summonedByUnitId?: string;
@@ -1319,6 +1330,7 @@ export interface SkillPreview {
 }
 
 export type SoundEventType =
+  // 19 original tactical & UI sound events
   | 'select'
   | 'dice'
   | 'footstep'
@@ -1337,7 +1349,62 @@ export type SoundEventType =
   | 'miss'
   | 'turn_start'
   | 'victory'
-  | 'defeat';
+  | 'defeat'
+  // Expanded combat, status & tactical SFX
+  | 'unit_death'
+  | 'ally_death'
+  | 'summon'
+  | 'dash_teleport'
+  | 'reaction_trigger'
+  | 'hazard_trigger'
+  | 'debuff_apply'
+  | 'reload_weapon'
+  // Elemental & signature skill SFX
+  | 'skill_fire'
+  | 'skill_water_ice'
+  | 'skill_wind'
+  | 'skill_earth'
+  | 'skill_holy'
+  | 'skill_shadow_poison'
+  | 'skill_bow_barrage'
+  | 'skill_heavy_melee'
+  // Items, economy, progression & UI SFX
+  | 'use_potion'
+  | 'equip_item'
+  | 'shop_coin'
+  | 'blacksmith_forge'
+  | 'level_up'
+  | 'reward_chest'
+  | 'ui_click'
+  | 'ui_error';
+
+export type BgmTrackId =
+  // Menus & Hubs
+  | 'bgm_menu'
+  | 'bgm_camp'
+  | 'bgm_tower_hub'
+  | 'bgm_village'
+  // Thematic & legacy battle arenas
+  | 'bgm_combat_default'
+  | 'bgm_boss'
+  | 'bgm_prontera_meadow'
+  | 'bgm_prontera_woods'
+  | 'bgm_prontera_sewers'
+  | 'bgm_climax_sanctuary'
+  | 'bgm_climax_profane'
+  | 'bgm_payon_fields'
+  | 'bgm_payon_clearing'
+  | 'bgm_payon_cave'
+  | 'bgm_payon_temple'
+  | 'bgm_biome_forest'
+  | 'bgm_biome_snow'
+  | 'bgm_biome_cavern'
+  | 'bgm_biome_volcanic'
+  // Post-battle themes
+  | 'bgm_victory_theme'
+  | 'bgm_defeat_theme';
+
+export type SoundCatalogKey = SoundEventType | BgmTrackId;
 
 export interface VisualEvent {
   id: string;
@@ -1359,6 +1426,7 @@ export interface VisualEvent {
   text?: string;
   subtext?: string;
   isCrit?: boolean;
+  delayMs?: number;
   style?:
     | 'arrow'
     | 'bullet'
@@ -1559,6 +1627,7 @@ export interface CombatContractRuntime {
   reinforcementsSpawned?: number;
   reinforcementBudgetMin?: number;
   reinforcementBudgetMax?: number;
+  reinforcementMaxPerWave?: number;
   reinforcementScheduledRounds?: number[];
   reinforcementTriggerMode?: 'after_first_cargo' | 'scheduled_rounds' | 'after_alarm' | 'periodic';
   reinforcementPool?: Array<{

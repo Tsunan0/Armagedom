@@ -3573,7 +3573,7 @@ export function getApprenticeMainHandPoolForProfession(
       'apprentice_dagger',
     ],
     archer: ['apprentice_bow', 'apprentice_crossbow'],
-    thief: ['apprentice_dagger', 'apprentice_bow', 'apprentice_crossbow'],
+    thief: ['apprentice_dagger'],
     gunslinger: ['apprentice_pistol', 'apprentice_rifle'],
     mage: ['apprentice_staff', 'apprentice_wand', 'apprentice_dagger'],
     merchant: [
@@ -3621,7 +3621,7 @@ export function getApprenticeOffHandPoolForProfession(
   const byProfession: Record<ProfessionId, OffHandId[]> = {
     swordsman: ['apprentice_shield', 'none'],
     archer: ['none'],
-    thief: ['apprentice_offhand_dagger', 'none'],
+    thief: ['apprentice_offhand_dagger'],
     gunslinger: ['apprentice_offhand_pistol', 'none'],
     mage: ['apprentice_tome', 'none'],
     merchant: ['apprentice_shield', 'none'],
@@ -3657,7 +3657,9 @@ export function generateApprenticeLoadout(
   if (MAIN_HAND_WEAPONS[mainHand].hands === 1 && safeProf !== 'taekwon') {
     const offPool = getApprenticeOffHandPoolForProfession(safeProf, mainHand);
     const nonEmpty = offPool.filter((id) => id !== 'none');
-    if (nonEmpty.length > 0 && (!randomized || rng() < 0.6)) {
+    if (safeProf === 'thief' && nonEmpty.length > 0) {
+      offHand = 'apprentice_offhand_dagger';
+    } else if (nonEmpty.length > 0 && (!randomized || rng() < 0.6)) {
       offHand = pick(nonEmpty);
     }
   }
@@ -3859,6 +3861,7 @@ export function createDefaultUnitDraft(
         'angeling',
         'deviling',
         'sasquatch',
+        'besouro_ladrao_dourado',
       ],
       goblin: [
         'goblin_salteador',
