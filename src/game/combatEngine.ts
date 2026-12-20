@@ -2,11 +2,28 @@ import { pickDeterministicHeroHeadId } from './heroHeads';
 import { generateContractWaveEntries } from './budgetRoomGenerator';
 import {
   BASE_ATTACK_DC,
+  clampDraftAttributesToCap,
   computeDerivedUnitStats,
   computeHeroMaxPa,
   computeHeroPaRegen,
 } from './classes';
+import {
+  cloneDeterministicRngState,
+  computeCanonicalHealSkillAmount,
+  computeCanonicalPerfectDodgePct,
+  computeCanonicalPotionHealAmount,
+  computeCanonicalRdFromDef,
+  computeCanonicalStatusResistFromVig,
+  createDeterministicRngState,
+  deriveBestiaryCanonicalStats,
+  DeterministicRngState,
+  drawFromShuffleBag,
+  hashStringToSeed,
+  resolveCanonicalDamagePipeline,
+} from './canonicalCombat';
+import { getArchetypeFleeTrait, getEnemyArchetypeIdForSpecies } from './enemyArchetypes';
 import { getElementMultiplier } from './elements';
+import { cloneDoctrineProfile, resolveDoctrineForDraft } from './doctrine';
 import {
   AMULETS,
   ARMORS,
@@ -46,7 +63,9 @@ import {
   getUnitOccupiedTiles,
   gridDistance,
   isAdjacentToCover,
+  isCoordWithinAttackRange,
   isFlankingTarget,
+  isTargetWithinAttackRange,
   isTileFlyableOver,
   isTileOccupiedByUnit,
   isTilePassable,
@@ -71,10 +90,17 @@ import {
   stripCargoFromBackpack,
 } from './backpack';
 import {
+  buildInitialObjectiveRuntime,
+  evaluateAllRestrictionsSummary,
+  resolveObjectiveConfigFromCardOrContract,
+} from './objectives';
+import {
   ArenaBiome,
   AttributeKey,
   CombatContractRuntime,
   CombatLogEntry,
+  CombatObjectiveConfig,
+  CombatObjectiveRuntime,
   CombatUnit,
   ConsumableId,
   DamagePart,
@@ -557,7 +583,7 @@ function buildEscortNpcUnit(
     },
     level: 1,
     skills: {},
-    attributes: { FOR: 2, DEX: 2, AGI: 2, INT: 2, VIG: 4 },
+    attributes: { FOR: 2, DEX: 2, AGI: 2, INT: 2, VIG: 4, SOR: 2 },
     x: pos.x,
     z: pos.z,
     facing: Math.PI / 2,
@@ -565,10 +591,15 @@ function buildEscortNpcUnit(
     maxHp: 46,
     pm: 0,
     maxPm: 0,
+    def: 4,
+    defm: 3,
     physicalRd: 3,
     physicalRdShred: 0,
     magicRd: 2,
     baseFlee: 9,
+    accuracy: 4,
+    atk: 8,
+    matk: 4,
     speed: options?.speed ?? 2,
     initMod: 1,
     initiative: 1,
@@ -618,8 +649,11 @@ function buildReinforcementCombatUnit(
   round: number,
 ): CombatUnit {
   const sub = MONSTER_SUBCLASSES[subclassId];
+  const derivedBestiary = deriveBestiaryCanonicalStats(sub);
   const initRoll = rollDie(6);
   const hp = Math.max(20, Math.round(sub.maxHp));
+  const resolvedDef = derivedBestiary.def;
+  const resolvedDefm = derivedBestiary.defm;
   return {
     id: nextId('unit_red_reinf'),
     draftId: `reinf_${spawnIndex}_${round}`,
@@ -631,11 +665,14 @@ function buildReinforcementCombatUnit(
     visualScale: 1,
     race: 'human',
     element: sub.element,
+    creatureTags: sub.creatureTags ?? derivedBestiary.creatureTags,
+    immuneElements: sub.immuneElements,
+    absorbElements: sub.absorbElements,
     equippedArmorName: sub.equippedArmorName,
     loadout: { mainHand: 'apprentice_sword_1h', offHand: 'none', armor: 'apprentice_tunic', helmet: 'none', ring: 'none', amulet: 'none' },
     level: 1,
     skills: {},
-    attributes: { ...sub.attributes },
+    attributes: { ...sub.attributes, SOR: sub.attributes.SOR ?? derivedBestiary.sor },
     x: pos.x,
     z: pos.z,
     facing: -Math.PI / 2,
@@ -643,11 +680,20 @@ function buildReinforcementCombatUnit(
     maxHp: hp,
     pm: sub.maxPm,
     maxPm: sub.maxPm,
-    physicalRd: sub.isBoss ? Math.round(sub.physicalRd * BOSS_RD_MULTIPLIER) : sub.physicalRd,
+    def: resolvedDef,
+    defm: resolvedDefm,
+    physicalRd: sub.isBoss ? Math.round(sub.physicalRd * BOSS_RD_MULTIPLIER) : derivedBestiary.rd,
     physicalRdShred: 0,
-    magicRd: sub.isBoss ? Math.round(sub.magicRd * BOSS_RD_MULTIPLIER) : sub.magicRd,
-    baseFlee: sub.baseFlee,
-    speed: sub.speed,
+    magicRd: sub.isBoss ? Math.round(sub.magicRd * BOSS_RD_MULTIPLIER) : computeCanonicalRdFromDef(resolvedDefm),
+    baseFlee: Math.max(
+      0,
+      (sub.isBoss ? sub.baseFlee : derivedBestiary.flee) +
+        getArchetypeFleeTrait(getEnemyArchetypeIdForSpecies(subclassId, sub), Boolean(sub.isBoss)),
+    ),
+    accuracy: derivedBestiary.accuracy,
+    atk: derivedBestiary.atk,
+    matk: derivedBestiary.matk,
+    speed: sub.isBoss ? sub.speed : derivedBestiary.speed,
     initMod: sub.initMod,
     initiative: sub.initMod + initRoll,
     initiativeRoll: initRoll,
@@ -655,8 +701,8 @@ function buildReinforcementCombatUnit(
     weaponDamage: 0,
     damageScale: 1,
     magicGearDamage: 0,
-    weaponRange: sub.range,
-    isRangedWeapon: sub.isRanged,
+    weaponRange: sub.isBoss ? sub.range : derivedBestiary.range,
+    isRangedWeapon: sub.isRanged || derivedBestiary.range > 1,
     shieldRd: 0,
     hasDualWield: false,
     hasShield: false,
@@ -704,7 +750,7 @@ function buildReinforcementCombatUnit(
   };
 }
 
-function spawnContractReinforcementWave(
+export function spawnContractReinforcementWave(
   grid: TileData[][],
   units: CombatUnit[],
   round: number,
@@ -795,6 +841,60 @@ function spawnContractReinforcementWave(
     spawned.push(spawnedUnit);
   }
   return spawned;
+}
+
+/**
+ * Gera uma onda de reforços para salas de objetivo Resistência (Seção 5.2 / 5.3)
+ * usando o bioma da sala para escolher monstros coerentes sem estourar o limite de campo.
+ */
+export function spawnObjectiveReinforcementWave(
+  grid: TileData[][],
+  units: CombatUnit[],
+  round: number,
+  spawnCountStart: number,
+  biome: ArenaBiome,
+  maxNewUnits: number,
+): CombatUnit[] {
+  const poolByBiome: Array<{ family: MonsterFamilyId; subclass: MonsterSubclassId; label: string; budget: number; maxPerWave: number }> =
+    biome === 'prontera_sewers' || biome === 'cavern' || biome === 'payon_temple'
+      ? [
+          { family: 'esgotos_catacumbas', subclass: 'zumbi', label: 'Zumbi da Onda', budget: 2, maxPerWave: 2 },
+          { family: 'esgotos_catacumbas', subclass: 'esqueleto_bestiario', label: 'Esqueleto da Onda', budget: 2, maxPerWave: 2 },
+          { family: 'esgotos_catacumbas', subclass: 'familiar', label: 'Familiar da Onda', budget: 2, maxPerWave: 2 },
+          { family: 'esgotos_catacumbas', subclass: 'munak', label: 'Munak da Onda', budget: 4, maxPerWave: 1 },
+        ]
+      : biome === 'prontera_woods' || biome === 'payon_clearing' || biome === 'forest'
+        ? [
+            { family: 'floresta_pantano', subclass: 'esporo', label: 'Esporo da Onda', budget: 1, maxPerWave: 2 },
+            { family: 'floresta_pantano', subclass: 'zangao', label: 'Zangão da Onda', budget: 1, maxPerWave: 2 },
+            { family: 'floresta_pantano', subclass: 'salgueiro', label: 'Salgueiro da Onda', budget: 2, maxPerWave: 1 },
+            { family: 'floresta_pantano', subclass: 'lobo_bestiario', label: 'Lobo da Onda', budget: 2, maxPerWave: 1 },
+          ]
+        : [
+            { family: 'campos_prontera', subclass: 'poring', label: 'Poring da Onda', budget: 1, maxPerWave: 2 },
+            { family: 'campos_prontera', subclass: 'lunatico', label: 'Lunático da Onda', budget: 1, maxPerWave: 2 },
+            { family: 'campos_prontera', subclass: 'chonchon', label: 'Chonchon da Onda', budget: 2, maxPerWave: 1 },
+          ];
+  const syntheticContract: CombatContractRuntime = {
+    contractId: 'objective_endurance_wave',
+    kind: 'defense',
+    title: 'Onda de Resistência',
+    objectiveText: '',
+    safeZoneTiles: [],
+    canRetreat: false,
+    reinforcementBudgetMin: 3,
+    reinforcementBudgetMax: 5,
+    reinforcementMaxPerWave: Math.min(2, maxNewUnits),
+    reinforcementPool: poolByBiome,
+  };
+  return spawnContractReinforcementWave(
+    grid,
+    units,
+    round,
+    spawnCountStart,
+    syntheticContract,
+    Math.min(2, maxNewUnits),
+  );
 }
 
 export function sumDice(rolls: number[]): number {
@@ -1848,6 +1948,7 @@ export function createCombatMatch(
     biome?: ArenaBiome;
     inRunMode?: boolean;
     contractRuntime?: CombatContractRuntime | null;
+    objectiveConfig?: CombatObjectiveConfig | null;
   },
 ): ActionResolution {
   const grid: TileData[][] = baseGrid.map((row) =>
@@ -1881,9 +1982,10 @@ export function createCombatMatch(
       const familyId = draft.unitClass as MonsterFamilyId;
       const subId = draft.monsterSubclass ?? getDefaultSubclassForFamily(familyId);
       const sub = MONSTER_SUBCLASSES[subId];
+      const derivedBestiary = deriveBestiaryCanonicalStats(sub);
       const initiative = sub.initMod + initRoll;
 
-      // Direct calibrated monster HP (scaled only by room/tier/variant hpScale)
+      // Direct calibrated monster HP (bosses preserve current authorial HP until Etapa 5 calibragem)
       const baseMonsterHp = Math.max(20, Math.round(sub.maxHp));
       const scaledMaxHp = draft.hpScale
         ? Math.max(20, Math.round(baseMonsterHp * draft.hpScale))
@@ -1895,12 +1997,15 @@ export function createCombatMatch(
         draft.footprintSize ??
         sub.footprintSize ??
         (resolvedIsBoss
-          ? 3
+          ? 2
           : draft.monsterVariant === 'colossal' ||
               draft.monsterVariant === 'armored' ||
               /elite|alfa|minichefe|guardi|capit|colossal|blindado/i.test(draft.label)
             ? 2
             : 1);
+
+      const resolvedDef = derivedBestiary.def;
+      const resolvedDefm = derivedBestiary.defm;
 
       return {
         id: nextId(`unit_${draft.team}`),
@@ -1915,11 +2020,14 @@ export function createCombatMatch(
         footprintSize: resolvedFootprint,
         race: 'human',
         element: sub.element,
+        creatureTags: sub.creatureTags ?? derivedBestiary.creatureTags,
+        immuneElements: sub.immuneElements,
+        absorbElements: sub.absorbElements,
         equippedArmorName: sub.equippedArmorName,
         loadout: { ...draft.loadout },
         level: 1,
         skills: {},
-        attributes: { ...sub.attributes },
+        attributes: { ...sub.attributes, SOR: sub.attributes.SOR ?? derivedBestiary.sor },
         x: pos.x,
         z: pos.z,
         facing: draft.team === 'blue' ? Math.PI / 2 : -Math.PI / 2,
@@ -1927,15 +2035,24 @@ export function createCombatMatch(
         maxHp: scaledMaxHp,
         pm: sub.maxPm,
         maxPm: sub.maxPm,
+        def: resolvedDef,
+        defm: resolvedDefm,
         physicalRd: resolvedIsBoss
           ? Math.round((sub.physicalRd + tierRdBonus) * BOSS_RD_MULTIPLIER)
-          : sub.physicalRd + tierRdBonus,
+          : derivedBestiary.rd + tierRdBonus,
         physicalRdShred: 0,
         magicRd: resolvedIsBoss
           ? Math.round((sub.magicRd + tierRdBonus) * BOSS_RD_MULTIPLIER)
-          : sub.magicRd + tierRdBonus,
-        baseFlee: sub.baseFlee,
-        speed: sub.speed,
+          : computeCanonicalRdFromDef(resolvedDefm) + tierRdBonus,
+        baseFlee: Math.max(
+          0,
+          (resolvedIsBoss ? sub.baseFlee : derivedBestiary.flee) +
+            getArchetypeFleeTrait(getEnemyArchetypeIdForSpecies(subId, sub), resolvedIsBoss),
+        ),
+        accuracy: derivedBestiary.accuracy,
+        atk: derivedBestiary.atk,
+        matk: derivedBestiary.matk,
+        speed: resolvedIsBoss ? sub.speed : derivedBestiary.speed,
         initMod: sub.initMod,
         initiative,
         initiativeRoll: initRoll,
@@ -1943,8 +2060,8 @@ export function createCombatMatch(
         weaponDamage: 0,
         damageScale: draft.damageScale ?? 1,
         magicGearDamage: 0,
-        weaponRange: sub.range,
-        isRangedWeapon: sub.isRanged,
+        weaponRange: resolvedIsBoss ? sub.range : derivedBestiary.range,
+        isRangedWeapon: sub.isRanged || (!resolvedIsBoss && derivedBestiary.range > 1),
         shieldRd: 0,
         hasDualWield: false,
         hasShield: false,
@@ -2018,17 +2135,19 @@ export function createCombatMatch(
     }
 
     const prof = resolveProfessionId(draft.profession);
-    const cleanLoadout = sanitizeLoadoutForCombatant(draft.loadout, prof);
-    const heroSkills = { ...(draft.skills ?? {}) };
+    const clampedDraft = clampDraftAttributesToCap(draft).draft;
+    const cleanLoadout = sanitizeLoadoutForCombatant(clampedDraft.loadout, prof);
+    const heroSkills = { ...(clampedDraft.skills ?? {}) };
     const derived = computeDerivedUnitStats(
       prof,
       'human',
       cleanLoadout,
-      draft.humanBonusAttrs,
-      draft.baseAttributesOverride,
+      clampedDraft.humanBonusAttrs,
+      clampedDraft.baseAttributesOverride,
       options?.metaBonus,
       heroSkills,
-      draft.allocatedAttributes,
+      clampedDraft.allocatedAttributes,
+      clampedDraft.level ?? 1,
     );
     const initiative = derived.initMod + initRoll;
     const firstRoundPa = Math.min(
@@ -2070,10 +2189,21 @@ export function createCombatMatch(
       maxHp: derived.maxHp,
       pm: initialPm,
       maxPm: derived.maxPm,
+      def: derived.def,
+      defm: derived.defm,
       physicalRd: derived.physicalRd,
       physicalRdShred: 0,
       magicRd: derived.magicRd,
       baseFlee: derived.baseFlee,
+      accuracy: derived.accuracy,
+      perfectDodge: derived.perfectDodge,
+      perfectDodgeGearBonus: derived.perfectDodgeGearBonus ?? 0,
+      critChanceBonus: derived.critChanceBonus,
+      critDamageBonus: derived.critDamageBonus,
+      statusResistFromVig: derived.statusResistFromVig,
+      procChancePct: derived.procChancePct,
+      atk: derived.atk,
+      matk: derived.matk,
       speed: derived.speed,
       initMod: derived.initMod,
       initiative,
@@ -2124,6 +2254,7 @@ export function createCombatMatch(
       overloadMovePenalty: 0,
       cooldowns: {},
       status: createEmptyUnitStatus(),
+      doctrine: cloneDoctrineProfile(resolveDoctrineForDraft(draft)),
     };
   };
 
@@ -2380,11 +2511,19 @@ export function createCombatMatch(
 
     for (const draft of interleaved) {
       const s = getDraftFootprintSize(draft);
-      let chosen = candidates.find(
-        (c) =>
-          canSpawnDraftAt(draft, c.x, c.z) &&
-          units.every((u) => unitGridDistance(u, { x: c.x, z: c.z, footprintSize: s }) >= 2),
-      );
+      const manualPos =
+        draft.team === 'blue' ? options?.manualPositions?.[draft.draftId] : undefined;
+      let chosen: GridCoord | undefined =
+        manualPos && canSpawnDraftAt(draft, manualPos.x, manualPos.z)
+          ? manualPos
+          : undefined;
+      if (!chosen) {
+        chosen = candidates.find(
+          (c) =>
+            canSpawnDraftAt(draft, c.x, c.z) &&
+            units.every((u) => unitGridDistance(u, { x: c.x, z: c.z, footprintSize: s }) >= 2),
+        );
+      }
       if (!chosen) {
         chosen = findOrCarveFootprintSpawn(draft, [candidates]) ?? undefined;
       }
@@ -2472,7 +2611,11 @@ export function createCombatMatch(
     };
 
     for (const draft of blueDrafts) {
-      const coord = resolveForcedPos(draft, false) ?? pickSplitCoord(draft, bluePrimaryPool, blueSecondaryPool);
+      const manualPos = options?.manualPositions?.[draft.draftId];
+      const coord =
+        (manualPos && canSpawnDraftAt(draft, manualPos.x, manualPos.z) ? manualPos : null) ??
+        resolveForcedPos(draft, false) ??
+        pickSplitCoord(draft, bluePrimaryPool, blueSecondaryPool);
       if (!coord) break;
       units.push(createUnitFromDraft(draft, coord));
     }
@@ -2551,6 +2694,13 @@ export function createCombatMatch(
           if (!chosen) break;
           units.push(createUnitFromDraft(draft, chosen));
           continue;
+        }
+        if (!isRedTeam) {
+          const manualPos = options?.manualPositions?.[draft.draftId];
+          if (manualPos && canSpawnDraftAt(draft, manualPos.x, manualPos.z)) {
+            units.push(createUnitFromDraft(draft, manualPos));
+            continue;
+          }
         }
         if (draft.forcedPos && canSpawnDraftAt(draft, draft.forcedPos.x, draft.forcedPos.z)) {
           units.push(createUnitFromDraft(draft, draft.forcedPos));
@@ -2791,6 +2941,25 @@ export function createCombatMatch(
     })),
   };
 
+  const seedSignature = [
+    mapSeed,
+    mapWidth,
+    mapHeight,
+    ...units.map(
+      (u) =>
+        `${u.draftId}:${u.team}:${u.x},${u.z}:${u.loadout.mainHand}:${u.loadout.armor}:${u.doctrine?.archetypeId ?? ''}`,
+    ),
+  ].join('|');
+  const battleSeed = hashStringToSeed(seedSignature);
+  const rngState = createDeterministicRngState(battleSeed);
+
+  const resolvedObjectiveConfig =
+    options?.objectiveConfig ??
+    (contractRuntime ? resolveObjectiveConfigFromCardOrContract(null, contractRuntime) : null);
+  const objectiveRuntime: CombatObjectiveRuntime | null = resolvedObjectiveConfig
+    ? buildInitialObjectiveRuntime(resolvedObjectiveConfig, grid, units, contractRuntime)
+    : null;
+
   return {
     state: {
       phase: 'combat',
@@ -2798,6 +2967,8 @@ export function createCombatMatch(
       mapWidth,
       mapHeight,
       mapSeed,
+      battleSeed,
+      rngState,
       biome: options?.biome ?? 'default',
       weather,
       grid,
@@ -2809,6 +2980,7 @@ export function createCombatMatch(
       logs,
       stats: createInitialStats(units),
       contractRuntime,
+      objectiveRuntime,
     },
     visuals: initVisuals,
     sounds: ['dice', 'turn_start'],
@@ -3068,14 +3240,8 @@ function computeAttackVsUnitNumbers(
   const situationalNotes: string[] = [];
   const targetStripped = target.status.shieldStrippedTurns > 0;
 
-  const coverFleeBonus =
-    coverLevel === 'half' && !skill.ignoresHalfCover && isRangedAttack ? 4 : 0;
-  if (coverFleeBonus > 0) {
-    fleeMod += coverFleeBonus;
-    situationalNotes.push(`Meia Cobertura (+${coverFleeBonus} ESQ)`);
-  } else if (coverLevel === 'half' && skill.ignoresHalfCover) {
-    situationalNotes.push('Ignora Meia Cobertura');
-  }
+  // RO Online: sem bônus de cobertura (obstáculos permanecem apenas como bloqueio físico/LoS)
+  const coverFleeBonus = 0;
 
   if (targetHigh) {
     fleeMod += 3;
@@ -3724,10 +3890,10 @@ export function getSkillPreview(
     return invalid('Monstros podem realizar apenas 1 ação (ataque, habilidade ou manobra) por turno');
   }
   if (skill.isBasicAttack && attacker.usedBasicAttackThisTurn) {
-    return invalid('Limite: 1 Ataque Básico por turno (não combina com Rajada de Flechas ou A outra face)');
+    return invalid('Limite: apenas 1 ataque básico ou habilidade de dano por turno');
   }
   if (skill.exclusiveWithBasicAttack && attacker.usedBasicAttackThisTurn) {
-    return invalid('Não pode combinar com Ataque Básico no mesmo turno');
+    return invalid('Limite: apenas 1 ataque básico ou habilidade de dano por turno');
   }
   if (
     attacker.status.preparedReaction &&
@@ -3816,7 +3982,9 @@ export function getSkillPreview(
 
   // 1. Tile Barrier (Escudo Sagrado / Angelus)
   if (skill.targetType === 'tile_barrier') {
-    if (dist > effectiveRange) return invalid(`Fora do alcance (${dist}/${effectiveRange})`);
+    if (!isCoordWithinAttackRange(attacker, tx, tz, effectiveRange)) {
+      return invalid(`Fora do alcance (${dist}/${effectiveRange})`);
+    }
     const tile = state.grid[tz]?.[tx];
     if (!tile || !isTilePassable(tile)) return invalid('Casela bloqueada');
     const barrierTiles: GridCoord[] = [{ x: tx, z: tz }];
@@ -4083,7 +4251,7 @@ export function getSkillPreview(
     };
   }
 
-  if (dist > effectiveRange) {
+  if (!isCoordWithinAttackRange(attacker, tx, tz, effectiveRange)) {
     return invalid(`Fora do alcance (${dist}/${effectiveRange} caselas)`);
   }
 
@@ -4629,6 +4797,9 @@ export function getSkillPreview(
 
       if (!skill.healCanDamageUndeadOrShadow || !isUndeadOrShadow) {
         return invalid('Selecione um aliado');
+      }
+      if (attacker.usedBasicAttackThisTurn) {
+        return invalid('Limite: apenas 1 ataque básico ou habilidade de dano por turno');
       }
       const los = evaluateLineOfSightAndCover(state.grid, state.mapSize, state.units, attacker.x, attacker.z, tx, tz);
       if (!los.hasLoS) return invalid('Sem Linha de Visão');
@@ -5227,7 +5398,9 @@ function triggerPreparedReactionsAlongPath(
     const effRange = getEffectiveSkillRange(reactor, basicAttack);
     const movingAtCoord = { x: coord.x, z: coord.z, footprintSize: movingUnit.footprintSize };
     const d = unitGridDistance(reactor, movingAtCoord);
-    if (d === 0 || d > effRange) return { inThreat: false, cover: 'none' };
+    if (d === 0 || !isTargetWithinAttackRange(reactor, movingAtCoord, effRange)) {
+      return { inThreat: false, cover: 'none' };
+    }
 
     const reactPair = getClosestFootprintTilePair(reactor, movingAtCoord);
     // Always verify strict Line of Sight (blocks walls, pillars, temp pillars, and diagonal wall corners)
@@ -5678,6 +5851,16 @@ function cloneUnits(units: CombatUnit[]): CombatUnit[] {
     status: { ...u.status },
     statusResistances: u.statusResistances ? { ...u.statusResistances } : undefined,
     backpack: u.backpack ? u.backpack.map((e) => ({ ...e })) : undefined,
+    creatureTags: u.creatureTags ? [...u.creatureTags] : undefined,
+    immuneElements: u.immuneElements ? [...u.immuneElements] : undefined,
+    absorbElements: u.absorbElements ? [...u.absorbElements] : undefined,
+    rt: u.rt
+      ? {
+          ...u.rt,
+          casting: u.rt.casting ? { ...u.rt.casting } : null,
+          consuming: u.rt.consuming ? { ...u.rt.consuming } : null,
+        }
+      : undefined,
   }));
 }
 
@@ -5697,6 +5880,13 @@ function handleSlainUnitPassive(
   stats: MatchStats,
   depth = 0,
 ): void {
+  // Apenas heróis do jogador ficam invisíveis para permitir Ressuscitar; inimigos desaparecem totalmente.
+  slain.hasCorpse =
+    !slain.isMonster && slain.team === 'blue' && !slain.summonedByUnitId && !slain.isEscortNpc;
+  if (slain.rt) {
+    slain.rt.casting = null;
+    slain.rt.consuming = null;
+  }
   sounds.push(slain.team === 'blue' ? 'ally_death' : 'unit_death');
   const { width: mapW, height: mapH } = getGridDimensions(grid);
   if (slain.deathFirePool) {
@@ -5843,6 +6033,7 @@ function handleSlainUnitPassive(
           !units.some((u) => u.alive && u.x === c.x && u.z === c.z),
       );
       if (spawnCoord) {
+        const hatchDerived = deriveBestiaryCanonicalStats(hatchSub);
         const hatchMaxHp = Math.max(20, Math.round(hatchSub.maxHp));
         const hatchHp = Math.max(12, Math.round(hatchMaxHp * 0.5));
         const initRoll = rollDie(6);
@@ -5857,11 +6048,14 @@ function handleSlainUnitPassive(
           visualScale: 1,
           race: 'human',
           element: hatchSub.element,
+          creatureTags: hatchSub.creatureTags ?? hatchDerived.creatureTags,
+          immuneElements: hatchSub.immuneElements,
+          absorbElements: hatchSub.absorbElements,
           equippedArmorName: hatchSub.equippedArmorName,
           loadout: { ...slain.loadout },
           level: 1,
           skills: {},
-          attributes: { ...hatchSub.attributes },
+          attributes: { ...hatchSub.attributes, SOR: hatchSub.attributes.SOR ?? hatchDerived.sor },
           x: spawnCoord.x,
           z: spawnCoord.z,
           facing: slain.facing,
@@ -5869,11 +6063,16 @@ function handleSlainUnitPassive(
           maxHp: hatchMaxHp,
           pm: hatchSub.maxPm,
           maxPm: hatchSub.maxPm,
-          physicalRd: hatchSub.physicalRd,
+          def: hatchDerived.def,
+          defm: hatchDerived.defm,
+          physicalRd: hatchDerived.rd,
           physicalRdShred: 0,
-          magicRd: hatchSub.magicRd,
-          baseFlee: hatchSub.baseFlee,
-          speed: hatchSub.speed,
+          magicRd: computeCanonicalRdFromDef(hatchDerived.defm),
+          baseFlee: hatchDerived.flee,
+          accuracy: hatchDerived.accuracy,
+          atk: hatchDerived.atk,
+          matk: hatchDerived.matk,
+          speed: hatchDerived.speed,
           initMod: hatchSub.initMod,
           initiative: hatchSub.initMod + initRoll,
           initiativeRoll: initRoll,
@@ -5881,8 +6080,8 @@ function handleSlainUnitPassive(
           weaponDamage: 0,
           damageScale: slain.damageScale ?? 1,
           magicGearDamage: 0,
-          weaponRange: hatchSub.range,
-          isRangedWeapon: hatchSub.isRanged,
+          weaponRange: hatchDerived.range,
+          isRangedWeapon: hatchSub.isRanged || hatchDerived.range > 1,
           shieldRd: 0,
           hasDualWield: false,
           hasShield: false,
@@ -6074,26 +6273,7 @@ function triggerBarrelExplosion(
           wasAliveBefore,
         );
 
-        dicePopups.push({
-          id: nextId('dicepop'),
-          kind: 'save',
-          title: 'Esquiva de Explosão (ESQ)',
-          subtitle: `Barril Explosivo → ${victim.name}`,
-          team: victim.team,
-          diceLabel: '1d20 + ESQ',
-          rolledValues: [agiRoll],
-          chosenValue: agiRoll,
-          bonuses: [{ label: 'ESQ', value: `+${victim.baseFlee}` }],
-          totalValue: totalEscape,
-          defenseLabel: 'DC Explosão',
-          defenseValue: dc,
-          defenseDetail: 'Esquiva para ½ dano',
-          outcome: dodgedHalf ? 'save_pass' : 'save_fail',
-          outcomeText: dodgedHalf ? 'ESQUIVOU (½ Dano)' : 'ATINGIDO (Dano Total)',
-          damageSummary: `${preRd} Fogo − ${victim.magicRd} RD Mág = ${finalDmg} PV${
-            barrelRes.minFloorApplied ? ' (Mín. 20%)' : ''
-          }`,
-        });
+        // Esquiva de Explosão rolada em segredo (registrada apenas no log e texto flutuante)
 
         visuals.push({
           id: nextId('vfx'),
@@ -6247,6 +6427,7 @@ function rollStatusApplicationSave(
     logs: CombatLogEntry[];
     visuals: VisualEvent[];
     dicePopups: DicePopupEvent[];
+    rng?: DeterministicRngState;
   },
   options?: {
     chanceHintPct?: number;
@@ -6256,13 +6437,36 @@ function rollStatusApplicationSave(
 ): boolean {
   const { dc, levelLabel } = getStatusAttackSaveDc(attacker, options?.chanceHintPct);
   const vigBonus = defender.attributes.VIG;
+  // Seção 6.5.3 — Resistência a status = min(50, floor(VIG * 1.5)) + equipamento
+  const vigResistPct = computeCanonicalStatusResistFromVig(vigBonus);
+  const sorBonus = Math.floor((attacker.attributes.SOR ?? 2) / 4);
   const extraBonus = options?.extraResistBonus ?? 0;
-  const roll = rollDie(20);
-  const total = roll + vigBonus + extraBonus;
-  const resisted = roll === 20 ? true : roll === 1 ? false : total >= dc;
+  // Passo 13: sorteio determinístico por Shuffle Bag (< 5% independente, >= 5% saco)
+  const resistChancePct = Math.max(
+    0,
+    Math.min(
+      95,
+      Math.round(vigResistPct + extraBonus * 4 - Math.max(0, dc - 12) * 2 - sorBonus * 2),
+    ),
+  );
+  const resisted = stateContext.rng
+    ? drawFromShuffleBag(stateContext.rng, defender.id, 'status_resist', resistChancePct)
+    : (() => {
+        const roll = rollDie(20);
+        const total = roll + vigBonus + extraBonus;
+        return roll === 20 ? true : roll === 1 ? false : total >= dc;
+      })();
 
   if (!resisted) {
     options?.triggeredSynergies?.push(statusLabel);
+    stateContext.visuals.push({
+      id: nextId('vfx'),
+      type: 'floating_text',
+      to: { x: defender.x, z: defender.z },
+      color: '#c084fc',
+      text: statusLabel,
+      delayMs: 140,
+    });
   }
 
   stateContext.logs.push({
@@ -6275,7 +6479,7 @@ function rollStatusApplicationSave(
     actorClass: defender.unitClass,
     category: 'status',
     title: `Teste de Vigor (${statusLabel}) — ${defender.name} vs ${attacker.name} (${levelLabel})`,
-    summary: `1d20(${roll}) + VIG(${vigBonus})${extraBonus > 0 ? ` + Resist(${extraBonus})` : ''} = ${total} vs DC ${dc} (${sourceName}) → ${
+    summary: `Resistência ${resistChancePct}% (VIG ${vigBonus}${extraBonus > 0 ? ` +${extraBonus}` : ''} vs DC ${dc}, ${sourceName}) → ${
       resisted ? `RESISTIU a ${statusLabel}!` : `Falhou e sofreu ${statusLabel}!`
     }`,
   });
@@ -6295,6 +6499,7 @@ function resolveSingleTargetAttack(
     sounds: SoundEventType[];
     dicePopups: DicePopupEvent[];
     stats: MatchStats;
+    rng?: DeterministicRngState;
   },
   attacker: CombatUnit,
   targetEnemy: CombatUnit,
@@ -6522,28 +6727,49 @@ function resolveSingleTargetAttack(
     }
   }
 
+  // Pipeline Canônico de 13 Etapas (Bíblia de Modificação — Seção 3.2)
+  const rng =
+    stateContext.rng ??
+    createDeterministicRngState(
+      hashStringToSeed(`${round}:${attacker.id}:${targetEnemy.id}:${skill.id}`),
+    );
+  const attackerElev = grid[attacker.z]?.[attacker.x]?.elevation ?? 0;
+  const defenderElev = grid[targetEnemy.z]?.[targetEnemy.x]?.elevation ?? 0;
+  let terrainMult = 1.0;
+  if (attackerElev > defenderElev) terrainMult *= 1.1;
+  else if (attackerElev < defenderElev) terrainMult *= 0.9;
+  // RO Online: obstáculos não aplicam penalidade de cobertura ao dano.
+
   const autoFail = guaranteedAutoHit ? 'Golpe Garantido' : calc.autoFailReason;
-  const d20Roll = autoFail ? 1 : rollDie(20);
-  const totalDodge = autoFail ? 0 : d20Roll + calc.defenderFleeTotal;
   const isParalyzedMelee = targetEnemy.status.paralyzedTurns > 0 && !calc.isRangedAttack;
 
-  let isHit = false;
-  let isCrit = false;
+  const canonical = resolveCanonicalDamagePipeline({
+    attacker,
+    defender: targetEnemy,
+    skill,
+    damageKind: calc.damageKind,
+    attackElement: calc.attackElement,
+    isBasicAttack: Boolean(skill.isBasicAttack),
+    sizeMult: 1.0,
+    terrainMult,
+    accuracyBonus: autoFail ? 200 : calc.attackerDc - BASE_ATTACK_DC,
+    fleeBonus: calc.fleeMod,
+    critChanceBonus: isParalyzedMelee ? 100 : 0,
+    rdBonus: calc.effectiveRd - (calc.damageKind === 'magic' ? targetEnemy.magicRd : targetEnemy.physicalRd),
+    rng,
+  });
 
-  if (autoFail) {
-    isHit = true;
-    isCrit = !guaranteedAutoHit && isParalyzedMelee;
-  } else if (d20Roll === 1) {
-    isHit = true;
-    isCrit = true;
-  } else if (d20Roll === 20) {
-    isHit = false;
-  } else {
-    isHit = totalDodge < calc.attackerDc;
-    if (isHit && d20Roll <= calc.critRollThreshold) {
-      isCrit = true;
-    }
-  }
+  const isHit =
+    canonical.outcome === 'hit' ||
+    canonical.outcome === 'crit' ||
+    canonical.outcome === 'absorb';
+  const isCrit = canonical.outcome === 'crit';
+  const isPerfectDodge = canonical.outcome === 'perfect_dodge';
+  const isElementImmune = canonical.outcome === 'immune';
+  const isElementAbsorb = canonical.outcome === 'absorb';
+
+  const d20Roll = isHit ? (isCrit ? 1 : 10) : 20;
+  const totalDodge = targetEnemy.baseFlee + calc.fleeMod;
 
   const dodgeBreakdown: InvertedDodgeBreakdown = {
     attackerDc: calc.attackerDc,
@@ -6895,23 +7121,32 @@ function resolveSingleTargetAttack(
       }
     }
 
-    dicePopups.push({
-      id: nextId('dicepop'),
-      kind: 'dodge',
-      title: `Esquiva Invertida — ${skill.name}${hitLabelSuffix}`,
-      subtitle: `${targetEnemy.name} esquiva de ${attacker.name}`,
-      team: targetEnemy.team,
-      diceLabel: '1d20 + ESQ',
-      rolledValues: [d20Roll],
-      chosenValue: d20Roll,
-      bonuses: dodgeBonuses,
-      totalValue: totalDodge,
-      defenseLabel: 'DC do Ataque',
-      defenseValue: calc.attackerDc,
-      defenseDetail: calc.dcParts.join(' '),
-      outcome: 'miss',
-      outcomeText: d20Roll === 20 ? 'ESQUIVA PERFEITA (20)!' : 'ESQUIVOU!',
-    });
+    // Esquiva rolada em segredo (registrada apenas no log e texto flutuante)
+
+    if (isElementImmune) {
+      visuals.push({
+        id: nextId('vfx'),
+        type: 'floating_text',
+        to: { x: targetEnemy.x, z: targetEnemy.z },
+        color: '#c084fc',
+        text: 'Imune',
+        delayMs: vfxDelayMs > 0 ? vfxDelayMs : undefined,
+      });
+      logs.push({
+        id: nextId('log'),
+        timestamp: formatTimeNow(),
+        round,
+        actorId: attacker.id,
+        actorName: attacker.name,
+        actorTeam: attacker.team,
+        actorClass: attacker.unitClass,
+        category: 'damage',
+        title: `${targetEnemy.name} é imune a ${calc.attackElement} (${skill.name})`,
+        summary: `Imunidade elemental anulou 100% do dano (ignora o piso mínimo de 1).`,
+        totalDamage: 0,
+      });
+      return false;
+    }
 
     visuals.push({
       id: nextId('vfx'),
@@ -6921,7 +7156,7 @@ function resolveSingleTargetAttack(
       targetUnitId: targetEnemy.id,
       attackerUnitId: attacker.id,
       isHit: false,
-      color: '#94a3b8',
+      color: isPerfectDodge ? '#67e8f9' : '#94a3b8',
       delayMs: vfxDelayMs > 0 ? vfxDelayMs : undefined,
     });
 
@@ -6929,16 +7164,18 @@ function resolveSingleTargetAttack(
       id: nextId('vfx'),
       type: 'floating_text',
       to: { x: targetEnemy.x, z: targetEnemy.z },
-      color: '#38bdf8',
-      text: 'ESQUIVOU',
-      subtext: [
-        hitLabelSuffix.trim() || null,
-        slippedAfterDodge
-          ? `Caído no gelo · ${totalDodge} ≥ DC ${calc.attackerDc}`
-          : `${totalDodge} ≥ DC ${calc.attackerDc}`,
-      ]
-        .filter(Boolean)
-        .join(' · '),
+      color: isPerfectDodge ? '#67e8f9' : '#38bdf8',
+      text: isPerfectDodge ? 'Esquiva Perfeita' : 'ESQUIVOU',
+      subtext: isPerfectDodge
+        ? `Sorte (${canonical.perfectDodgePct}%)`
+        : [
+            hitLabelSuffix.trim() || null,
+            slippedAfterDodge
+              ? `Caído no gelo · Acerto ${canonical.hitChancePct}%`
+              : `Acerto ${canonical.hitChancePct}%`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
       delayMs: vfxDelayMs > 0 ? vfxDelayMs : undefined,
     });
 
@@ -6951,10 +7188,14 @@ function resolveSingleTargetAttack(
       actorTeam: attacker.team,
       actorClass: attacker.unitClass,
       category: 'damage',
-      title: `${targetEnemy.name} esquivou de ${attacker.name} (${skill.name}${hitLabelSuffix})`,
-      summary: `Esquiva ${totalDodge} (1d20[${d20Roll}] + ${calc.defenderFleeTotal} ESQ) ≥ DC ${calc.attackerDc}${
-        slippedAfterDodge ? ' · Escorregou no gelo após esquivar!' : ''
-      }`,
+      title: isPerfectDodge
+        ? `${targetEnemy.name} ativou Esquiva Perfeita contra ${attacker.name} (${skill.name}${hitLabelSuffix})`
+        : `${targetEnemy.name} esquivou de ${attacker.name} (${skill.name}${hitLabelSuffix})`,
+      summary: isPerfectDodge
+        ? `Passo 2 (Esquiva Perfeita ${canonical.perfectDodgePct}%) anulou o ataque básico físico ignorando Precisão.`
+        : `Passo 4 (Chance de Acerto ${canonical.hitChancePct}%, Shuffle Bag) resultou em esquiva${
+            slippedAfterDodge ? ' · Escorregou no gelo após esquivar!' : ''
+          }`,
       dodgeRoll: dodgeBreakdown,
       totalDamage: 0,
     });
@@ -7037,6 +7278,39 @@ function resolveSingleTargetAttack(
     return false;
   }
 
+  // Passo 6 — Absorção elemental converte o golpe em cura
+  if (isElementAbsorb && canonical.absorbedHeal > 0) {
+    const beforeAbs = targetEnemy.hp;
+    targetEnemy.hp = Math.min(targetEnemy.maxHp, targetEnemy.hp + canonical.absorbedHeal);
+    const healed = targetEnemy.hp - beforeAbs;
+    sounds.push('heal');
+    visuals.push({
+      id: nextId('vfx'),
+      type: 'floating_text',
+      to: { x: targetEnemy.x, z: targetEnemy.z },
+      color: '#34d399',
+      text: `+${healed}`,
+      delayMs: vfxDelayMs > 0 ? vfxDelayMs : undefined,
+    });
+    logs.push({
+      id: nextId('log'),
+      timestamp: formatTimeNow(),
+      round,
+      actorId: attacker.id,
+      actorName: attacker.name,
+      actorTeam: attacker.team,
+      actorClass: attacker.unitClass,
+      category: 'heal',
+      title: `${targetEnemy.name} absorveu ${calc.attackElement} de ${attacker.name} (+${healed} PV)`,
+      summary: `Absorção elemental converteu o dano em cura (${beforeAbs} → ${targetEnemy.hp} PV).`,
+      healAmount: healed,
+      hpBefore: beforeAbs,
+      hpAfter: targetEnemy.hp,
+      maxHp: targetEnemy.maxHp,
+    });
+    return true;
+  }
+
   // HIT!
   if (calc.isRangedAttack) {
     if (calc.damageKind === 'magic') {
@@ -7055,49 +7329,35 @@ function resolveSingleTargetAttack(
     stats.synergiesTriggered += triggeredSynergies.length;
   }
 
-  const dodgeMargin = autoFail ? 10 : calc.attackerDc - totalDodge;
-  const dodgeImpact = computeDodgeDamageMultiplier(dodgeMargin, autoFail, isCrit);
-  dodgeBreakdown.dodgeMargin = dodgeMargin;
-  dodgeBreakdown.dodgeDamageMult = dodgeImpact.mult;
-  dodgeBreakdown.dodgeTierLabel = dodgeImpact.tierLabel;
-
-  const critMult = isCrit ? calc.critMultiplier : 1.0;
-  let effectiveRawDamage = calc.rawDamage;
-  if (
-    skill.flatMonsterDamage !== undefined &&
-    skill.flatMonsterDamage > 0 &&
-    skill.flatMonsterDamageMin !== undefined &&
-    skill.flatMonsterDamageMax !== undefined &&
-    skill.flatMonsterDamageMax >= skill.flatMonsterDamageMin
-  ) {
-    const rolledFlat =
-      skill.flatMonsterDamageMin +
-      Math.floor(Math.random() * (skill.flatMonsterDamageMax - skill.flatMonsterDamageMin + 1));
-    effectiveRawDamage = Math.max(
-      1,
-      Math.round(calc.rawDamage * (rolledFlat / skill.flatMonsterDamage)),
-    );
-  }
-  const scaledBeforeElem = Math.round(effectiveRawDamage * critMult * dodgeImpact.mult);
-  const afterElem = Math.round(scaledBeforeElem * calc.elemMult * calc.amuletResistMult);
-  const rdResult = applyRdWithMinimumFloor(afterElem, calc.effectiveRd);
+  const dodgeImpact = {
+    mult: 1.0,
+    tierLabel: isCrit ? 'Crítico Canônico' : `Acerto ${canonical.hitChancePct}%`,
+  };
+  const critMult = canonical.critMult;
+  const afterElem = Math.round(canonical.baseDamage * canonical.elementMult * canonical.sizeMult * canonical.terrainMult);
+  const rdResult = {
+    mitigated: Math.round(canonical.effectiveRd),
+    finalDamage: canonical.finalDamage,
+    minFloorApplied: canonical.finalDamage <= 1,
+  };
   const assumptioMult = calc.assumptioMult ?? 1;
-  const finalDamage =
-    assumptioMult < 1 && rdResult.finalDamage > 0
-      ? Math.max(1, Math.round(rdResult.finalDamage * assumptioMult))
-      : rdResult.finalDamage;
+  const damageScaleMult = attacker.damageScale ?? 1;
+  const finalDamage = Math.max(
+    1,
+    Math.round(canonical.finalDamage * damageScaleMult * assumptioMult),
+  );
 
   const damageParts: DamagePart[] = [
     {
       label: `${skill.name} (${calc.attackElement})`,
-      formulaText: `Bruto ${effectiveRawDamage}${isCrit ? ` ×${critMult} Crít` : ''} ×${Math.round(
-        dodgeImpact.mult * 100,
-      )}% ${dodgeImpact.tierLabel.split(' ')[0]}${
-        calc.elemMult !== 1 ? ` ×${Math.round(calc.elemMult * 100)}% Elem` : ''
-      }${calc.amuletResistMult < 1 ? ' ×75% Amul' : ''} ×64% Ritmo${
-        assumptioMult < 1 ? ` ×${Math.round(assumptioMult * 100)}% Assumptio` : ''
-      }`,
-      amount: Math.max(1, Math.round(afterElem * GLOBAL_DAMAGE_MULTIPLIER * assumptioMult)),
+      formulaText: `Base ${canonical.baseDamage.toFixed(1)} (×${canonical.skillMult.toFixed(2)})${
+        canonical.elementMult !== 1 ? ` ×${canonical.elementMult} Elem` : ''
+      }${canonical.terrainMult !== 1 ? ` ×${canonical.terrainMult.toFixed(2)} Terreno` : ''}${
+        isCrit
+          ? ` ×${critMult.toFixed(2)} Crít (ignora DEF)`
+          : ` ×${canonical.defenseFactor.toFixed(2)} DEF(${canonical.defenseValue})`
+      } − RD ${canonical.effectiveRd.toFixed(1)}`,
+      amount: finalDamage,
       element: calc.attackElement,
       damageKind: calc.damageKind,
     },
@@ -7183,14 +7443,6 @@ function resolveSingleTargetAttack(
       if (tryApplyStatus('Silêncio', skill.name, { chanceHintPct: skill.statusChancePct })) {
         const silTurns = skill.statusTurns ?? 1;
         targetEnemy.status.silencedTurns = Math.max(targetEnemy.status.silencedTurns ?? 0, silTurns);
-        visuals.push({
-          id: nextId('vfx'),
-          type: 'floating_text',
-          to: { x: targetEnemy.x, z: targetEnemy.z },
-          color: '#c084fc',
-          text: 'SILENCIADO!',
-          subtext: 'Skills bloqueadas',
-        });
         debuffsAppliedThisHit += 1;
       }
     } else if (skill.appliesStatus === 'asleep') {
@@ -7199,14 +7451,6 @@ function resolveSingleTargetAttack(
       } else if (tryApplyStatus('Sono', skill.name, { chanceHintPct: skill.statusChancePct })) {
         const sleepTurns = skill.statusTurns ?? 1;
         targetEnemy.status.asleepTurns = Math.max(targetEnemy.status.asleepTurns ?? 0, sleepTurns);
-        visuals.push({
-          id: nextId('vfx'),
-          type: 'floating_text',
-          to: { x: targetEnemy.x, z: targetEnemy.z },
-          color: '#818cf8',
-          text: 'SONO!',
-          subtext: `Incapacitado ${sleepTurns}t`,
-        });
         debuffsAppliedThisHit += 1;
       }
     } else if (skill.appliesStatus === 'paralyzed') {
@@ -7700,8 +7944,80 @@ function resolveSingleTargetAttack(
   const hpBefore = targetEnemy.hp;
   const targetWasAlive = targetEnemy.alive;
   targetEnemy.hp = Math.max(0, targetEnemy.hp - totalDamage);
+  if (totalDamage > 0) {
+    attacker.totalDamageDealt = (attacker.totalDamageDealt ?? 0) + totalDamage;
+    targetEnemy.lastDamagedByUnitId = attacker.id;
+    if (targetEnemy.rt) {
+      targetEnemy.rt.tookFirstDamage = true;
+    }
+  }
+  if (totalDamage > 0 && targetEnemy.rt?.consuming) {
+    // Seção 2.5 — Uso de consumível (0,8s) é interrompido por dano
+    const interruptedLabel = targetEnemy.rt.consuming.label;
+    targetEnemy.rt.consuming = null;
+    targetEnemy.rt.decisionTimerSec = 0;
+    visuals.push({
+      id: nextId('vfx'),
+      type: 'floating_text',
+      to: { x: targetEnemy.x, z: targetEnemy.z },
+      color: '#c084fc',
+      text: 'Interrompido',
+    });
+    logs.push({
+      id: nextId('log'),
+      timestamp: formatTimeNow(),
+      round,
+      actorId: targetEnemy.id,
+      actorName: targetEnemy.name,
+      actorTeam: targetEnemy.team,
+      actorClass: targetEnemy.unitClass,
+      category: 'status',
+      title: `Consumível interrompido — ${targetEnemy.name}`,
+      summary: `O dano de ${attacker.name} interrompeu o uso de ${interruptedLabel}.`,
+    });
+  }
+  if (
+    totalDamage > 0 &&
+    targetEnemy.rt?.casting &&
+    targetEnemy.rt.casting.interruptible &&
+    (targetEnemy.hp === 0 ||
+      targetEnemy.status.stunnedTurns > 0 ||
+      (targetEnemy.status.silencedTurns ?? 0) > 0 ||
+      targetEnemy.status.paralyzedTurns > 0 ||
+      targetEnemy.status.petrifiedTurns > 0 ||
+      (targetEnemy.status.asleepTurns ?? 0) > 0)
+  ) {
+    const castName = targetEnemy.rt.casting.skillName;
+    targetEnemy.rt.casting = null;
+    targetEnemy.rt.lastCastInterruptedAtSec = -1; // Marcado e carimbado no tick 20 Hz
+    targetEnemy.rt.decisionTimerSec = 0;
+    visuals.push({
+      id: nextId('vfx'),
+      type: 'floating_text',
+      to: { x: targetEnemy.x, z: targetEnemy.z },
+      color: '#c084fc',
+      text: 'Conjuração Interrompida',
+    });
+    logs.push({
+      id: nextId('log'),
+      timestamp: formatTimeNow(),
+      round,
+      actorId: targetEnemy.id,
+      actorName: targetEnemy.name,
+      actorTeam: targetEnemy.team,
+      actorClass: targetEnemy.unitClass,
+      category: 'status',
+      title: `Conjuração interrompida — ${targetEnemy.name}`,
+      summary: `${castName} foi cancelada por incapacitação ou abate.`,
+    });
+  }
   if (targetEnemy.hp === 0) {
     targetEnemy.alive = false;
+    targetEnemy.hasCorpse =
+      !targetEnemy.isMonster &&
+      targetEnemy.team === 'blue' &&
+      !targetEnemy.summonedByUnitId &&
+      !targetEnemy.isEscortNpc;
     if (targetEnemy.team === 'blue') stats.blueDeaths = (stats.blueDeaths ?? 0) + 1;
   }
 
@@ -7747,30 +8063,7 @@ function resolveSingleTargetAttack(
     }
   }
 
-  dicePopups.push({
-    id: nextId('dicepop'),
-    kind: 'dodge',
-    title: `Esquiva Invertida — ${skill.name}${hitLabelSuffix}`,
-    subtitle: `${targetEnemy.name} vs ${attacker.name}`,
-    team: targetEnemy.team,
-    diceLabel: calc.autoFailReason ? 'Falha Auto' : '1d20 + ESQ',
-    rolledValues: [d20Roll],
-    chosenValue: d20Roll,
-    bonuses: calc.autoFailReason
-      ? [{ label: calc.autoFailReason, value: '0' }]
-      : dodgeBonuses,
-    totalValue: totalDodge,
-    defenseLabel: 'DC do Ataque',
-    defenseValue: calc.attackerDc,
-    defenseDetail: calc.dcParts.join(' '),
-    outcome: isCrit ? 'crit' : 'hit',
-    outcomeText: `${isCrit ? 'ATINGIDO (CRÍTICO!)' : 'ATINGIDO!'} · ${dodgeImpact.tierLabel}`,
-    damageSummary: `${afterElem} ${calc.attackElement} − ${calc.effectiveRd} RD${
-      rdResult.minFloorApplied ? ' (Mín. 20%)' : ''
-    }${
-      collisionBonusDmg ? ` + ${collisionBonusDmg} Colisão` : ''
-    } = ${totalDamage} PV`,
-  });
+  // Esquiva rolada em segredo (registrada apenas no log e texto flutuante)
 
   visuals.push({
     id: nextId('vfx'),
@@ -7822,16 +8115,14 @@ function resolveSingleTargetAttack(
     title: `${attacker.name} atingiu ${targetEnemy.name} (${skill.name}${hitLabelSuffix})${
       isCrit ? ' — CRÍTICO!' : ''
     }`,
-    summary: `Esquiva ${totalDodge} < DC ${calc.attackerDc} (${dodgeImpact.tierLabel}) • Bruto ${afterElem} − RD ${calc.effectiveRd}${
-      rdResult.minFloorApplied ? ' [Mín. 20%]' : ''
-    } = ${totalDamage} PV (${hpBefore} → ${targetEnemy.hp}${
+    summary: `Pipeline 13 Etapas: ${isCrit ? `CRÍTICO ×${critMult.toFixed(2)} (ignora DEF)` : `Acerto ${canonical.hitChancePct}% · DEF ${canonical.defenseValue} (×${canonical.defenseFactor.toFixed(2)})`} • Base ${canonical.baseDamage.toFixed(1)} × Elem ${canonical.elementMult} − RD ${canonical.effectiveRd.toFixed(1)} = ${totalDamage} PV (${hpBefore} → ${targetEnemy.hp}${
       !targetEnemy.alive ? ' [ABATIDO]' : ''
     })`,
     dodgeRoll: dodgeBreakdown,
     damageParts,
     rawDamage: afterElem,
-    elementMultiplier: calc.elemMult,
-    rdAbsorbed: calc.effectiveRd,
+    elementMultiplier: canonical.elementMult,
+    rdAbsorbed: Math.round(canonical.effectiveRd),
     totalDamage,
     hpBefore,
     hpAfter: targetEnemy.hp,
@@ -8085,6 +8376,10 @@ export function executeSkill(
   const visuals: VisualEvent[] = [];
   const sounds: SoundEventType[] = [];
   const dicePopups: DicePopupEvent[] = [];
+  const rng = cloneDeterministicRngState(
+    prevState.rngState,
+    prevState.battleSeed ?? prevState.mapSeed,
+  );
 
   const attacker = units.find((u) => u.id === attackerId && u.alive);
   if (!attacker) return { state: prevState, visuals, sounds, dicePopups };
@@ -8399,6 +8694,7 @@ export function executeSkill(
         );
         if (!spawnCoord) continue;
         const initRoll = rollDie(6);
+        const sumDerived = deriveBestiaryCanonicalStats(sub);
         const displayName = skill.summonWeakenedLabel ? `${sub.name} (Enfraquecida)` : sub.name;
         const scaledMaxHp = Math.max(20, Math.round(sub.maxHp * statScale));
         const summonUnit: CombatUnit = {
@@ -8413,11 +8709,14 @@ export function executeSkill(
           footprintSize: sub.footprintSize ?? 1,
           race: 'human',
           element: sub.element,
+          creatureTags: sub.creatureTags ?? sumDerived.creatureTags,
+          immuneElements: sub.immuneElements,
+          absorbElements: sub.absorbElements,
           equippedArmorName: sub.equippedArmorName,
           loadout: { ...attacker.loadout },
           level: 1,
           skills: {},
-          attributes: { ...sub.attributes },
+          attributes: { ...sub.attributes, SOR: sub.attributes.SOR ?? sumDerived.sor },
           x: spawnCoord.x,
           z: spawnCoord.z,
           facing: attacker.facing,
@@ -8425,11 +8724,20 @@ export function executeSkill(
           maxHp: scaledMaxHp,
           pm: sub.maxPm,
           maxPm: sub.maxPm,
-          physicalRd: Math.max(0, Math.round(sub.physicalRd * statScale)),
+          def: Math.max(1, Math.round(sumDerived.def * statScale)),
+          defm: Math.max(1, Math.round(sumDerived.defm * statScale)),
+          physicalRd: Math.max(0, Math.round(sumDerived.rd * statScale)),
           physicalRdShred: 0,
-          magicRd: Math.max(0, Math.round(sub.magicRd * statScale)),
-          baseFlee: sub.baseFlee,
-          speed: sub.speed,
+          magicRd: Math.max(0, Math.round(computeCanonicalRdFromDef(sumDerived.defm) * statScale)),
+          baseFlee: Math.max(
+            0,
+            sumDerived.flee +
+              getArchetypeFleeTrait(getEnemyArchetypeIdForSpecies(sub.id, sub), false),
+          ),
+          accuracy: sumDerived.accuracy,
+          atk: Math.max(4, Math.round(sumDerived.atk * statScale)),
+          matk: Math.max(4, Math.round(sumDerived.matk * statScale)),
+          speed: sumDerived.speed,
           initMod: sub.initMod,
           initiative: sub.initMod + initRoll,
           initiativeRoll: initRoll,
@@ -8437,8 +8745,8 @@ export function executeSkill(
           weaponDamage: 0,
           damageScale: (attacker.damageScale ?? 1) * statScale,
           magicGearDamage: 0,
-          weaponRange: sub.range,
-          isRangedWeapon: sub.isRanged,
+          weaponRange: sumDerived.range,
+          isRangedWeapon: sub.isRanged || sumDerived.range > 1,
           shieldRd: 0,
           hasDualWield: false,
           hasShield: false,
@@ -8981,14 +9289,14 @@ export function executeSkill(
         style: 'melee',
       });
       resolveSingleTargetAttack(
-        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats },
+        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats, rng },
         attacker,
         destOccupant,
         skill,
         'none',
       );
       const dashContract = cloneContractRuntime(prevState.contractRuntime);
-      return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups, dashContract);
+      return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups, dashContract, rng);
     }
 
     const reactRes = triggerPreparedReactionsAlongPath(
@@ -9089,10 +9397,13 @@ export function executeSkill(
         u.team === attacker.team &&
         aoeTiles.some((c) => unitOccupiesTile(u, c.x, c.z)),
     );
+    const effInt = getEffectiveAttr(attacker, 'INT');
     const healBase =
       Math.round(
-        ((skill.healBase ?? 30) + getEffectiveAttr(attacker, 'INT') * (skill.healIntScale ?? 4.8)) *
-          (1 + (attacker.healBonusPct ?? 0)),
+        computeCanonicalHealSkillAmount(
+          (skill.healBase ?? 30) * (1 + (attacker.healBonusPct ?? 0)),
+          effInt,
+        ),
       ) + (attacker.setFlatHealBonus ?? 0);
     let totalHealed = 0;
     sounds.push('heal');
@@ -9116,6 +9427,7 @@ export function executeSkill(
         subtext: hadRot ? 'Santuário (Podre -50%)' : 'Santuário',
       });
     }
+    if (totalHealed > 0) attacker.hasHealedInCombat = true;
     if (attacker.team === 'blue') stats.blueHealingDone += totalHealed;
     else stats.redHealingDone += totalHealed;
     logs.push({
@@ -9174,7 +9486,8 @@ export function executeSkill(
         return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups);
       }
 
-      // Curar vs Undead / Shadow -> Holy magic damage!
+      // Curar vs Undead / Shadow -> Holy magic damage! (counts as the turn's damaging action)
+      attacker.usedBasicAttackThisTurn = true;
       const offenseSkill: SkillDefinition = {
         ...skill,
         damageKind: 'magic',
@@ -9196,13 +9509,13 @@ export function executeSkill(
         style: 'radiant',
       });
       resolveSingleTargetAttack(
-        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats },
+        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats, rng },
         attacker,
         targetUnit,
         offenseSkill,
         'none',
       );
-      return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups);
+      return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups, undefined, rng);
     }
 
     if (skill.isAssistManeuver) {
@@ -9241,7 +9554,10 @@ export function executeSkill(
       let healed = 0;
       if (skill.healBase && skill.healBase > 0) {
         const before = targetUnit.hp;
-        const effCleanseHeal = applyRotHealingModifier(targetUnit, skill.healBase);
+        const scaledCleanseHeal = Math.round(
+          computeCanonicalHealSkillAmount(skill.healBase, getEffectiveAttr(attacker, 'INT')),
+        );
+        const effCleanseHeal = applyRotHealingModifier(targetUnit, scaledCleanseHeal);
         targetUnit.hp = Math.min(targetUnit.maxHp, targetUnit.hp + effCleanseHeal);
         healed = targetUnit.hp - before;
         if (healed > 0) {
@@ -9323,12 +9639,14 @@ export function executeSkill(
 
     if (skill.healBase) {
       const hasFixedRange = skill.healMin !== undefined && skill.healMax !== undefined;
-      const rawHeal = hasFixedRange
+      const baseRawHeal = hasFixedRange
         ? skill.healMin! + Math.floor(Math.random() * (skill.healMax! - skill.healMin! + 1))
-        : skill.healBase + getEffectiveAttr(attacker, 'INT') * (skill.healIntScale ?? 2);
+        : skill.healBase;
+      const effInt = getEffectiveAttr(attacker, 'INT');
       const baseTotalHeal =
-        Math.round(rawHeal * (1 + (attacker.healBonusPct ?? 0))) +
-        (attacker.setFlatHealBonus ?? 0);
+        Math.round(
+          computeCanonicalHealSkillAmount(baseRawHeal * (1 + (attacker.healBonusPct ?? 0)), effInt),
+        ) + (attacker.setFlatHealBonus ?? 0);
       const hadRot = (targetUnit.status.rotTurns ?? 0) > 0;
       const totalHeal = applyRotHealingModifier(targetUnit, baseTotalHeal);
       const hpBefore = targetUnit.hp;
@@ -9338,6 +9656,7 @@ export function executeSkill(
       else stats.redHealingDone += actualHealed;
       recordHealSummary(stats, attacker, targetUnit, actualHealed);
 
+      if (actualHealed > 0) attacker.hasHealedInCombat = true;
       sounds.push('heal');
       visuals.push({ id: nextId('vfx'), type: 'heal_ring', to: { x: targetUnit.x, z: targetUnit.z }, color: '#10b981', style: 'heal' });
       visuals.push({
@@ -9507,7 +9826,7 @@ export function executeSkill(
       for (let h = 0; h < hits; h++) {
         if (!u.alive || !attacker.alive) break;
         resolveSingleTargetAttack(
-          { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats },
+          { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats, rng },
           attacker,
           u,
           skill,
@@ -9569,7 +9888,7 @@ export function executeSkill(
       });
     }
     markReloadIfNeeded();
-    return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups);
+    return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups, undefined, rng);
   }
 
   // 6. Area 2x2 or Area 3x3 AoE Spells / Chuva de Flechas / Bola de Fogo / Tempestade de Raios
@@ -9612,7 +9931,7 @@ export function executeSkill(
     );
     for (const u of hitUnits) {
       resolveSingleTargetAttack(
-        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats },
+        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats, rng },
         attacker,
         u,
         skill,
@@ -9637,7 +9956,7 @@ export function executeSkill(
       attacker.status.empowered = false;
     }
     markReloadIfNeeded();
-    return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups);
+    return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups, undefined, rng);
   }
 
   // 7. Line Attacks (Disparo Violento, Rajada de Balas, Onda de Choque)
@@ -9682,7 +10001,7 @@ export function executeSkill(
 
     for (const u of targets) {
       resolveSingleTargetAttack(
-        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats },
+        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats, rng },
         attacker,
         u,
         skill,
@@ -9698,7 +10017,7 @@ export function executeSkill(
       }
     }
     markReloadIfNeeded();
-    return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups);
+    return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups, undefined, rng);
   }
 
   // 8. Explosive Barrel direct target
@@ -10306,7 +10625,7 @@ export function executeSkill(
     }
 
     const hitRes = resolveSingleTargetAttack(
-      { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats },
+      { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats, rng },
       attacker,
       targetEnemy,
       skill,
@@ -10355,7 +10674,7 @@ export function executeSkill(
       style: 'melee',
     });
     resolveSingleTargetAttack(
-      { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats },
+      { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats, rng },
       attacker,
       targetEnemy,
       { ...skill, guaranteedFollowupHit: false },
@@ -10392,7 +10711,7 @@ export function executeSkill(
         style: 'melee',
       });
       resolveSingleTargetAttack(
-        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats },
+        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats, rng },
         attacker,
         secondEnemy,
         skill,
@@ -10441,7 +10760,7 @@ export function executeSkill(
         style: 'melee',
       });
       resolveSingleTargetAttack(
-        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats },
+        { grid, units, mapSize: prevState.mapSize, weather: prevState.weather, round: prevState.round, logs, visuals, sounds, dicePopups, stats, rng },
         attacker,
         flankEnemy,
         skill,
@@ -10463,7 +10782,7 @@ export function executeSkill(
   }
   markReloadIfNeeded();
 
-  return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups);
+  return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, dicePopups, undefined, rng);
 }
 
 export function endUnitTurn(prevState: GameState): ActionResolution {
@@ -10765,7 +11084,21 @@ export function endUnitTurn(prevState: GameState): ActionResolution {
             u.weaponRange = evoSub.range;
             u.isRangedWeapon = evoSub.isRanged;
             u.element = evoSub.element;
-            u.attributes = { ...evoSub.attributes };
+            const evoDerived = deriveBestiaryCanonicalStats(evoSub);
+            u.attributes = { ...evoSub.attributes, SOR: evoSub.attributes.SOR ?? evoDerived.sor };
+            u.def = evoDerived.def;
+            u.defm = evoDerived.defm;
+            u.physicalRd = evoDerived.rd;
+            u.magicRd = evoDerived.rd;
+            u.baseFlee = Math.max(
+              0,
+              evoDerived.flee +
+                getArchetypeFleeTrait(getEnemyArchetypeIdForSpecies(evoSub.id, evoSub), Boolean(u.isBoss)),
+            );
+            u.accuracy = evoDerived.accuracy;
+            u.atk = evoDerived.atk;
+            u.matk = evoDerived.matk;
+            u.perfectDodge = computeCanonicalPerfectDodgePct(u.attributes.SOR, 0, 0);
             u.canFly = evoSub.canFly;
             u.bestiaryLevel = evoSub.bestiaryLevel;
             u.monsterRace = evoSub.monsterRace;
@@ -11425,7 +11758,10 @@ export function executeConsumableInCombat(
     if (target.hp >= target.maxHp) {
       return { state: prevState, visuals, sounds, dicePopups };
     }
-    const baseHeal = item === 'greater_potion' ? 72 : 36;
+    const rawPotionHeal = item === 'greater_potion' ? 72 : 36;
+    const baseHeal = Math.round(
+      computeCanonicalPotionHealAmount(rawPotionHeal, getEffectiveAttr(target, 'VIG')),
+    );
     const itemName = item === 'greater_potion' ? 'Poção Superior' : 'Poção de Cura';
     const before = target.hp;
     const hadRot = (target.status.rotTurns ?? 0) > 0;
@@ -11659,7 +11995,18 @@ function finalizeState(
   sounds: SoundEventType[],
   dicePopups: DicePopupEvent[] = [],
   contractRuntimeOverride?: CombatContractRuntime | null,
+  rngStateOverride?: DeterministicRngState,
 ): ActionResolution {
+  // Sincroniza estado de Corpo no Grid (Seção 2.4) para qualquer unidade abatida ou ressuscitada
+  for (const u of units) {
+    if (u.alive) {
+      u.hasCorpse = false;
+    } else if (u.isMonster || u.team !== 'blue' || u.summonedByUnitId || u.isEscortNpc) {
+      u.hasCorpse = false;
+    } else if (u.hasCorpse === undefined) {
+      u.hasCorpse = true;
+    }
+  }
   const contractRuntime =
     contractRuntimeOverride !== undefined
       ? contractRuntimeOverride
@@ -11690,16 +12037,88 @@ function finalizeState(
     contractRuntime.escortDied = deadNpcs;
   }
 
+  const objectiveRuntime: CombatObjectiveRuntime | null = prevState.objectiveRuntime
+    ? {
+        ...prevState.objectiveRuntime,
+        zoneTiles: prevState.objectiveRuntime.zoneTiles.map((c) => ({ x: c.x, z: c.z })),
+        escapedHeroIds: [...prevState.objectiveRuntime.escapedHeroIds],
+        restrictions: [...prevState.objectiveRuntime.restrictions],
+        reinforcementTimesSec: prevState.objectiveRuntime.reinforcementTimesSec
+          ? [...prevState.objectiveRuntime.reinforcementTimesSec]
+          : undefined,
+        restrictionResults: prevState.objectiveRuntime.restrictionResults
+          ? prevState.objectiveRuntime.restrictionResults.map((r) => ({ ...r }))
+          : undefined,
+      }
+    : null;
+
+  if (objectiveRuntime) {
+    let newlyDestroyedCount = 0;
+    for (let z = 0; z < grid.length; z++) {
+      for (let x = 0; x < (grid[z]?.length ?? 0); x++) {
+        const curT = grid[z]?.[x];
+        const prevT = prevState.grid[z]?.[x];
+        if (curT?.destroyed && !prevT?.destroyed) {
+          newlyDestroyedCount += 1;
+        }
+      }
+    }
+    if (newlyDestroyedCount > 0) {
+      objectiveRuntime.destructiblesBrokenCount =
+        (objectiveRuntime.destructiblesBrokenCount ?? 0) + newlyDestroyedCount;
+    }
+  }
+
   const blueHeroesAlive = units.some((u) => u.team === 'blue' && !u.isEscortNpc && u.alive);
   const redAlive = units.some((u) => u.team === 'red' && u.alive);
+  const isRetreatOrEvacObj =
+    objectiveRuntime?.id === 'ordered_retreat' || objectiveRuntime?.id === 'evacuation';
+  const totalBlueHeroes = units.filter((u) => u.team === 'blue' && !u.isEscortNpc).length;
+  const escapedCount = objectiveRuntime?.escapedHeroIds.length ?? 0;
 
   let phase = prevState.phase;
   let winner: Team | null = prevState.winner;
   let contractEndMsg: string | null = null;
 
   if (!blueHeroesAlive) {
-    phase = 'gameover';
-    winner = 'red';
+    if (
+      objectiveRuntime?.id === 'ordered_retreat' &&
+      escapedCount >= Math.max(1, totalBlueHeroes)
+    ) {
+      phase = 'gameover';
+      winner = 'blue';
+      contractEndMsg = 'Retirada em ordem concluída! Todos os heróis escaparam acima de 50% PV.';
+    } else if (
+      objectiveRuntime?.id === 'evacuation' &&
+      escapedCount >= (objectiveRuntime.requiredHeroEscapes ?? Math.max(1, Math.ceil(totalBlueHeroes * (4 / 6))))
+    ) {
+      phase = 'gameover';
+      winner = 'blue';
+      contractEndMsg = `Evacuação concluída! ${escapedCount}/${totalBlueHeroes} heróis chegaram à zona de fuga.`;
+    } else {
+      phase = 'gameover';
+      winner = 'red';
+    }
+  } else if (objectiveRuntime?.id === 'selective_elimination') {
+    const anyBossAlive = units.some((u) => u.team === 'red' && u.isBoss && u.alive);
+    if (!anyBossAlive) {
+      phase = 'gameover';
+      winner = 'blue';
+      contractEndMsg = 'MVP derrotado! Eliminação seletiva concluída (lacaios ignorados).';
+    }
+  } else if (objectiveRuntime?.id === 'hunt') {
+    const fugitive = objectiveRuntime.huntTargetUnitId
+      ? units.find((u) => u.id === objectiveRuntime.huntTargetUnitId)
+      : undefined;
+    if (fugitive && !fugitive.alive && !objectiveRuntime.huntFled) {
+      phase = 'gameover';
+      winner = 'blue';
+      contractEndMsg = `Alvo fugitivo (${fugitive.name}) abatido! Caçada concluída.`;
+    } else if (!redAlive) {
+      phase = 'gameover';
+      winner = 'blue';
+      contractEndMsg = 'Caçada concluída!';
+    }
   } else if (contractRuntime) {
     if (contractRuntime.kind === 'extraction') {
       const total = contractRuntime.cargoTotal ?? 4;
@@ -11723,17 +12142,30 @@ function finalizeState(
     } else if (contractRuntime.kind === 'sabotage') {
       if (contractRuntime.sabotageUnitMode) {
         const remainingTargets = units.filter((u) => u.alive && u.isSabotageTarget).length;
-        if (remainingTargets === 0) {
+        const aliveBlueHeroes = units.filter((u) => u.alive && u.team === 'blue' && !u.isEscortNpc);
+        const allInSafeZone =
+          contractRuntime.safeZoneTiles.length === 0 ||
+          (aliveBlueHeroes.length > 0 &&
+            aliveBlueHeroes.every((h) =>
+              contractRuntime.safeZoneTiles.some((t) => t.x === h.x && t.z === h.z),
+            ));
+        const isRealtimeActive = prevState.rtTick !== undefined || prevState.rtElapsedSec !== undefined;
+        if (remainingTargets === 0 && (!isRealtimeActive || allInSafeZone)) {
           phase = 'gameover';
           winner = 'blue';
           contractEndMsg =
-            'Todos os 3 alvos de sabotagem foram destruídos! O MVP do Ato 0 terá Escolta pela metade (4→2) e -15% de PV máximo.';
-        } else if (contractRuntime.maxRounds && prevState.round > contractRuntime.maxRounds) {
+            'Todos os 3 alvos de sabotagem foram destruídos e o esquadrão recuou! MVP do Ato 0 enfraquecido.';
+        } else if (
+          !isRealtimeActive &&
+          contractRuntime.maxRounds &&
+          prevState.round > contractRuntime.maxRounds
+        ) {
           phase = 'gameover';
           winner = 'red';
           contractEndMsg = `Tempo esgotado (${contractRuntime.maxRounds} rodadas) com ${remainingTargets} alvo(s) intacto(s)!`;
         }
       } else {
+        const isRealtimeActive = prevState.rtTick !== undefined || prevState.rtElapsedSec !== undefined;
         const allDestroyed = Boolean(
           contractRuntime.sabotageTargets &&
             contractRuntime.sabotageTargets.length > 0 &&
@@ -11743,7 +12175,7 @@ function finalizeState(
           phase = 'gameover';
           winner = 'blue';
           contractEndMsg = 'Alvos sabotados e área limpa! O Chefe do Ato foi enfraquecido.';
-        } else if (!allDestroyed && contractRuntime.maxRounds && prevState.round > contractRuntime.maxRounds) {
+        } else if (!isRealtimeActive && !allDestroyed && contractRuntime.maxRounds && prevState.round > contractRuntime.maxRounds) {
           phase = 'gameover';
           winner = 'red';
           contractEndMsg = 'Tempo esgotado antes de sabotar os alvos!';
@@ -11780,24 +12212,35 @@ function finalizeState(
         contractEndMsg = 'O refém não sobreviveu ao resgate.';
       }
     } else if (contractRuntime.kind === 'defense') {
+      const isRealtimeActive = prevState.rtTick !== undefined || prevState.rtElapsedSec !== undefined;
       const cratesAlive = (contractRuntime.defenseCrates ?? []).filter((c) => !c.destroyed).length;
+      const targetSec = contractRuntime.surviveTargetSec ?? objectiveRuntime?.surviveTargetSec ?? 20;
+      const elapsedSec = objectiveRuntime?.holdProgressSec ?? prevState.rtElapsedSec ?? 0;
       if (cratesAlive === 0) {
         phase = 'gameover';
         winner = 'red';
         contractEndMsg = 'Todas as caixas de suprimentos foram destruídas!';
       } else if (
-        (contractRuntime.surviveRounds && prevState.round > contractRuntime.surviveRounds) ||
-        !redAlive
+        isRealtimeActive
+          ? elapsedSec >= targetSec
+          : (contractRuntime.surviveRounds && prevState.round > contractRuntime.surviveRounds) || !redAlive
       ) {
         phase = 'gameover';
         winner = 'blue';
-        contractEndMsg = `Barricada resistiu! ${cratesAlive} caixa(s) intacta(s).`;
+        contractEndMsg = `Guarnição resistiu por ${Math.round(targetSec)} s! ${cratesAlive} caixa(s) intacta(s).`;
       }
     } else if (!redAlive) {
       phase = 'gameover';
       winner = 'blue';
     }
-  } else if (!redAlive) {
+  } else if (objectiveRuntime?.id === 'endurance') {
+    const targetSec = objectiveRuntime.surviveTargetSec ?? 60;
+    if ((objectiveRuntime.holdProgressSec ?? 0) >= targetSec) {
+      phase = 'gameover';
+      winner = 'blue';
+      contractEndMsg = `Resistência concluída! Esquadrão sobreviveu por ${Math.round(targetSec)} s.`;
+    }
+  } else if (!redAlive && !isRetreatOrEvacObj) {
     phase = 'gameover';
     winner = 'blue';
   }
@@ -11811,23 +12254,35 @@ function finalizeState(
       actorName: 'Arauto da Arena',
       category: 'system',
       title: winner === 'blue' ? 'VITÓRIA DO ESQUADRÃO!' : 'DERROTA DO ESQUADRÃO!',
-      summary: contractEndMsg ?? `Combate encerrado na Rodada ${prevState.round}.`,
+      summary: contractEndMsg ?? `Combate encerrado em ${(prevState.rtElapsedSec ?? 0).toFixed(1)} s.`,
     });
   }
 
+  const nextState: GameState = {
+    ...prevState,
+    phase,
+    winner,
+    initiativeOrder,
+    activeTurnIndex,
+    grid,
+    units,
+    logs,
+    stats,
+    contractRuntime,
+    objectiveRuntime,
+    battleSeed: prevState.battleSeed,
+    rngState: rngStateOverride ?? prevState.rngState,
+  };
+
+  if (phase === 'gameover' && nextState.objectiveRuntime && !nextState.objectiveRuntime.restrictionResults) {
+    nextState.objectiveRuntime = {
+      ...nextState.objectiveRuntime,
+      restrictionResults: evaluateAllRestrictionsSummary(nextState),
+    };
+  }
+
   return {
-    state: {
-      ...prevState,
-      phase,
-      winner,
-      initiativeOrder,
-      activeTurnIndex,
-      grid,
-      units,
-      logs,
-      stats,
-      contractRuntime,
-    },
+    state: nextState,
     visuals,
     sounds,
     dicePopups,
@@ -11913,3 +12368,825 @@ export function retreatFromContractCombat(prevState: GameState): ActionResolutio
     dicePopups: [],
   };
 }
+
+// =====================================================================
+// Real-Time 20 Hz Auto-Battler Engine Bridge Helpers
+// =====================================================================
+
+export function retreatFromCombat(prevState: GameState): ActionResolution {
+  if (prevState.phase !== 'combat') {
+    return { state: prevState, visuals: [], sounds: [], dicePopups: [] };
+  }
+  if (prevState.contractRuntime?.canRetreat) {
+    return retreatFromContractCombat(prevState);
+  }
+  const units = cloneUnits(prevState.units);
+  const grid = cloneGrid(prevState.grid);
+  const stats = cloneStats(prevState.stats);
+  const logs = [...prevState.logs];
+  const contractRuntime = cloneContractRuntime(prevState.contractRuntime);
+  if (contractRuntime) {
+    contractRuntime.retreated = true;
+  }
+  logs.push({
+    id: nextId('log'),
+    timestamp: formatTimeNow(),
+    round: prevState.round,
+    actorName: 'Comando Tático',
+    actorTeam: 'blue',
+    category: 'system',
+    title: 'FUGA TÁTICA DO ESQUADRÃO',
+    summary: `O esquadrão recuou do campo de batalha no Ciclo ${prevState.round}.`,
+  });
+  return {
+    state: {
+      ...prevState,
+      phase: 'gameover',
+      winner: 'red',
+      grid,
+      units,
+      logs,
+      stats,
+      contractRuntime,
+    },
+    visuals: [],
+    sounds: ['defeat'],
+    dicePopups: [],
+  };
+}
+
+export function executeLiberateRescueCaptiveForUnit(
+  prevState: GameState,
+  actorId: string,
+): ActionResolution {
+  const captiveCheck = canLiberateAdjacentRescueCaptive(prevState, actorId);
+  if (!captiveCheck) {
+    return { state: prevState, visuals: [], sounds: [], dicePopups: [] };
+  }
+  const idx = prevState.initiativeOrder.indexOf(actorId);
+  const patched: GameState =
+    idx >= 0 ? { ...prevState, activeTurnIndex: idx } : prevState;
+  return executeLiberateRescueCaptive(patched);
+}
+
+export function evaluateRealtimeTerritoriality(
+  prevState: GameState,
+  currentState: GameState,
+): ActionResolution {
+  if (currentState.phase !== 'combat') {
+    return { state: currentState, visuals: [], sounds: [], dicePopups: [] };
+  }
+  const units = cloneUnits(currentState.units);
+  const grid = currentState.grid;
+  const logs = [...currentState.logs];
+  const visuals: VisualEvent[] = [];
+  const sounds: SoundEventType[] = [];
+  const contractRuntime = cloneContractRuntime(currentState.contractRuntime);
+
+  let changed = false;
+  const beforeEngaged = units.map((u) => Boolean(u.territorialEngaged));
+  const beforeAlarm = Boolean(contractRuntime?.rescueAlarmTriggered);
+
+  if (contractRuntime?.kind === 'rescue' && !contractRuntime.rescueAlarmTriggered) {
+    checkRescueTerritoryAlert(
+      prevState,
+      grid,
+      units,
+      contractRuntime,
+      currentState.round,
+      logs,
+      visuals,
+      sounds,
+    );
+  }
+  checkPassiveVisionAlerts(units, contractRuntime, currentState.round, logs, visuals);
+
+  if (Boolean(contractRuntime?.rescueAlarmTriggered) !== beforeAlarm) {
+    changed = true;
+  } else {
+    for (let i = 0; i < units.length; i++) {
+      if (Boolean(units[i].territorialEngaged) !== beforeEngaged[i]) {
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  if (!changed) {
+    return { state: currentState, visuals: [], sounds: [], dicePopups: [] };
+  }
+
+  return {
+    state: {
+      ...currentState,
+      units,
+      logs,
+      contractRuntime,
+    },
+    visuals,
+    sounds,
+    dicePopups: [],
+  };
+}
+
+export function executeRealtimeStepMove(
+  prevState: GameState,
+  unitId: string,
+  toX: number,
+  toZ: number,
+): ActionResolution {
+  if (prevState.phase !== 'combat') {
+    return { state: prevState, visuals: [], sounds: [], dicePopups: [] };
+  }
+  const existing = prevState.units.find((u) => u.id === unitId && u.alive);
+  if (!existing) {
+    return { state: prevState, visuals: [], sounds: [], dicePopups: [] };
+  }
+  const units = cloneUnits(prevState.units);
+  const grid = cloneGrid(prevState.grid);
+  const stats = cloneStats(prevState.stats);
+  const logs = [...prevState.logs];
+  const visuals: VisualEvent[] = [];
+  const sounds: SoundEventType[] = [];
+  const contractRuntime = cloneContractRuntime(prevState.contractRuntime);
+
+  const unit = units.find((u) => u.id === unitId && u.alive);
+  if (!unit) {
+    return { state: prevState, visuals: [], sounds: [], dicePopups: [] };
+  }
+
+  const dx = toX - unit.x;
+  const dz = toZ - unit.z;
+  if (dx !== 0 || dz !== 0) {
+    unit.facing = Math.atan2(dx, dz);
+  }
+  unit.x = toX;
+  unit.z = toZ;
+  if (unit.rt) {
+    unit.rt.worldX = toX;
+    unit.rt.worldZ = toZ;
+    unit.rt.isMoving = false;
+    unit.rt.moveProgress = 0;
+    unit.rt.reservedTile = null;
+  }
+
+  const steppedTile = grid[toZ]?.[toX];
+  // Fire hazard entry damage
+  if (
+    steppedTile &&
+    (steppedTile.fireTurns ?? 0) > 0 &&
+    !unit.canFly &&
+    !isUnitUntargetable(unit)
+  ) {
+    const firePreRd = Math.round(5 * getElementMultiplier('Fogo', unit.element));
+    const fireRes = applyRdWithMinimumFloor(firePreRd, unit.magicRd);
+    if (fireRes.finalDamage > 0) {
+      const hpBefore = unit.hp;
+      const wasAlive = unit.alive;
+      unit.hp = Math.max(0, unit.hp - fireRes.finalDamage);
+      if (unit.hp === 0) {
+        unit.alive = false;
+        if (unit.team === 'blue') stats.blueDeaths = (stats.blueDeaths ?? 0) + 1;
+      }
+      recordDamageSummary(
+        stats,
+        null,
+        unit,
+        fireRes.finalDamage,
+        hpBefore - unit.hp,
+        fireRes.mitigated,
+        'magic',
+        wasAlive,
+      );
+      sounds.push('hazard_trigger');
+      visuals.push({
+        id: nextId('vfx'),
+        type: 'floating_text',
+        to: { x: toX, z: toZ },
+        color: '#fb923c',
+        text: `-${fireRes.finalDamage} Fogo`,
+      });
+      if (!unit.alive) {
+        handleSlainUnitPassive(unit, grid, units, prevState.mapSize, prevState.round, logs, visuals, sounds, stats);
+      }
+    }
+  }
+
+  // Passive vision check on arrival
+  if (unit.alive) {
+    checkPassiveVisionAlerts(units, contractRuntime, prevState.round, logs, visuals);
+
+    if (unit.team === 'blue' && !unit.isEscortNpc && contractRuntime) {
+      // Extraction cargo pickup & safe zone banking
+      if (contractRuntime.kind === 'extraction' && contractRuntime.cargoNodes) {
+        const node = contractRuntime.cargoNodes.find(
+          (n) => !n.collected && !n.destroyed && n.x === toX && n.z === toZ,
+        );
+        if (node) {
+          node.collected = true;
+          node.carriedByUnitId = unit.id;
+          unit.backpack = addCargoToBackpack(unit.backpack ?? [], node.id, node.label);
+          unit.cargoCarriedCount = (unit.cargoCarriedCount ?? 0) + 1;
+          recomputeUnitOverload(unit);
+          if (contractRuntime.firstCargoCollectedRound === undefined) {
+            contractRuntime.firstCargoCollectedRound = prevState.round;
+            if (
+              contractRuntime.reinforcementTriggerMode === 'after_first_cargo' &&
+              contractRuntime.nextReinforcementRound === undefined
+            ) {
+              contractRuntime.nextReinforcementRound =
+                prevState.round + (contractRuntime.reinforcementInterval ?? 2);
+            }
+          }
+          sounds.push('buff');
+          visuals.push({
+            id: nextId('vfx'),
+            type: 'floating_text',
+            to: { x: toX, z: toZ },
+            color: '#fbbf24',
+            text: 'MINÉRIO COLETADO!',
+          });
+          logs.push({
+            id: nextId('log'),
+            timestamp: formatTimeNow(),
+            round: prevState.round,
+            actorId: unit.id,
+            actorName: unit.name,
+            actorTeam: unit.team,
+            actorClass: unit.unitClass,
+            category: 'system',
+            title: `${unit.name} recolheu ${node.label}!`,
+            summary: 'Leve a carga até a Zona Segura para extrair.',
+          });
+        }
+
+        const onSafeZone = contractRuntime.safeZoneTiles.some(
+          (t) => t.x === toX && t.z === toZ,
+        );
+        if (onSafeZone && (unit.cargoCarriedCount ?? 0) > 0) {
+          const delivered = unit.cargoCarriedCount ?? 0;
+          contractRuntime.cargoExtracted = (contractRuntime.cargoExtracted ?? 0) + delivered;
+          unit.cargoCarriedCount = 0;
+          unit.backpack = stripCargoFromBackpack(unit.backpack ?? []);
+          recomputeUnitOverload(unit);
+          sounds.push('victory');
+          visuals.push({
+            id: nextId('vfx'),
+            type: 'floating_text',
+            to: { x: toX, z: toZ },
+            color: '#34d399',
+            text: `+${delivered} CARGA EXTRAÍDA!`,
+            subtext: `${contractRuntime.cargoExtracted}/${contractRuntime.cargoTotal ?? 4}`,
+          });
+          logs.push({
+            id: nextId('log'),
+            timestamp: formatTimeNow(),
+            round: prevState.round,
+            actorId: unit.id,
+            actorName: unit.name,
+            actorTeam: unit.team,
+            actorClass: unit.unitClass,
+            category: 'system',
+            title: `${unit.name} entregou ${delivered} carga(s) na Zona Segura!`,
+            summary: `Total extraído: ${contractRuntime.cargoExtracted}/${contractRuntime.cargoTotal ?? 4}.`,
+          });
+        }
+      }
+    } else if (
+      unit.team === 'blue' &&
+      unit.isEscortNpc &&
+      contractRuntime &&
+      (contractRuntime.kind === 'escort' || (contractRuntime.kind === 'rescue' && unit.npcRescued))
+    ) {
+      const reachedSafeZone = contractRuntime.safeZoneTiles.some(
+        (t) => t.x === toX && t.z === toZ,
+      );
+      if (reachedSafeZone) {
+        if (contractRuntime.kind === 'rescue') {
+          contractRuntime.rescuedNpcHpRatio = Number((unit.hp / Math.max(1, unit.maxHp)).toFixed(3));
+        }
+        unit.alive = false;
+        unit.npcEscaped = true;
+        contractRuntime.escortEscapedCount = (contractRuntime.escortEscapedCount ?? 0) + 1;
+        contractRuntime.escortEscaped = contractRuntime.escortEscapedCount;
+        sounds.push('victory');
+        visuals.push({
+          id: nextId('vfx'),
+          type: 'floating_text',
+          to: { x: toX, z: toZ },
+          color: '#34d399',
+          text: 'A SALVO!',
+          subtext: unit.name,
+        });
+        logs.push({
+          id: nextId('log'),
+          timestamp: formatTimeNow(),
+          round: prevState.round,
+          actorId: unit.id,
+          actorName: unit.name,
+          actorTeam: 'blue',
+          actorClass: 'combatant',
+          category: 'system',
+          title: `${unit.name} alcançou a Zona Segura!`,
+          summary: `Protegido salvo (${contractRuntime.escortEscapedCount}/${contractRuntime.escortTotal ?? 1}).`,
+        });
+      }
+    }
+  }
+
+  return finalizeState(prevState, grid, units, logs, stats, visuals, sounds, [], contractRuntime);
+}
+
+/**
+ * Advances one logical 4.0-second round cycle (80 ticks at 20 Hz):
+ * decrements tile hazards & unit status turns, applies DoTs & passive HP/PM regen,
+ * triggers reinforcement waves & metamorphosis, and checks round-based contract timers.
+ */
+export function advanceRealtimeRoundCycle(prevState: GameState): ActionResolution {
+  if (prevState.phase !== 'combat') {
+    return { state: prevState, visuals: [], sounds: [], dicePopups: [] };
+  }
+
+  const nextRound = prevState.round + 1;
+  const units = cloneUnits(prevState.units);
+  const grid = cloneGrid(prevState.grid);
+  const stats = cloneStats(prevState.stats);
+  stats.rounds = nextRound;
+  const logs = [...prevState.logs];
+  const visuals: VisualEvent[] = [];
+  const sounds: SoundEventType[] = [];
+  const contractRuntime = cloneContractRuntime(prevState.contractRuntime);
+
+  // 1. Decrement tile hazards & barriers
+  for (let z = 0; z < grid.length; z++) {
+    for (let x = 0; x < grid[z].length; x++) {
+      const t = grid[z][x];
+      if ((t.fireTurns ?? 0) > 0) t.fireTurns = Math.max(0, (t.fireTurns ?? 1) - 1);
+      if ((t.tempPillarTurns ?? 0) > 0) t.tempPillarTurns = Math.max(0, (t.tempPillarTurns ?? 1) - 1);
+      if ((t.sacredBarrierTurns ?? 0) > 0) {
+        t.sacredBarrierTurns = Math.max(0, (t.sacredBarrierTurns ?? 1) - 1);
+        if (t.sacredBarrierTurns === 0) t.sacredBarrierTeam = undefined;
+      }
+      if ((t.magicNullifyZoneTurns ?? 0) > 0) {
+        t.magicNullifyZoneTurns = Math.max(0, (t.magicNullifyZoneTurns ?? 1) - 1);
+        if (t.magicNullifyZoneTurns === 0) t.magicNullifyZoneTeam = undefined;
+      }
+    }
+  }
+
+  // 2. Legacy contract reinforcement waves (skipped when exact real-time second timers are active)
+  if (
+    contractRuntime &&
+    !contractRuntime.reinforcementTimesSec &&
+    !contractRuntime.reinforcementIntervalSec
+  ) {
+    const triggerMode = contractRuntime.reinforcementTriggerMode;
+    let shouldSpawnWave = false;
+    if (triggerMode === 'scheduled_rounds') {
+      shouldSpawnWave = Boolean(
+        contractRuntime.reinforcementScheduledRounds?.includes(nextRound),
+      );
+    } else if (triggerMode === 'after_first_cargo') {
+      shouldSpawnWave = Boolean(
+        contractRuntime.firstCargoCollectedRound !== undefined &&
+          contractRuntime.nextReinforcementRound !== undefined &&
+          nextRound >= contractRuntime.nextReinforcementRound,
+      );
+    } else if (triggerMode === 'after_alarm') {
+      shouldSpawnWave = Boolean(
+        contractRuntime.rescueAlarmTriggered &&
+          contractRuntime.nextReinforcementRound !== undefined &&
+          nextRound >= contractRuntime.nextReinforcementRound,
+      );
+    } else {
+      shouldSpawnWave = Boolean(
+        contractRuntime.nextReinforcementRound !== undefined &&
+          nextRound >= contractRuntime.nextReinforcementRound &&
+          (contractRuntime.kind !== 'rescue' || Boolean(contractRuntime.rescueAlarmTriggered)),
+      );
+    }
+
+    const aliveRedCount = units.filter((u) => u.alive && u.team === 'red').length;
+    const redCap = 9;
+    if (shouldSpawnWave && aliveRedCount < redCap) {
+      const nextNum = (contractRuntime.reinforcementsSpawned ?? 0) + 1;
+      const spawnedWave = spawnContractReinforcementWave(
+        grid,
+        units,
+        nextRound,
+        nextNum,
+        contractRuntime,
+        redCap - aliveRedCount,
+      );
+      if (spawnedWave.length > 0) {
+        units.push(...spawnedWave);
+        contractRuntime.reinforcementsSpawned =
+          (contractRuntime.reinforcementsSpawned ?? 0) + spawnedWave.length;
+        if (triggerMode !== 'scheduled_rounds') {
+          contractRuntime.nextReinforcementRound =
+            nextRound + (contractRuntime.reinforcementInterval ?? 2);
+        }
+        sounds.push('summon');
+        for (const reinf of spawnedWave) {
+          visuals.push({
+            id: nextId('vfx'),
+            type: 'floating_text',
+            to: { x: reinf.x, z: reinf.z },
+            color: '#ef4444',
+            text: 'REFORÇO!',
+            subtext: reinf.name,
+          });
+        }
+        logs.push({
+          id: nextId('log'),
+          timestamp: formatTimeNow(),
+          round: nextRound,
+          actorId: spawnedWave[0].id,
+          actorName: spawnedWave.map((w) => w.name).join(', '),
+          actorTeam: 'red',
+          actorClass: spawnedWave[0].unitClass,
+          category: 'system',
+          title:
+            spawnedWave.length > 1
+              ? `Onda de reforços entrou (${spawnedWave.length} inimigos)!`
+              : `Reforço inimigo entrou: ${spawnedWave[0].name}!`,
+          summary: `Ciclo ${nextRound}: ${spawnedWave.map((w) => w.name).join(' · ')}.`,
+        });
+      }
+    }
+  }
+
+  // 3. Metamorphosis & timed summon expiry + per-unit 4s cycle upkeep (status decay, regen, DoTs)
+  for (const u of units) {
+    if (!u.alive) continue;
+
+    // Timed summon expiry
+    if (u.summonTurnsRemaining !== undefined) {
+      u.summonTurnsRemaining -= 1;
+      if (u.summonTurnsRemaining <= 0) {
+        u.alive = false;
+        u.hp = 0;
+        visuals.push({
+          id: nextId('vfx'),
+          type: 'floating_text',
+          to: { x: u.x, z: u.z },
+          color: '#94a3b8',
+          text: 'DISSIPADO',
+        });
+        continue;
+      }
+    }
+
+    // Metamorphosis (e.g. Pupa -> Chonchon after 4 cycles)
+    if (u.metamorphosisTarget) {
+      u.metamorphosisRoundsAlive = (u.metamorphosisRoundsAlive ?? 0) + 1;
+      const targetRound = (u.metamorphosisAfterRounds ?? 4) + 1;
+      if (nextRound >= targetRound) {
+        const evoSub = MONSTER_SUBCLASSES[u.metamorphosisTarget];
+        if (evoSub) {
+          const oldName = u.name;
+          const evoHp = Math.max(20, Math.round(evoSub.maxHp));
+          u.monsterSubclass = evoSub.id;
+          u.unitClass = evoSub.familyId;
+          u.name = `${evoSub.name} (Eclodido)`;
+          u.maxHp = evoHp;
+          u.hp = evoHp;
+          u.pm = evoSub.maxPm;
+          u.maxPm = evoSub.maxPm;
+          u.physicalRd = evoSub.physicalRd;
+          u.magicRd = evoSub.magicRd;
+          u.baseFlee = evoSub.baseFlee;
+          u.speed = evoSub.speed;
+          u.attackDcBonus = evoSub.attackDc - BASE_ATTACK_DC;
+          u.weaponRange = evoSub.range;
+          u.isRangedWeapon = evoSub.isRanged;
+          u.element = evoSub.element;
+          const evoDerived = deriveBestiaryCanonicalStats(evoSub);
+          u.attributes = { ...evoSub.attributes, SOR: evoSub.attributes.SOR ?? evoDerived.sor };
+          u.def = evoDerived.def;
+          u.defm = evoDerived.defm;
+          u.physicalRd = evoDerived.rd;
+          u.magicRd = evoDerived.rd;
+          u.baseFlee = Math.max(
+            0,
+            evoDerived.flee +
+              getArchetypeFleeTrait(getEnemyArchetypeIdForSpecies(evoSub.id, evoSub), Boolean(u.isBoss)),
+          );
+          u.accuracy = evoDerived.accuracy;
+          u.atk = evoDerived.atk;
+          u.matk = evoDerived.matk;
+          u.perfectDodge = computeCanonicalPerfectDodgePct(u.attributes.SOR, 0, 0);
+          u.canFly = evoSub.canFly;
+          u.aiProfile = evoSub.aiProfile;
+          u.territorialEngaged = true;
+          u.metamorphosisTarget = undefined;
+          u.metamorphosisAfterRounds = undefined;
+          u.cooldowns = {};
+          if (u.rt) u.rt.skillCooldownsSec = {};
+          sounds.push('buff');
+          visuals.push({
+            id: nextId('vfx'),
+            type: 'floating_text',
+            to: { x: u.x, z: u.z },
+            color: '#34d399',
+            text: 'METAMORFOSE!',
+            subtext: `${evoSub.name} (${evoHp} PV)`,
+          });
+          logs.push({
+            id: nextId('log'),
+            timestamp: formatTimeNow(),
+            round: nextRound,
+            actorId: u.id,
+            actorName: oldName,
+            actorTeam: u.team,
+            actorClass: u.unitClass,
+            category: 'synergy',
+            title: `Metamorfose Latente — ${oldName} eclodiu!`,
+            summary: `Transformou-se em ${evoSub.name} com ${evoHp} PV!`,
+          });
+        }
+      }
+    }
+
+    // Reset per-cycle flags & tick down turn-based statuses (1 cycle = 4.0s)
+    u.usedBasicAttackThisTurn = false;
+    u.usedSkillThisTurn = false;
+    u.usedMonsterSpecialSkillThisTurn = false;
+    u.usedMonsterActionThisTurn = false;
+    u.usedConsumableThisTurn = false;
+    u.status.prone = false;
+    u.status.preparedReaction = false;
+
+    const dec = (val?: number) => (val && val > 0 ? val - 1 : 0);
+    if ((u.acrobaticLeapCooldownLeft ?? 0) > 0) u.acrobaticLeapCooldownLeft = dec(u.acrobaticLeapCooldownLeft);
+    if ((u.hallucinationTeleportCooldownLeft ?? 0) > 0) u.hallucinationTeleportCooldownLeft = dec(u.hallucinationTeleportCooldownLeft);
+    if ((u.status.cocoonTurns ?? 0) > 0) {
+      u.status.cocoonTurns = dec(u.status.cocoonTurns);
+      if (u.status.cocoonTurns === 0) u.status.cocoonRdBonus = 0;
+    }
+    if (u.status.dodgingTurns > 0) {
+      u.status.dodgingTurns = dec(u.status.dodgingTurns);
+      if (u.status.dodgingTurns === 0) u.status.dodgeFleeAmount = 0;
+    }
+    u.status.bulwarkTurns = dec(u.status.bulwarkTurns);
+    u.status.unyieldingTurns = dec(u.status.unyieldingTurns);
+    u.status.guardStanceTurns = dec(u.status.guardStanceTurns);
+    u.status.shieldBlockActive = false;
+    u.status.fortressTurns = dec(u.status.fortressTurns);
+    u.status.riposteTurns = dec(u.status.riposteTurns);
+    u.status.agileRetreatTurns = dec(u.status.agileRetreatTurns);
+    u.status.camouflagedTurns = dec(u.status.camouflagedTurns);
+    u.status.blessedTurns = dec(u.status.blessedTurns);
+    if (u.status.markedTurns > 0) {
+      u.status.markedTurns = dec(u.status.markedTurns);
+      if (u.status.markedTurns === 0) u.status.markedByUnitId = null;
+    }
+    u.status.hiddenTurns = dec(u.status.hiddenTurns);
+    if (u.status.vigorTurns > 0) {
+      u.status.vigorTurns = dec(u.status.vigorTurns);
+      if (u.status.vigorTurns === 0) u.status.vigorRdBonus = 0;
+    }
+    if (u.status.magicShieldTurns > 0) {
+      u.status.magicShieldTurns = dec(u.status.magicShieldTurns);
+      if (u.status.magicShieldTurns === 0) u.status.magicShieldRdBonus = 0;
+    }
+    if (u.status.concentrateTurns > 0) {
+      u.status.concentrateTurns = dec(u.status.concentrateTurns);
+      if (u.status.concentrateTurns === 0) u.status.concentrateBonus = 0;
+    }
+    if (u.status.blessingTurns > 0) {
+      u.status.blessingTurns = dec(u.status.blessingTurns);
+      if (u.status.blessingTurns === 0) u.status.blessingBonus = 0;
+    }
+    if (u.status.agiUpTurns > 0) {
+      u.status.agiUpTurns = dec(u.status.agiUpTurns);
+      if (u.status.agiUpTurns === 0) u.status.agiUpBonus = 0;
+    }
+    if (u.status.warcryTurns > 0) {
+      u.status.warcryTurns = dec(u.status.warcryTurns);
+      if (u.status.warcryTurns === 0) {
+        u.status.warcryForBonus = 0;
+        u.status.warcryDmgBonus = 0;
+      }
+    }
+    if (u.status.coinFlipTurns > 0) {
+      u.status.coinFlipTurns = dec(u.status.coinFlipTurns);
+      if (u.status.coinFlipTurns === 0) {
+        u.status.coinFlipFlee = 0;
+        u.status.coinFlipDmg = 0;
+      }
+    }
+    if (u.status.tempImbueTurns > 0) {
+      u.status.tempImbueTurns = dec(u.status.tempImbueTurns);
+      if (u.status.tempImbueTurns === 0) {
+        u.status.tempImbueElement = undefined;
+        u.status.tempImbueBonusDmg = 0;
+      }
+    }
+    u.status.wardBarrierTurns = dec(u.status.wardBarrierTurns);
+    if ((u.status.blockRdTurns ?? 0) > 0) {
+      u.status.blockRdTurns = dec(u.status.blockRdTurns);
+      if (u.status.blockRdTurns === 0) {
+        u.status.blockRdBonus = 0;
+        u.status.blockPhysicalOnly = false;
+      }
+    }
+    if ((u.status.meleeReflectTurns ?? 0) > 0) {
+      u.status.meleeReflectTurns = dec(u.status.meleeReflectTurns);
+      if (u.status.meleeReflectTurns === 0) u.status.meleeReflectPct = 0;
+    }
+    if ((u.status.assumptioTurns ?? 0) > 0) {
+      u.status.assumptioTurns = dec(u.status.assumptioTurns);
+      if (u.status.assumptioTurns === 0) u.status.assumptioReductionPct = 0;
+    }
+
+    // Debuffs
+    u.status.slowedTurns = dec(u.status.slowedTurns);
+    if (u.status.blindTurns > 0) {
+      u.status.blindTurns = dec(u.status.blindTurns);
+      if (u.status.blindTurns === 0) u.status.blindDcPenalty = 0;
+    }
+    if (u.status.sandBlindTurns > 0) {
+      u.status.sandBlindTurns = dec(u.status.sandBlindTurns);
+      if (u.status.sandBlindTurns === 0) u.status.sandDcPenalty = 0;
+    }
+    u.status.rootedTurns = dec(u.status.rootedTurns);
+    u.status.fearedTurns = dec(u.status.fearedTurns);
+    u.status.stunnedTurns = dec(u.status.stunnedTurns);
+    u.status.asleepTurns = dec(u.status.asleepTurns);
+    u.status.silencedTurns = dec(u.status.silencedTurns);
+    u.status.paralyzedTurns = dec(u.status.paralyzedTurns);
+    u.status.petrifiedTurns = dec(u.status.petrifiedTurns);
+    if (u.status.disarmedTurns > 0) {
+      u.status.disarmedTurns = dec(u.status.disarmedTurns);
+      if (u.status.disarmedTurns === 0) u.status.disarmDcAmount = 0;
+    }
+    u.status.shieldStrippedTurns = dec(u.status.shieldStrippedTurns);
+    if (u.status.statDebuffTurns > 0) {
+      u.status.statDebuffTurns = dec(u.status.statDebuffTurns);
+      if (u.status.statDebuffTurns === 0) u.status.statDebuffAmount = 0;
+    }
+    if (u.status.agiDownTurns > 0) {
+      u.status.agiDownTurns = dec(u.status.agiDownTurns);
+      if (u.status.agiDownTurns === 0) {
+        u.status.agiDownMove = 0;
+        u.status.agiDownFlee = 0;
+      }
+    }
+    if (u.status.tauntTurns > 0) {
+      u.status.tauntTurns = dec(u.status.tauntTurns);
+      if (u.status.tauntTurns === 0) {
+        u.status.tauntedByUnitId = null;
+        u.status.provokedRdPenalty = 0;
+      }
+    }
+    u.status.viscousTurns = dec(u.status.viscousTurns);
+    u.status.rotTurns = dec(u.status.rotTurns);
+    if ((u.status.corrodedRdTurns ?? 0) > 0) {
+      u.status.corrodedRdTurns = dec(u.status.corrodedRdTurns);
+      if (u.status.corrodedRdTurns === 0) u.status.corrodedRdAmount = 0;
+    }
+    if ((u.status.evasionDebuffTurns ?? 0) > 0) {
+      u.status.evasionDebuffTurns = dec(u.status.evasionDebuffTurns);
+      if (u.status.evasionDebuffTurns === 0) u.status.evasionDebuffAmount = 0;
+    }
+
+    // Passive HP & PM regeneration per 4s cycle
+    if (!u.isMonster && u.alive) {
+      const hpRecLvl = getSkillLevel(u.skills, 'swordsman_hp_recovery');
+      const skillRegenPct = hpRecLvl > 0 ? ([0.02, 0.04, 0.06][hpRecLvl - 1] ?? 0.02) : 0;
+      const skillRegen =
+        skillRegenPct > 0 ? Math.max(1, Math.round(u.maxHp * skillRegenPct)) : 0;
+      const gearRegen = u.passiveHpRegenPerRound ?? 0;
+      const totalRegen = applyRotHealingModifier(u, skillRegen + gearRegen);
+      if (totalRegen > 0 && u.hp < u.maxHp) {
+        const before = u.hp;
+        u.hp = Math.min(u.maxHp, u.hp + totalRegen);
+        const gained = u.hp - before;
+        if (gained > 0) {
+          if (u.team === 'blue') stats.blueHealingDone += gained;
+          else stats.redHealingDone += gained;
+          recordHealSummary(stats, u, u, gained);
+          visuals.push({
+            id: nextId('vfx'),
+            type: 'floating_text',
+            to: { x: u.x, z: u.z },
+            color: '#34d399',
+            text: `+${gained} PV`,
+          });
+        }
+      }
+      const spRecLvl = getSkillLevel(u.skills, 'mage_sp_recovery');
+      const basePmCycle = 1 + spRecLvl;
+      if (u.pm < u.maxPm) {
+        u.pm = Math.min(u.maxPm, u.pm + basePmCycle);
+      }
+    } else if (u.isMonster && u.alive && u.pm < u.maxPm) {
+      u.pm = Math.min(u.maxPm, u.pm + 1);
+    }
+
+    // Profane Throne dark regen
+    const tileUnder = grid[u.z]?.[u.x];
+    if (tileUnder?.terrainEffect === 'profane_throne' && (u.element === 'Sombrio' || u.isBoss)) {
+      if (u.isBoss) stats.bossTurnsOnThrone = (stats.bossTurnsOnThrone ?? 0) + 1;
+      const effHeal = applyRotHealingModifier(u, 24);
+      const before = u.hp;
+      u.hp = Math.min(u.maxHp, u.hp + effHeal);
+      const gained = u.hp - before;
+      if (gained > 0) {
+        if (u.team === 'blue') stats.blueHealingDone += gained;
+        else stats.redHealingDone += gained;
+        recordHealSummary(stats, null, u, gained);
+        visuals.push({
+          id: nextId('vfx'),
+          type: 'floating_text',
+          to: { x: u.x, z: u.z },
+          color: '#c084fc',
+          text: `+${gained} PV Trono`,
+        });
+      }
+    }
+
+    // Ongoing DoT damage (Bleed, Poison, Burn, Fire tile)
+    const standingOnFire =
+      !isUnitUntargetable(u) && (tileUnder?.fireTurns ?? 0) > 0 && !u.canFly;
+    const firePreRd = standingOnFire
+      ? Math.round(6 * getElementMultiplier('Fogo', u.element))
+      : 0;
+    const fireRes = standingOnFire
+      ? applyRdWithMinimumFloor(firePreRd, u.magicRd)
+      : { finalDamage: 0, mitigated: 0 };
+    const bleedTick =
+      !isUnitUntargetable(u) && u.status.bleedTurns > 0
+        ? Math.max(1, Math.round((u.status.bleedDamage || 6) * GLOBAL_DAMAGE_MULTIPLIER))
+        : 0;
+    const poisonTick =
+      !isUnitUntargetable(u) && u.status.poisonTurns > 0
+        ? Math.max(1, Math.round((u.status.poisonDamage || 8) * GLOBAL_DAMAGE_MULTIPLIER))
+        : 0;
+    const burnTick =
+      !isUnitUntargetable(u) && u.status.burnTurns > 0
+        ? Math.max(1, Math.round((u.status.burnDamage || 6) * GLOBAL_DAMAGE_MULTIPLIER))
+        : 0;
+    const dotTotal = bleedTick + poisonTick + burnTick + fireRes.finalDamage;
+    u.status.bleedTurns = dec(u.status.bleedTurns);
+    u.status.poisonTurns = dec(u.status.poisonTurns);
+    u.status.burnTurns = dec(u.status.burnTurns);
+
+    if (dotTotal > 0) {
+      const hpBefore = u.hp;
+      const wasAlive = u.alive;
+      u.hp = Math.max(0, u.hp - dotTotal);
+      if (u.hp === 0) {
+        u.alive = false;
+        if (u.team === 'blue') stats.blueDeaths = (stats.blueDeaths ?? 0) + 1;
+      }
+      recordDamageSummary(
+        stats,
+        null,
+        u,
+        dotTotal,
+        hpBefore - u.hp,
+        fireRes.mitigated,
+        fireRes.mitigated > 0 ? 'magic' : 'physical',
+        wasAlive,
+      );
+      const statusDotTotal = bleedTick + poisonTick + burnTick;
+      if (statusDotTotal > 0) {
+        visuals.push({
+          id: nextId('vfx'),
+          type: 'floating_text',
+          to: { x: u.x, z: u.z },
+          color: '#c084fc',
+          text: `-${statusDotTotal}`,
+          subtext: 'Status',
+        });
+      }
+      if (fireRes.finalDamage > 0) {
+        visuals.push({
+          id: nextId('vfx'),
+          type: 'floating_text',
+          to: { x: u.x, z: u.z },
+          color: '#ff4554',
+          text: `-${fireRes.finalDamage}`,
+        });
+      }
+      if (!u.alive) {
+        handleSlainUnitPassive(u, grid, units, prevState.mapSize, nextRound, logs, visuals, sounds, stats);
+      }
+    }
+  }
+
+  return finalizeState(
+    { ...prevState, round: nextRound },
+    grid,
+    units,
+    logs,
+    stats,
+    visuals,
+    sounds,
+    [],
+    contractRuntime,
+  );
+}
+

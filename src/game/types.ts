@@ -408,12 +408,24 @@ export type HelmetId =
   | 'apprentice_tiara'
   | 'ritual_crown';
 
+export type CreatureTag = 'Morto-Vivo' | 'Fantasma' | 'Incorpóreo' | 'Elemental';
+
 export interface PrimaryAttributes {
   FOR: number;
   DEX: number;
   AGI: number;
   INT: number;
   VIG: number;
+  SOR: number;
+}
+
+export interface MonsterPrimaryAttributes {
+  FOR: number;
+  DEX: number;
+  AGI: number;
+  INT: number;
+  VIG: number;
+  SOR?: number;
 }
 
 export type AttributeKey = keyof PrimaryAttributes;
@@ -539,6 +551,360 @@ export type AiPersonaId =
   | 'combat_supporter'
   | 'ally_follower';
 
+export type DoctrineTriggerFamily =
+  | 'self'
+  | 'ally'
+  | 'enemy'
+  | 'engagement'
+  | 'movement'
+  | 'perception'
+  | 'space'
+  | 'time'
+  | 'state'
+  | 'comparison'
+  | 'tag'
+  | 'position'
+  | 'objective'
+  | 'economic'
+  | 'fallback';
+
+export type DoctrineActionFamily = 'combat' | 'movement' | 'tag';
+
+export type DoctrineComparator =
+  | 'eq'
+  | 'neq'
+  | 'gt'
+  | 'lt'
+  | 'gte'
+  | 'lte'
+  | 'between';
+
+export type DoctrineQuantifier = 'at_least_n' | 'all' | 'any' | 'none';
+
+export type DoctrineManualTagId =
+  | 'focus'
+  | 'threat'
+  | 'protect'
+  | 'heal'
+  | 'isolate'
+  | 'priority'
+  | 'danger'
+  | 'support';
+
+export type DoctrineAutoTagId =
+  | 'auto_race_undead'
+  | 'auto_race_brute'
+  | 'auto_race_demon'
+  | 'auto_race_insect'
+  | 'auto_race_plant'
+  | 'auto_race_demihuman'
+  | 'auto_class_tank'
+  | 'auto_class_healer'
+  | 'auto_class_mage'
+  | 'auto_class_ranged'
+  | 'auto_class_melee'
+  | 'auto_elem_fire'
+  | 'auto_elem_water'
+  | 'auto_elem_wind'
+  | 'auto_elem_earth'
+  | 'auto_elem_shadow'
+  | 'auto_elem_holy'
+  | 'auto_action_casting'
+  | 'auto_action_attacking'
+  | 'auto_action_moving'
+  | 'auto_action_idle';
+
+export type DoctrineTagId = DoctrineManualTagId | DoctrineAutoTagId;
+
+export type DoctrineTagScope = 'team' | 'private';
+
+export interface CombatUnitTagEntry {
+  tagId: DoctrineManualTagId;
+  scope: DoctrineTagScope;
+  ownerUnitId: string;
+  appliedAtSec: number;
+}
+
+export type DoctrineCompareMetric =
+  | 'hp_pct'
+  | 'pm_pct'
+  | 'distance'
+  | 'for_stat'
+  | 'rd'
+  | 'flee'
+  | 'atk';
+
+export type DoctrineMatchPhase = 'early' | 'mid' | 'late';
+
+export type DoctrineActionStateFilter =
+  | 'any'
+  | 'idle'
+  | 'moving'
+  | 'attacking'
+  | 'casting'
+  | 'consuming';
+
+export type DoctrineStatusFilter =
+  | 'any'
+  | 'stunned'
+  | 'blind'
+  | 'bleed'
+  | 'poison'
+  | 'frozen'
+  | 'petrified'
+  | 'silenced'
+  | 'asleep';
+
+export type DoctrineStanceIndex = 0 | 1 | 2 | 3;
+
+export type DoctrineConditionId =
+  // Fallback
+  | 'always'
+  // Família Próprio (8)
+  | 'self_hp_below'
+  | 'self_pm_below'
+  | 'self_has_condition'
+  | 'self_cast_interrupted'
+  | 'skill_ready'
+  | 'self_flanked'
+  | 'self_in_cover'
+  | 'self_on_high_ground'
+  // Família Aliado (6)
+  | 'ally_hp_below'
+  | 'ally_has_condition'
+  | 'ally_died'
+  | 'allies_alive_below'
+  | 'ally_without_cover'
+  | 'ally_casting'
+  // Família Inimigo (11)
+  | 'enemy_hp_below'
+  | 'enemy_flee_above'
+  | 'enemy_rd_above'
+  | 'enemy_immune_my_element'
+  | 'enemy_casting'
+  | 'enemies_in_area_3x3'
+  | 'enemy_isolated'
+  | 'target_died_or_out_of_range'
+  | 'enemy_is_top_damage'
+  | 'enemy_in_weapon_range'
+  | 'no_enemies_remaining'
+  // Família Posição (3)
+  | 'distance_to_target_gt'
+  | 'path_blocked'
+  | 'destructible_within'
+  // Família Objetivo (2)
+  | 'objective_active'
+  | 'protected_hp_below'
+  // Família Econômico (2)
+  | 'pm_below_next_cost'
+  | 'has_consumable'
+  // Seção 6.6.5 — Família Engajamento (4)
+  | 'target_being_attacked'
+  | 'target_being_attacked_by_me'
+  | 'target_is_attacking'
+  | 'target_attacking_me'
+  // Seção 6.6.5 — Família Movimento (4)
+  | 'enemy_moving_toward_me'
+  | 'enemy_moving_toward_ally'
+  | 'enemy_moving_toward_protected'
+  | 'enemy_moving_toward_carrier'
+  // Seção 6.6.5 — Família Percepção (4)
+  | 'angle_to_target'
+  | 'target_in_range'
+  | 'line_of_sight_clear'
+  | 'target_visible'
+  // Seção 6.6.5 — Família Espaço (5)
+  | 'distance_to_point'
+  | 'distance_to_arena_edge'
+  | 'distance_between_allies'
+  | 'allies_nearby_count'
+  | 'flank_angle'
+  // Seção 6.6.5 — Família Tempo (4)
+  | 'elapsed_time'
+  | 'remaining_time'
+  | 'match_phase'
+  | 'active_buff_duration'
+  // Seção 6.6.5 — Família Estado (6)
+  | 'death_count'
+  | 'current_wave'
+  | 'living_summons_count'
+  | 'objective_progress'
+  | 'my_current_action'
+  | 'self_being_attacked'
+  // Seção 6.6.5 — Família Comparação (2)
+  | 'relative_comparison'
+  | 'entity_distance_comparison'
+  // Seção 6.6.5 — Família Tag (2)
+  | 'target_has_tag'
+  | 'tag_count'
+  // Compatibilidade legada
+  | 'pm_above'
+  | 'enemy_within_tiles'
+  | 'enemies_clustered'
+  | 'ally_debuffed'
+  | 'self_surrounded';
+
+export type DoctrineActionId =
+  // Família Combate (9)
+  | 'basic_attack'
+  | 'use_specific_skill'
+  | 'use_potion'
+  | 'use_heal_skill'
+  | 'use_buff_or_control_skill'
+  | 'provoke'
+  | 'interrupt'
+  | 'prepare_reaction'
+  | 'push_target'
+  // Família Movimento (13)
+  | 'advance'
+  | 'hold_position'
+  | 'retreat_n_tiles'
+  | 'kite_retreat'
+  | 'escort_ally'
+  | 'pursue_objective'
+  | 'protect_target'
+  | 'seek_cover'
+  | 'flank'
+  | 'exit_edge'
+  | 'group_up'
+  | 'disperse'
+  | 'wait'
+  // Família Tags (3) — Seção 6.6.6 (ação livre sem custo nem recarga)
+  | 'apply_tag_enemy'
+  | 'apply_tag_ally'
+  | 'apply_tag_self'
+  // Compatibilidade legada ofensiva
+  | 'use_best_damage_skill'
+  | 'use_aoe_skill';
+
+export type DoctrineTargetPriority =
+  // 13 Seletores Canônicos (Seção 1.5)
+  | 'nearest'
+  | 'lowest_hp'
+  | 'highest_max_hp'
+  | 'highest_threat'
+  | 'highest_flee'
+  | 'lowest_rd'
+  | 'vulnerable_element'
+  | 'attacking_ally'
+  | 'most_isolated'
+  | 'currently_casting'
+  | 'object_carrier'
+  | 'marked_target'
+  | 'lowest_mobility'
+  // Seletores Aliados & Compatibilidade
+  | 'lowest_hp_ally'
+  | 'ally_under_condition'
+  | 'escort_target'
+  | 'self'
+  | 'boss_or_elite'
+  | 'fragile_ranged'
+  | 'clustered';
+
+export interface DoctrineConditionClause {
+  condition: DoctrineConditionId;
+  negate?: boolean;
+  comparator?: DoctrineComparator;
+  threshold?: number;
+  thresholdMax?: number;
+  quantifier?: DoctrineQuantifier;
+  conditionFilter?: DoctrineStatusFilter;
+  skillId?: string;
+  tagId?: DoctrineTagId;
+  compareMetric?: DoctrineCompareMetric;
+  matchPhase?: DoctrineMatchPhase;
+  actionStateFilter?: DoctrineActionStateFilter;
+  pointCoord?: GridCoord;
+}
+
+export interface DoctrineRule {
+  id: string;
+  enabled: boolean;
+  condition: DoctrineConditionId;
+  negate?: boolean;
+  comparator?: DoctrineComparator;
+  threshold?: number;
+  thresholdMax?: number;
+  quantifier?: DoctrineQuantifier;
+  conditionFilter?: DoctrineStatusFilter;
+  skillId?: string;
+  tagId?: DoctrineTagId;
+  compareMetric?: DoctrineCompareMetric;
+  matchPhase?: DoctrineMatchPhase;
+  actionStateFilter?: DoctrineActionStateFilter;
+  pointCoord?: GridCoord;
+  /** Seção 6.6.1 — Segunda condição opcional combinada via E (AND) */
+  secondaryCondition?: DoctrineConditionClause;
+  action: DoctrineActionId;
+  targetPriority: DoctrineTargetPriority;
+  /** Seção 6.6.6 — Configuração da ação de aplicar Tag em combate */
+  actionTagId?: DoctrineManualTagId;
+  actionTagScope?: DoctrineTagScope;
+  actionTagExclusive?: boolean;
+  /** Seção 1.6 #4 — Apenas uma regra por postura pode quebrar janela de compromisso de 1,0s */
+  breaksCommitment?: boolean;
+  /** Marcador de herança híbrida: true quando diverge da regra base da classe */
+  isOverridden?: boolean;
+}
+
+export interface DoctrineStance {
+  index: DoctrineStanceIndex;
+  name: string;
+  description: string;
+  /** Seção 1.6 #6 — Orçamento de PM da postura (piso em % de PM que não gasta abaixo) */
+  pmFloorPct: number;
+  /** Seção 1.6 #3 — Ação padrão obrigatória quando nenhuma regra dispara */
+  defaultAction: 'attack_nearest' | 'hold_position' | 'kite_nearest';
+  rules: DoctrineRule[];
+}
+
+export interface DoctrineTransition {
+  id: string;
+  enabled: boolean;
+  fromStance: DoctrineStanceIndex | 'any';
+  toStance: DoctrineStanceIndex;
+  condition: DoctrineConditionId;
+  negate?: boolean;
+  comparator?: DoctrineComparator;
+  threshold?: number;
+  thresholdMax?: number;
+  quantifier?: DoctrineQuantifier;
+  conditionFilter?: DoctrineStatusFilter;
+  skillId?: string;
+  tagId?: DoctrineTagId;
+  compareMetric?: DoctrineCompareMetric;
+  matchPhase?: DoctrineMatchPhase;
+  actionStateFilter?: DoctrineActionStateFilter;
+  pointCoord?: GridCoord;
+  secondaryCondition?: DoctrineConditionClause;
+  isOverridden?: boolean;
+}
+
+export interface DoctrineProfile {
+  version?: 2;
+  profession?: ProfessionId;
+  archetypeId: AiPersonaId;
+  name: string;
+  targetAllyDraftId?: string | null;
+  /** Seção 1.2 & 9 — Postura inicial escolhida para a sala (0..3) */
+  initialStanceIndex?: DoctrineStanceIndex;
+  /** Seção 1.1 & 1.2 — Exatamente 4 posturas fixas nomeadas pela classe */
+  stances?: [DoctrineStance, DoctrineStance, DoctrineStance, DoctrineStance];
+  /** Seção 1.1 — Tabela de transição de postura (máximo 6 entradas) */
+  transitions?: DoctrineTransition[];
+  /** Espelho das regras da postura inicial para compatibilidade */
+  rules: DoctrineRule[];
+  customModified?: boolean;
+}
+
+export interface DoctrinePreset {
+  id: string;
+  name: string;
+  professionHint?: ProfessionId | 'any';
+  profile: DoctrineProfile;
+  createdAt: number;
+}
+
 export type HeroGender = 'male' | 'female';
 
 export interface UnitCustomizationDraft {
@@ -579,6 +945,7 @@ export interface UnitCustomizationDraft {
   forcedPos?: GridCoord;
   defaultAutoPersona?: AiPersonaId | null;
   defaultAutoPersonaTargetDraftId?: string | null;
+  doctrine?: DoctrineProfile;
   isTemporaryMercenary?: boolean;
   mercenaryCombatsLeft?: number;
   mercenaryOriginalUids?: number[];
@@ -925,7 +1292,10 @@ export interface MonsterSubclassDefinition {
   roleBadge: string;
   element: ElementType;
   equippedArmorName?: string;
-  attributes: PrimaryAttributes;
+  attributes: MonsterPrimaryAttributes;
+  creatureTags?: CreatureTag[];
+  immuneElements?: ElementType[];
+  absorbElements?: ElementType[];
   maxHp: number;
   maxPm: number;
   physicalRd: number;
@@ -1117,6 +1487,26 @@ export interface DerivedUnitStats {
   setBlessingStatBonus: number;
   statusResistances?: Partial<Record<TacticalStatusId, number>>;
   backpackCapacity?: number;
+  // Bíblia de Modificação (Seções 3 & 6) — estatísticas derivadas canônicas
+  atk: number;
+  matk: number;
+  def: number;
+  defm: number;
+  accuracy: number;
+  perfectDodge: number;
+  critChanceBonus: number;
+  critDamageBonus: number;
+  castTimeFactor: number;
+  attackIntervalSec: number;
+  // Seção 6.5 — campos derivados explícitos
+  attributeCap?: number;
+  perfectDodgeGearBonus?: number;
+  statusResistFromVig?: number;
+  procChancePct?: number;
+  healSkillMult?: number;
+  potionHealMult?: number;
+  castReductionPct?: number;
+  baseCritChancePct?: number;
 }
 
 export interface CombatUnit {
@@ -1162,6 +1552,21 @@ export interface CombatUnit {
   weaponDamage: number;
   damageScale?: number;
   magicGearDamage: number;
+  // Bíblia de Modificação (Seções 3 & 6) — atributos derivados canônicos
+  atk?: number;
+  matk?: number;
+  def?: number;
+  defm?: number;
+  accuracy?: number;
+  perfectDodge?: number;
+  perfectDodgeGearBonus?: number;
+  critChanceBonus?: number;
+  critDamageBonus?: number;
+  statusResistFromVig?: number;
+  procChancePct?: number;
+  creatureTags?: CreatureTag[];
+  immuneElements?: ElementType[];
+  absorbElements?: ElementType[];
   weaponRange: number;
   isRangedWeapon: boolean;
   shieldRd: number;
@@ -1234,6 +1639,8 @@ export interface CombatUnit {
   summonTurnsRemaining?: number;
   summonedByUnitId?: string;
   alive: boolean;
+  /** Seção 2.4 — Corpo persistente no grid (atravessável, mas não ocupável como destino; elegível a Ressuscitar) */
+  hasCorpse?: boolean;
   pa: number;
   maxPa: number;
   paRegen: number;
@@ -1249,9 +1656,156 @@ export interface CombatUnit {
   usedSprintThisTurn?: boolean;
   usedConsumableThisTurn?: boolean;
   lastAttackedEnemyId?: string;
+  /** Seção 1.3 & 1.5 — Dano acumulado no combate (para gatilho/seletor de maior ameaça) */
+  totalDamageDealt?: number;
+  /** Seção 1.5 — Último atacante desta unidade (para seletor "Quem ataca o aliado X") */
+  lastDamagedByUnitId?: string | null;
+  /** Seção 1.9 — Rastreia se a unidade já curou no combate (alvo do arquétipo Anti-Cura) */
+  hasHealedInCombat?: boolean;
+  /** Seção 1.9 & 2.6 — Marca entrada na Fase 2 de MVP para auto-pausa e zona de proteção */
+  bossPhase2Triggered?: boolean;
+  /** Seção 1.9 — Arquétipo canônico de Doutrina inimiga (20 arquétipos) */
+  enemyArchetypeId?: EnemyDoctrineArchetypeId;
   potionsLeft?: number;
   cooldowns: Record<string, number>;
   status: UnitStatus;
+  doctrine?: DoctrineProfile;
+  rt?: UnitRealtimeState;
+}
+
+export type EnemyDoctrineArchetypeId =
+  | 'cautious_pack'
+  | 'defensive_cocoon'
+  | 'acrobatic_reaction'
+  | 'agile_flier'
+  | 'area_shock'
+  | 'immobile_sentinel'
+  | 'agile_taunter'
+  | 'incubator'
+  | 'flanker'
+  | 'brood_leader'
+  | 'magic_sensor'
+  | 'anti_heal'
+  | 'armored_tank'
+  | 'ancestral_pyromancer'
+  | 'duelist'
+  | 'swift_pack'
+  | 'ambusher'
+  | 'kamikaze'
+  | 'elite_sniper'
+  | 'boss_healer';
+
+export type IntentOverlayKind = 'attack' | 'cast' | 'heal_support' | 'move' | 'idle';
+
+export interface AutoPauseTriggerEvent {
+  kind: 'first_death' | 'boss_skill' | 'boss_phase';
+  title: string;
+  detail: string;
+  unitId?: string;
+}
+
+export type ManualDebugOrder =
+  | { kind: 'move'; x: number; z: number }
+  | { kind: 'attack'; targetId: string }
+  | { kind: 'skill'; skillId: string; targetX: number; targetZ: number };
+
+export interface UnitRealtimeCastingState {
+  skillId: string;
+  skillName: string;
+  targetX: number;
+  targetZ: number;
+  chosenElement?: ElementType;
+  remainingSec: number;
+  totalSec: number;
+  interruptible: boolean;
+}
+
+export interface UnitRealtimeConsumingState {
+  consumableId: ConsumableId;
+  label: string;
+  targetUnitId: string;
+  remainingSec: number;
+  totalSec: number;
+}
+
+export interface UnitRealtimeState {
+  worldX: number;
+  worldZ: number;
+  isMoving: boolean;
+  moveFromX: number;
+  moveFromZ: number;
+  moveToX: number;
+  moveToZ: number;
+  moveProgress: number;
+  moveStepDurationSec: number;
+  reservedTile: GridCoord | null;
+  attackCooldownSec: number;
+  attackIntervalSec: number;
+  globalActionLockSec: number;
+  damagingSkillLockSec: number;
+  skillCooldownsSec: Record<string, number>;
+  decisionTimerSec: number;
+  stuckTicks: number;
+  currentTargetId: string | null;
+  activeRuleId?: string;
+  activeRuleIndex?: number;
+  activeRuleLabel?: string;
+  lastActionLabel?: string;
+  /** Seção 2.3/3.3 — Barra de conjuração em tempo real (0,5s × PA × fator DEX) */
+  casting?: UnitRealtimeCastingState | null;
+  /** Seção 2.5 — Uso de consumível (0,8s interrompível por dano) */
+  consuming?: UnitRealtimeConsumingState | null;
+  /** Delay de recarga após concluir consumível */
+  consumableCooldownSec?: number;
+  /** Seção 1.1 & 1.6 — Estado de Doutrina v2 (Postura, Compromisso 1,0s, Histerese 5%, Reação) */
+  activeStanceIndex?: DoctrineStanceIndex;
+  activeStanceName?: string;
+  targetCommitRemainingSec?: number;
+  targetCommitSinceSec?: number;
+  hysteresisActiveKeys?: Record<string, boolean>;
+  lastCastInterruptedAtSec?: number;
+  lastAllyDiedAtSec?: number;
+  lastDecisionLogKey?: string;
+  lastDecisionLogSec?: number;
+  lastSkippedRules?: string[];
+  waitLockSec?: number;
+  preparedReactionActive?: boolean;
+  preparedReactionTrigger?: DoctrineConditionId;
+  /** Seção 2.6 — Overlay de intenção (linha colorida por tipo de ação) */
+  intentKind?: IntentOverlayKind;
+  intentTargetId?: string | null;
+  intentTargetCoord?: GridCoord | null;
+  /** Seção 1.9 — Memória tática dos 20 arquétipos de Doutrina inimiga */
+  tookFirstDamage?: boolean;
+  lastAttackTileKey?: string | null;
+  mustRetreatAfterAttack?: boolean;
+  duelistLockedTargetId?: string | null;
+  hatchElapsedSec?: number;
+  kamikazeDetonated?: boolean;
+  ambushRevealed?: boolean;
+  /** Decisão 1 — Ordem manual temporária quando o Modo Manual de Depuração está ativo */
+  manualOrder?: ManualDebugOrder | null;
+  /** Seção 5.4 — Progresso em segundos para libertar NPC cativo (0,5 s adjacente). */
+  rescueChannelSec?: number;
+  /** Seção 5.2/5.3 — Marca herói que já saiu pela zona de fuga em Retirada/Evacuação. */
+  escapedZone?: boolean;
+  /** Seção 5.2/5.3 — Marca alvo fugitivo designado no objetivo Caçada. */
+  isHuntTarget?: boolean;
+  /** Seção 8 — Telemetria determinística do simulador headless (sem custo de log). */
+  stanceTransitionsCount?: number;
+  ruleTriggerCounts?: Record<
+    string,
+    { label: string; stanceName: string; ruleIndex: number; count: number }
+  >;
+  /** Seção 6.6.3/6.6.4/6.6.6 — Rastreamento de engajamento, vetor de movimento e tags de combate */
+  lastDamagedAtSec?: number;
+  lastDamagedByUnitId?: string | null;
+  lastAttackedTargetId?: string | null;
+  lastAttackAtSec?: number;
+  lastMovePrevX?: number;
+  lastMovePrevZ?: number;
+  lastMoveAtSec?: number;
+  combatTags?: CombatUnitTagEntry[];
 }
 
 export interface InvertedDodgeBreakdown {
@@ -1287,7 +1841,7 @@ export interface CombatLogEntry {
   actorName: string;
   actorTeam?: Team;
   actorClass?: UnitClassId;
-  category: 'damage' | 'heal' | 'synergy' | 'move' | 'status' | 'system';
+  category: 'damage' | 'heal' | 'synergy' | 'move' | 'status' | 'system' | 'doctrine';
   title: string;
   summary: string;
   dodgeRoll?: InvertedDodgeBreakdown;
@@ -1301,6 +1855,19 @@ export interface CombatLogEntry {
   hpAfter?: number;
   maxHp?: number;
   synergiesTriggered?: string[];
+  /** Seção 1.7 — Log de decisão de 3 níveis (postura ativa, regra/transição, o que não disparou) */
+  doctrineDecision?: {
+    elapsedSec: number;
+    stanceName: string;
+    kind: 'rule' | 'transition' | 'default';
+    ruleIndex?: number;
+    ruleText: string;
+    actionSummary: string;
+    transitionToStance?: string;
+    transitionIndex?: number;
+    skippedNotes?: string[];
+    commitmentNote?: string;
+  };
 }
 
 export interface SkillPreview {
@@ -1532,10 +2099,95 @@ export interface GameState {
   initiativeOrder: string[];
   activeTurnIndex: number;
   round: number;
+  rtTick?: number;
+  rtElapsedSec?: number;
+  battleSeed?: number;
+  rngState?: {
+    seed: number;
+    state: number;
+    bags: Record<string, { probBucket: number; cards: boolean[]; cursor: number }>;
+  };
   winner: Team | null;
   logs: CombatLogEntry[];
   stats: MatchStats;
   contractRuntime?: CombatContractRuntime | null;
+  /** Seção 5 — Estado vivo do objetivo principal (12 objetivos canônicos) e restrições de recompensa. */
+  objectiveRuntime?: CombatObjectiveRuntime | null;
+}
+
+// =====================================================================
+// Seção 5 — 12 Objetivos Principais Canônicos & Restrições de Recompensa
+// =====================================================================
+
+export type CombatObjectiveId =
+  | 'total_elimination'
+  | 'timed_elimination'
+  | 'selective_elimination'
+  | 'hunt'
+  | 'endurance'
+  | 'point_defense'
+  | 'ordered_retreat'
+  | 'evacuation'
+  | 'extraction'
+  | 'sabotage'
+  | 'escort'
+  | 'arena_duel';
+
+export type ReservedAct2ObjectiveId = 'channeling' | 'infiltration' | 'non_lethal';
+
+export type CombatRestrictionId =
+  | 'no_casualties'
+  | 'within_time'
+  | 'terrain_intact'
+  | 'no_consumables'
+  | 'pm_economy'
+  | 'high_hp';
+
+export interface CombatObjectiveConfig {
+  id: CombatObjectiveId;
+  title?: string;
+  winConditionText: string;
+  teachesText?: string;
+  timeLimitSec?: number;
+  surviveTargetSec?: number;
+  minHpPctForRetreat?: number;
+  evacuationRequiredFraction?: number;
+  reinforcementIntervalSec?: number;
+  reinforcementTimesSec?: number[];
+  restrictions: CombatRestrictionId[];
+  restrictionBonusGold?: number;
+}
+
+export interface CombatObjectiveRuntime {
+  id: CombatObjectiveId;
+  title: string;
+  winConditionText: string;
+  teachesText?: string;
+  timeLimitSec?: number;
+  surviveTargetSec?: number;
+  holdProgressSec: number;
+  zoneTiles: GridCoord[];
+  zoneKind?: 'control_point' | 'escape_edge' | 'hunt_exit';
+  zoneLabel?: string;
+  huntTargetUnitId?: string;
+  huntFled?: boolean;
+  escapedHeroIds: string[];
+  requiredHeroEscapes?: number;
+  minHpPctForRetreat?: number;
+  reinforcementIntervalSec?: number;
+  nextReinforcementAtSec?: number;
+  reinforcementTimesSec?: number[];
+  reinforcementsTriggeredCount: number;
+  restrictions: CombatRestrictionId[];
+  restrictionBonusGold: number;
+  consumablesUsedCount: number;
+  destructiblesBrokenCount: number;
+  outcomeSummary?: string;
+  restrictionResults?: Array<{
+    id: CombatRestrictionId;
+    label: string;
+    met: boolean;
+  }>;
 }
 
 // =====================================================================
@@ -1622,6 +2274,12 @@ export interface CombatContractRuntime {
   retreated?: boolean;
   contractOutcome?: 'victory' | 'partial' | 'failed';
   reinforcementInterval?: number;
+  reinforcementIntervalSec?: number;
+  reinforcementTimesSec?: number[];
+  nextReinforcementAtSec?: number;
+  timeLimitSec?: number;
+  surviveTargetSec?: number;
+  liberationDurationSec?: number;
   reinforcementWave?: number;
   nextReinforcementRound?: number;
   reinforcementsSpawned?: number;
@@ -1914,6 +2572,8 @@ export interface ArenaMissionCard {
   biome?: ArenaBiome;
   contractArenaTheme?: 'extraction' | 'sabotage' | 'defense' | 'rescue' | 'arena';
   primaryObjective: string;
+  /** Seção 5 — Configuração canônica do objetivo principal e de 0–2 restrições de recompensa. */
+  objectiveConfig?: CombatObjectiveConfig;
   secondaryChallengeId: SecondaryChallengeId;
   secondaryChallengeLabel: string;
   secondaryGoldBonus: number;
@@ -2176,6 +2836,7 @@ export interface RunState {
   pendingRoadEventId?: string | null;
   loreClues?: LoreClueEntry[];
   miniActProgress?: MiniActProgressState | null;
+  preBattleRunSnapshot?: Omit<RunState, 'preBattleRunSnapshot'>;
 }
 
 // =====================================================================

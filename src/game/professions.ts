@@ -41,7 +41,7 @@ export const PROFESSION_DEFINITIONS: Record<ProfessionId, ProfessionDefinition> 
     defaultElement: 'Vento',
     baseHp: 56,
     basePm: 12,
-    baseAttributes: { FOR: 2, AGI: 3, VIG: 2, INT: 3, DEX: 5 },
+    baseAttributes: { FOR: 2, AGI: 3, VIG: 2, INT: 3, DEX: 5, SOR: 2 },
     allowedMainWeaponCategories: ['longbow_2h', 'crossbow_1h'],
     allowedOffHandCategories: ['none', 'shield', 'dagger'],
     weaponRuleSummary:
@@ -59,7 +59,7 @@ export const PROFESSION_DEFINITIONS: Record<ProfessionId, ProfessionDefinition> 
     defaultElement: 'Neutro',
     baseHp: 64,
     basePm: 8,
-    baseAttributes: { FOR: 5, AGI: 2, VIG: 5, INT: 1, DEX: 2 },
+    baseAttributes: { FOR: 5, AGI: 2, VIG: 5, INT: 1, DEX: 2, SOR: 2 },
     allowedMainWeaponCategories: [
       'sword_1h',
       'sword_2h',
@@ -87,7 +87,7 @@ export const PROFESSION_DEFINITIONS: Record<ProfessionId, ProfessionDefinition> 
     defaultElement: 'Neutro',
     baseHp: 58,
     basePm: 10,
-    baseAttributes: { FOR: 2, AGI: 5, VIG: 2, INT: 2, DEX: 4 },
+    baseAttributes: { FOR: 2, AGI: 5, VIG: 2, INT: 2, DEX: 4, SOR: 4 },
     allowedMainWeaponCategories: ['dagger_1h', 'longbow_2h', 'crossbow_1h'],
     allowedOffHandCategories: ['none', 'dagger'],
     weaponRuleSummary:
@@ -105,7 +105,7 @@ export const PROFESSION_DEFINITIONS: Record<ProfessionId, ProfessionDefinition> 
     defaultElement: 'Fogo',
     baseHp: 56,
     basePm: 10,
-    baseAttributes: { FOR: 2, AGI: 4, VIG: 2, INT: 2, DEX: 5 },
+    baseAttributes: { FOR: 2, AGI: 4, VIG: 2, INT: 2, DEX: 5, SOR: 3 },
     allowedMainWeaponCategories: ['pistol_1h', 'rifle_2h'],
     allowedOffHandCategories: ['none', 'pistol', 'shield', 'dagger'],
     weaponRuleSummary:
@@ -123,7 +123,7 @@ export const PROFESSION_DEFINITIONS: Record<ProfessionId, ProfessionDefinition> 
     defaultElement: 'Fogo',
     baseHp: 48,
     basePm: 18,
-    baseAttributes: { FOR: 1, AGI: 2, VIG: 2, INT: 6, DEX: 4 },
+    baseAttributes: { FOR: 1, AGI: 2, VIG: 2, INT: 6, DEX: 4, SOR: 2 },
     allowedMainWeaponCategories: ['staff_2h', 'wand_1h', 'dagger_1h'],
     allowedOffHandCategories: ['none', 'shield', 'tome', 'wand'],
     weaponRuleSummary:
@@ -141,7 +141,7 @@ export const PROFESSION_DEFINITIONS: Record<ProfessionId, ProfessionDefinition> 
     defaultElement: 'Neutro',
     baseHp: 60,
     basePm: 10,
-    baseAttributes: { FOR: 4, AGI: 2, VIG: 4, INT: 2, DEX: 3 },
+    baseAttributes: { FOR: 4, AGI: 2, VIG: 4, INT: 2, DEX: 3, SOR: 2 },
     allowedMainWeaponCategories: ['axe_2h', 'axe_1h', 'mace_1h', 'sword_1h'],
     allowedOffHandCategories: ['none', 'shield', 'axe'],
     weaponRuleSummary: 'Machado 2M ou Machado 1M / Maça / Espada 1M com Escudo.',
@@ -158,7 +158,7 @@ export const PROFESSION_DEFINITIONS: Record<ProfessionId, ProfessionDefinition> 
     defaultElement: 'Sagrado',
     baseHp: 54,
     basePm: 16,
-    baseAttributes: { FOR: 2, AGI: 2, VIG: 3, INT: 5, DEX: 3 },
+    baseAttributes: { FOR: 2, AGI: 2, VIG: 3, INT: 5, DEX: 3, SOR: 3 },
     allowedMainWeaponCategories: ['staff_2h', 'mace_1h', 'holy_symbol_1h'],
     allowedOffHandCategories: ['none', 'shield', 'tome'],
     weaponRuleSummary:
@@ -176,7 +176,7 @@ export const PROFESSION_DEFINITIONS: Record<ProfessionId, ProfessionDefinition> 
     defaultElement: 'Vento',
     baseHp: 60,
     basePm: 8,
-    baseAttributes: { FOR: 4, AGI: 4, VIG: 3, INT: 1, DEX: 3 },
+    baseAttributes: { FOR: 4, AGI: 4, VIG: 3, INT: 1, DEX: 3, SOR: 3 },
     allowedMainWeaponCategories: ['unarmed'],
     allowedOffHandCategories: ['none'],
     weaponRuleSummary:

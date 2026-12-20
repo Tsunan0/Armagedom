@@ -108,7 +108,7 @@ export const RACE_DEFINITIONS: Record<RaceId, RaceDefinition> = {
 
 export const RACE_ORDER: RaceId[] = ['human', 'elf', 'dwarf', 'orc', 'gnome'];
 
-export const ATTRIBUTE_KEYS: AttributeKey[] = ['FOR', 'DEX', 'AGI', 'INT', 'VIG'];
+export const ATTRIBUTE_KEYS: AttributeKey[] = ['FOR', 'DEX', 'AGI', 'INT', 'VIG', 'SOR'];
 
 export function getDefaultHumanAttrsForProfession(
   profession: any,

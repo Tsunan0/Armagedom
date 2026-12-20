@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  AlertTriangle,
   Archive,
   Building2,
   Compass,
@@ -36,6 +35,7 @@ interface GameOverModalProps {
   contractFailed?: boolean;
   contractFailureReason?: string | null;
   onReturnToCampaignHub?: () => void;
+  onRetryRunRoom?: () => void;
   metaSpiritualChestCount?: number;
   onRetireAdventurers?: (selectedItemUids: number[]) => void;
 }
@@ -58,6 +58,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   contractFailed = false,
   contractFailureReason,
   onReturnToCampaignHub,
+  onRetryRunRoom,
   metaSpiritualChestCount = 0,
   onRetireAdventurers,
 }) => {
@@ -65,10 +66,12 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   const blueWon = winner === 'blue';
   const isTowerEnd = Boolean(towerState?.failed);
   const isTowerReserveSurvive = Boolean(towerState && !towerState.failed && !blueWon);
-  const isContractFailure = Boolean(contractFailed && !blueWon && !isTowerEnd && !isTowerReserveSurvive);
-  const isAct1Run = Boolean(runState && !isTowerEnd && !isTowerReserveSurvive && !isContractFailure);
+  const isRunRollbackDefeat = Boolean(
+    (contractFailed || runState) && !blueWon && !isTowerEnd && !isTowerReserveSurvive,
+  );
+  const isAct1Run = Boolean(runState && !isTowerEnd && !isTowerReserveSurvive && !isRunRollbackDefeat);
   const isRunCompleted = Boolean(runState?.completedRun && blueWon && !isTowerEnd && !isTowerReserveSurvive);
-  const isRunDefeat = Boolean(isAct1Run && !blueWon);
+  const isRunDefeat = false;
 
   const act1Stats = isAct1Run ? runState?.act1Stats : undefined;
   const gloryEarned = act1Stats ? calculateGloryShardsFromStats(act1Stats) : 0;
@@ -81,7 +84,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             className={`flex h-14 w-14 items-center justify-center rounded-full border ${
               isTowerEnd
                 ? 'border-indigo-400/50 bg-indigo-500/15 text-indigo-300'
-                : isContractFailure
+                : isRunRollbackDefeat
                   ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
                   : blueWon
                     ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
@@ -90,8 +93,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           >
             {isTowerEnd ? (
               <Layers className="w-7 h-7" />
-            ) : isContractFailure ? (
-              <AlertTriangle className="w-7 h-7" />
+            ) : isRunRollbackDefeat ? (
+              <RotateCcw className="w-7 h-7" />
             ) : blueWon ? (
               <Trophy className="w-7 h-7" />
             ) : (
@@ -103,8 +106,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               ? `Fim da Escalada — Torre Infinita (Andar ${towerState?.floor ?? 1})`
               : isTowerReserveSurvive
                 ? `Esquadrão Abatido no Andar ${towerState?.floor ?? 1} — Reserva Sobreviveu`
-                : isContractFailure
-                  ? 'Derrota em Combate — A Run Continua Ativa'
+                : isRunRollbackDefeat
+                  ? 'Derrota — Estado Restaurado'
                   : isRunCompleted
                     ? 'Ato 1 Conquistado!'
                     : isRunDefeat
@@ -118,8 +121,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               ? `Todos os heróis vivos tombaram no Andar ${towerState.floor}. Andares conquistados nesta escalada: ${towerState.highestFloorCleared} · Chefes derrotados: ${towerState.bossesDefeated}${towerRecord ? ` · Recorde histórico: Andar ${towerRecord.highestFloorCleared}` : ''}.`
               : isTowerReserveSurvive && towerState
                 ? `Os heróis que lutaram neste andar morreram permanentemente, mas ${towerState.roster.length} sobrevivente(s) na reserva podem tentar o Andar ${towerState.floor} novamente.`
-                : isContractFailure
-                  ? `${contractFailureReason ?? 'O grupo falhou neste combate.'} Ainda restam ${runState?.reserveSquad.length ?? 1} herói(s) vivo(s) na companhia — a Run só termina se todos morrerem.`
+                : isRunRollbackDefeat
+                  ? `${contractFailureReason ? `${contractFailureReason} ` : ''}Todos os personagens, status, itens, consumíveis e ouro voltaram ao estado exato de antes de entrar na sala. Você pode ajustar a tática e tentar novamente quantas vezes quiser.`
                   : isRunCompleted
                     ? `Você conquistou todos os 4 Distritos (${act1Stats?.arenasCompleted ?? 24}/24 Arenas) e superou os Mini-Chefes do Ato 1 em ${stats.rounds} rodadas finais!`
                     : isRunDefeat
@@ -240,16 +243,27 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                 Voltar à Torre com a Reserva ({towerState?.roster.length ?? 0} vivos)
               </button>
             )
-          ) : isContractFailure ? (
-            onReturnToCampaignHub && (
-              <button
-                onClick={onReturnToCampaignHub}
-                className="flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-[#140e09] hover:bg-amber-500 transition cursor-pointer"
-              >
-                <Compass className="w-4 h-4" />
-                Voltar ao Acampamento da Campanha
-              </button>
-            )
+          ) : isRunRollbackDefeat ? (
+            <>
+              {onRetryRunRoom && (
+                <button
+                  onClick={onRetryRunRoom}
+                  className="flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-[#140e09] hover:bg-amber-500 transition cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Tentar a Sala Novamente
+                </button>
+              )}
+              {onReturnToCampaignHub && (
+                <button
+                  onClick={onReturnToCampaignHub}
+                  className="flex items-center justify-center gap-2 rounded-lg border border-amber-600/45 bg-[#241b13] px-4 py-2 text-xs font-bold text-amber-300 hover:bg-[#312418] transition cursor-pointer"
+                >
+                  <Compass className="w-4 h-4" />
+                  Voltar ao Acampamento da Campanha
+                </button>
+              )}
+            </>
           ) : (isRunCompleted || isRunDefeat) ? (
             <>
               {isRunDefeat && runState?.campaignMode && (

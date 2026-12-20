@@ -1,4 +1,21 @@
 import {
+  computeCanonicalAccuracy,
+  computeCanonicalAttackIntervalSec,
+  computeCanonicalAttributeCap,
+  computeCanonicalCastTimeFactor,
+  computeCanonicalCritChancePct,
+  computeCanonicalFlee,
+  computeCanonicalMagicAtk,
+  computeCanonicalMaxHp,
+  computeCanonicalMaxPm,
+  computeCanonicalPerfectDodgePct,
+  computeCanonicalPhysicalAtk,
+  computeCanonicalProcChancePct,
+  computeCanonicalRdFromDef,
+  computeCanonicalStatusResistFromVig,
+  computeDerivedWeaponPower,
+} from './canonicalCombat';
+import {
   aggregateActiveSetBonuses,
   AMULETS,
   ARMORS,
@@ -27,6 +44,7 @@ import {
   RaceId,
   RarePassiveBonus,
   TacticalStatusId,
+  UnitCustomizationDraft,
   UnitLoadout,
 } from './types';
 
@@ -54,6 +72,57 @@ function getRarityAttrBonus(rarity?: ItemRarity): number {
   return 0;
 }
 
+const PRIMARY_ATTR_KEYS: AttributeKey[] = ['FOR', 'AGI', 'VIG', 'INT', 'DEX', 'SOR'];
+
+/**
+ * Seção 6.5.1 — Normaliza pontos alocados respeitando o teto individual 10 + Nível.
+ * Qualquer ponto excedente é devolvido ao saldo attributePoints do herói.
+ */
+export function clampDraftAttributesToCap(draft: UnitCustomizationDraft): {
+  draft: UnitCustomizationDraft;
+  refundedPoints: number;
+} {
+  if (draft.isMonster) return { draft, refundedPoints: 0 };
+  const safeLevel = Math.max(1, Math.floor(draft.level ?? 1));
+  const cap = computeCanonicalAttributeCap(safeLevel);
+  const prof = PROFESSION_DEFINITIONS[resolveProfessionId(draft.profession)];
+  const baseAttrs: PrimaryAttributes = draft.baseAttributesOverride
+    ? {
+        ...draft.baseAttributesOverride,
+        SOR: draft.baseAttributesOverride.SOR ?? prof.baseAttributes.SOR,
+      }
+    : { ...prof.baseAttributes };
+
+  const currentAlloc = draft.allocatedAttributes ?? {};
+  let refunded = 0;
+  let changed = false;
+  const nextAlloc: Partial<Record<AttributeKey, number>> = { ...currentAlloc };
+
+  for (const key of PRIMARY_ATTR_KEYS) {
+    const rawAlloc = Math.max(0, Math.floor(currentAlloc[key] ?? 0));
+    if (rawAlloc === 0) continue;
+    const baseVal = Math.max(0, Math.floor(baseAttrs[key] ?? 0));
+    const maxAllowedAlloc = Math.max(0, cap - baseVal);
+    if (rawAlloc > maxAllowedAlloc) {
+      refunded += rawAlloc - maxAllowedAlloc;
+      changed = true;
+      if (maxAllowedAlloc > 0) nextAlloc[key] = maxAllowedAlloc;
+      else delete nextAlloc[key];
+    }
+  }
+
+  if (!changed) return { draft, refundedPoints: 0 };
+
+  return {
+    draft: {
+      ...draft,
+      allocatedAttributes: nextAlloc,
+      attributePoints: Math.max(0, draft.attributePoints ?? 0) + refunded,
+    },
+    refundedPoints: refunded,
+  };
+}
+
 export function computeDerivedUnitStats(
   profession: ProfessionId,
   raceId: RaceId,
@@ -63,7 +132,10 @@ export function computeDerivedUnitStats(
   metaBonus?: { hpBonus?: number; magicRdBonus?: number },
   skills?: HeroSkillMap,
   allocatedAttributes?: Partial<Record<AttributeKey, number>>,
+  level = 1,
 ): DerivedUnitStats {
+  const safeLevel = Math.max(1, Math.floor(level));
+  const attributeCap = computeCanonicalAttributeCap(safeLevel);
   const safeProf = resolveProfessionId(profession);
   const prof = PROFESSION_DEFINITIONS[safeProf];
   const race = RACE_DEFINITIONS[raceId] ?? RACE_DEFINITIONS.human;
@@ -80,11 +152,11 @@ export function computeDerivedUnitStats(
   const setBonuses = aggregateActiveSetBonuses(cleanLoadout);
 
   const attrs: PrimaryAttributes = baseAttributesOverride
-    ? { ...baseAttributesOverride }
+    ? { ...baseAttributesOverride, SOR: baseAttributesOverride.SOR ?? prof.baseAttributes.SOR }
     : { ...prof.baseAttributes };
   if (allocatedAttributes) {
     for (const key of Object.keys(allocatedAttributes) as AttributeKey[]) {
-      attrs[key] += Math.max(0, Math.floor(allocatedAttributes[key] ?? 0));
+      attrs[key] = (attrs[key] ?? 0) + Math.max(0, Math.floor(allocatedAttributes[key] ?? 0));
     }
   }
   for (const key of Object.keys(race.attrMods) as AttributeKey[]) {
@@ -256,11 +328,10 @@ export function computeDerivedUnitStats(
     safeProf === 'merchant' ? getSkillLevel(skills, 'merchant_axe_mace_mastery') : 0;
   const pushcartLvl = safeProf === 'merchant' ? getSkillLevel(skills, 'merchant_pushcart') : 0;
 
-  // HP stays on the existing x3 HP combat scale
+  // Seção 6.5.3 — PV = PV_base + 6*VIG + (Nível - 1)*(2 + VIG)
   const maxHp = Math.max(
     24,
-    prof.baseHp +
-      attrs.VIG * 6 +
+    computeCanonicalMaxHp(prof.baseHp, attrs.VIG, safeLevel) +
       ring.maxHpBonus +
       accessoryRarityHp +
       rareHpBonus +
@@ -268,10 +339,10 @@ export function computeDerivedUnitStats(
       (metaBonus?.hpBonus ?? 0),
   );
 
-  // PM uses exact profession base PM from the 1st-class specification + gear & set PM bonuses
+  // Seção 6.5.3 — PM = 6 + 2*INT + (Nível - 1)*(1 + 0.5*INT)
   const maxPm = Math.max(
     4,
-    prof.basePm +
+    computeCanonicalMaxPm(attrs.INT, safeLevel) +
       armor.maxPmBonus +
       helmet.maxPmBonus +
       helmetPmExtra +
@@ -332,7 +403,8 @@ export function computeDerivedUnitStats(
     : 0;
 
   const pushcartRdBonus = pushcartLvl >= 3 ? 2 : 0;
-  const physicalRd = Math.max(
+  // Seção 6.5.3 — DEF = equipamento + floor(VIG/2), DEFM = equipamento + floor(INT/3)
+  const def = Math.max(
     0,
     armor.physicalRd +
       armorRefineRd +
@@ -345,11 +417,11 @@ export function computeDerivedUnitStats(
       (amulet.physicalRdBonus ?? 0) +
       accessoryRarityPhysRd +
       setBonuses.physicalRd +
-      attrs.VIG +
+      Math.floor(Math.max(0, attrs.VIG) / 2) +
       race.physicalRdBonus +
       pushcartRdBonus,
   );
-  const magicRd = Math.max(
+  const defm = Math.max(
     0,
     armor.magicRd +
       armorRefineRd +
@@ -361,11 +433,14 @@ export function computeDerivedUnitStats(
       amulet.magicRdBonus +
       accessoryRarityMagRd +
       setBonuses.magicRd +
-      attrs.INT +
+      Math.floor(Math.max(0, attrs.INT) / 3) +
       (metaBonus?.magicRdBonus ?? 0),
   );
+  const physicalRd = computeCanonicalRdFromDef(def);
+  const magicRd = computeCanonicalRdFromDef(defm);
+  // Seção 6.5.3 — Esquiva = floor(AGI * 0.8) + floor(Nível * 0.25) + equipamento/raça/passivas
   const baseFlee =
-    attrs.AGI +
+    computeCanonicalFlee(attrs.AGI, safeLevel) +
     race.fleeBonus +
     armor.fleeMod +
     helmet.fleeMod +
@@ -464,8 +539,9 @@ export function computeDerivedUnitStats(
   const isUnarmedOrDagger = cat === 'unarmed' || cat === 'dagger_1h';
   const isFirearm = cat === 'pistol_1h' || cat === 'rifle_2h';
 
+  const derivedMainWeapon = computeDerivedWeaponPower(mainHand);
   const weaponDamage =
-    mainHand.damage +
+    derivedMainWeapon.atk +
     mainPhysRefineBonus +
     mainPhysRarityBonus +
     passiveDmgBonus +
@@ -485,13 +561,31 @@ export function computeDerivedUnitStats(
       : 0);
 
   const magicGearDamage =
-    mainHand.magicDamageBonus +
+    derivedMainWeapon.matk +
     mainMagRefineBonus +
     mainMagRarityBonus +
     offHand.magicDamageBonus +
     offMagRefineBonus +
     offMagRarityBonus +
     setBonuses.magicDamage;
+
+  const atk = computeCanonicalPhysicalAtk(weaponDamage, attrs);
+  const matk = computeCanonicalMagicAtk(magicGearDamage, attrs);
+  // Seção 6.5.3 — Precisão = 5 + floor(DEX * 1.2) + bônus de equipamento/passivas (sem dupla contagem de DEX)
+  const gearAndPassiveDcBonus = attackDcBonus - attrs.DEX;
+  const accuracy = Math.max(1, computeCanonicalAccuracy(attrs.DEX) + gearAndPassiveDcBonus);
+  const perfectDodgeGearBonus = 0;
+  const perfectDodge = computeCanonicalPerfectDodgePct(attrs.SOR, perfectDodgeGearBonus, 0);
+  const critChanceBonus = 0;
+  const critDamageBonus = 0;
+  const baseCritChancePct = computeCanonicalCritChancePct(attrs.SOR, 2, critChanceBonus);
+  const castTimeFactor = computeCanonicalCastTimeFactor(attrs.DEX);
+  const castReductionPct = Math.round((1 - castTimeFactor) * 100);
+  const attackIntervalSec = computeCanonicalAttackIntervalSec(attrs.AGI);
+  const statusResistFromVig = computeCanonicalStatusResistFromVig(attrs.VIG);
+  const procChancePct = computeCanonicalProcChancePct(attrs.SOR);
+  const healSkillMult = 1 + Math.max(0, attrs.INT) / 40;
+  const potionHealMult = 1 + Math.max(0, attrs.VIG) / 50;
 
   const spellPmDiscount =
     (safeProf === 'mage' && mainHand.weaponCategory === 'staff_2h'
@@ -576,5 +670,23 @@ export function computeDerivedUnitStats(
     setBlessingStatBonus: setBonuses.blessingStatBonus,
     statusResistances,
     backpackCapacity: 4 + Math.max(0, attrs.FOR),
+    atk,
+    matk,
+    def,
+    defm,
+    accuracy,
+    perfectDodge,
+    perfectDodgeGearBonus,
+    critChanceBonus,
+    critDamageBonus,
+    castTimeFactor,
+    attackIntervalSec,
+    attributeCap,
+    statusResistFromVig,
+    procChancePct,
+    healSkillMult,
+    potionHealMult,
+    castReductionPct,
+    baseCritChancePct,
   };
 }

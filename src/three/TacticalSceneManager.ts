@@ -4,6 +4,7 @@ import { getSpawnZones } from '../game/mapGenerator';
 import {
   ArenaBiome,
   CombatContractRuntime,
+  CombatObjectiveRuntime,
   CombatUnit,
   GridCoord,
   MapSize,
@@ -216,6 +217,7 @@ export class TacticalSceneManager {
   private highlightGroup = new THREE.Group();
   private unitsGroup = new THREE.Group();
   private vfxGroup = new THREE.Group();
+  private intentOverlayGroup = new THREE.Group();
 
   private mapWidth = 9;
   private mapHeight = 9;
@@ -282,7 +284,7 @@ export class TacticalSceneManager {
   private setupOrbit = true;
   private cameraFollowLocked = true;
   private shakeIntensity = 0;
-  private timeScale: 1 | 2 | 4 = 1;
+  private timeScale: 0.5 | 1 | 2 | 4 = 1;
   private combatPaused = false;
   private simElapsed = 0;
 
@@ -403,6 +405,7 @@ export class TacticalSceneManager {
     this.scene.add(this.highlightGroup);
     this.scene.add(this.unitsGroup);
     this.scene.add(this.vfxGroup);
+    this.scene.add(this.intentOverlayGroup);
 
     // Active Unit Floor Halo (Double-Ring Tactical Aura + Rotating Compass Ticks)
     this.activeHalo = new THREE.Group();
@@ -528,11 +531,13 @@ export class TacticalSceneManager {
     const halfX = (this.mapWidth - 1) / 2;
     const halfZ = (this.mapHeight - 1) / 2;
     const offset = (s - 1) * 0.5;
-    let maxY = this.getTileTopY(gx, gz);
+    const sampleX = Math.round(gx);
+    const sampleZ = Math.round(gz);
+    let maxY = this.getTileTopY(sampleX, sampleZ);
     if (s > 1) {
       for (let dz = 0; dz < s; dz++) {
         for (let dx = 0; dx < s; dx++) {
-          const ty = this.getTileTopY(gx + dx, gz + dz);
+          const ty = this.getTileTopY(sampleX + dx, sampleZ + dz);
           if (ty > maxY) maxY = ty;
         }
       }
@@ -836,7 +841,7 @@ export class TacticalSceneManager {
     this.cameraFollowLocked = locked;
   }
 
-  public setPlaybackState(speed: 1 | 2 | 4, paused: boolean): void {
+  public setPlaybackState(speed: 0.5 | 1 | 2 | 4, paused: boolean): void {
     this.timeScale = speed;
     this.combatPaused = paused;
   }
@@ -2001,7 +2006,9 @@ export class TacticalSceneManager {
   ): void {
     this.trackedUnits = units;
     this.lastActiveUnitId = activeUnitId;
-    const aliveIds = new Set(units.filter((u) => u.alive).map((u) => u.id));
+    const activeOrCorpseIds = new Set(
+      units.filter((u) => u.alive).map((u) => u.id),
+    );
     const unitById = new Map(units.map((u) => [u.id, u]));
 
     // If resetting arena (no units), clear any ongoing death fade-outs immediately
@@ -2013,9 +2020,9 @@ export class TacticalSceneManager {
       }
     }
 
-    // Transition newly slain units into a 1s fade-out, or immediately dispose stale meshes
+    // Transition newly slain non-corpse units into a 1s fade-out, or immediately dispose stale meshes
     for (const [id, mesh] of this.unitMeshes.entries()) {
-      if (!aliveIds.has(id)) {
+      if (!activeOrCorpseIds.has(id)) {
         if (this.moveAnim && this.moveAnim.unitId === id) {
           this.moveAnim = null;
         }
@@ -2071,6 +2078,7 @@ export class TacticalSceneManager {
 
     for (const u of units) {
       if (!u.alive) continue;
+      const isCorpse = false;
       const fpSize: 1 | 2 | 3 = u.footprintSize === 3 ? 3 : u.footprintSize === 2 ? 2 : 1;
       const baseFpScale = fpSize === 3 ? 2.28 : fpSize === 2 ? 1.62 : 1;
       const unitScale = Math.max(u.visualScale ?? 1, baseFpScale);
@@ -2170,16 +2178,33 @@ export class TacticalSceneManager {
         this.unitMeshes.set(u.id, token);
       }
 
-      // If not currently executing a stepped path animation, update target pos smoothly
+      // If not currently executing a stepped path animation, update target pos smoothly (supports 20 Hz continuous rt worldX/worldZ)
       if (!this.moveAnim || this.moveAnim.unitId !== u.id) {
-        const targetPos = this.footprintAnchorToWorld(u.x, u.z, fpSize, _vec3A);
-        token.userData.targetPos = targetPos.clone();
+        const wx = u.rt ? u.rt.worldX : u.x;
+        const wz = u.rt ? u.rt.worldZ : u.z;
+        const targetPos = this.footprintAnchorToWorld(wx, wz, fpSize, _vec3A);
+        if (token.userData.targetPos instanceof THREE.Vector3) {
+          token.userData.targetPos.copy(targetPos);
+        } else {
+          token.userData.targetPos = targetPos.clone();
+        }
         token.userData.targetFacing = u.facing;
+        token.userData.rtDriven = Boolean(u.rt);
+        token.userData.rtIsMoving = Boolean(u.rt?.isMoving);
       }
 
-      // Maintain grid-aligned tactical footprint border for 2x2 Grande and 3x3 Enorme units
+      token.userData.isCorpse = isCorpse;
+      if (isCorpse) {
+        token.userData.rtIsMoving = false;
+        this.unitReactions.delete(u.id);
+        this.attackerLunges.delete(u.id);
+        this.unitActionAnims.delete(u.id);
+        this.hitFlashTimers.delete(u.id);
+      }
+
+      // Maintain grid-aligned tactical footprint border for 2x2 Grande and 3x3 Enorme living units
       const existingMarker = this.unitFootprintMarkers.get(u.id);
-      if (fpSize === 2 || fpSize === 3) {
+      if (!isCorpse && (fpSize === 2 || fpSize === 3)) {
         const wantSig = `${fpSize}_${u.isBoss ? 'b' : 'e'}`;
         if (!existingMarker || existingMarker.userData.footprintSig !== wantSig) {
           if (existingMarker) {
@@ -2202,23 +2227,37 @@ export class TacticalSceneManager {
       // Toggle strapped extraction cargo pack on back when unit carries cargo
       const cargoPack = token.userData.cargoPack as THREE.Object3D | null | undefined;
       if (cargoPack) {
-        cargoPack.visible = (u.cargoCarriedCount ?? 0) > 0;
+        cargoPack.visible = !isCorpse && (u.cargoCarriedCount ?? 0) > 0;
       }
 
-      // Keep standing posture and apply stealth translucency cleanly
+      // Apply standing vs fallen corpse posture and stealth/corpse translucency cleanly
       const figNode = token.getObjectByName('token_figure');
       if (figNode) {
         const baseScaleY = (token.userData.baseFigScaleY as number | undefined) ?? 1;
-        figNode.scale.y = baseScaleY;
-        figNode.position.y = 0.14;
+        if (isCorpse) {
+          figNode.scale.y = baseScaleY * 0.85;
+          figNode.position.y = 0.04;
+          figNode.rotation.x = Math.PI * 0.42;
+          figNode.rotation.z = 0;
+        } else {
+          figNode.scale.y = baseScaleY;
+          figNode.position.y = 0.14;
+          figNode.rotation.x = 0;
+        }
+      }
+      if (isCorpse && token.userData.billboardPivot) {
+        this.updateBillboardTokenVisual(token, 'dead', 0, 1, 0);
       }
       const opacityMats = token.userData.opacityMaterials as
         | Array<{ mat: THREE.Material; baseOpacity: number; baseTransparent: boolean }>
         | undefined;
       if (opacityMats) {
-        const isHidden = (u.status.hiddenTurns ?? 0) > 0;
+        const isHidden = !isCorpse && (u.status.hiddenTurns ?? 0) > 0;
         for (const entry of opacityMats) {
-          if (isHidden) {
+          if (isCorpse) {
+            entry.mat.transparent = true;
+            entry.mat.opacity = entry.baseOpacity * 0.56;
+          } else if (isHidden) {
             entry.mat.transparent = true;
             entry.mat.opacity = entry.baseOpacity * 0.28;
           } else {
@@ -2228,31 +2267,57 @@ export class TacticalSceneManager {
         }
       }
 
-      // Toggle status visual indicators
+      // Toggle status visual indicators (hidden on corpses)
       const bulwarkNode = token.getObjectByName('status_bulwark');
       if (bulwarkNode) {
         bulwarkNode.visible =
-          u.status.bulwarkTurns > 0 ||
-          u.status.guardStanceTurns > 0 ||
-          u.status.shieldBlockActive ||
-          u.status.fortressTurns > 0 ||
-          u.status.vigorTurns > 0 ||
-          u.status.magicShieldTurns > 0 ||
-          u.status.preparedReaction;
+          !isCorpse &&
+          (u.status.bulwarkTurns > 0 ||
+            u.status.guardStanceTurns > 0 ||
+            u.status.shieldBlockActive ||
+            u.status.fortressTurns > 0 ||
+            u.status.vigorTurns > 0 ||
+            u.status.magicShieldTurns > 0 ||
+            u.status.preparedReaction);
       }
       const blessedNode = token.getObjectByName('status_blessed');
       if (blessedNode) {
         blessedNode.visible =
-          u.status.blessedTurns > 0 ||
-          u.status.blessingTurns > 0 ||
-          u.status.agiUpTurns > 0 ||
-          u.status.concentrateTurns > 0;
+          !isCorpse &&
+          (u.status.blessedTurns > 0 ||
+            u.status.blessingTurns > 0 ||
+            u.status.agiUpTurns > 0 ||
+            u.status.concentrateTurns > 0);
       }
       const markedNode = token.getObjectByName('status_marked');
       if (markedNode) markedNode.visible = Boolean(u.status.markedByUnitId);
+
+      // Territorial passive indicator ring (cool muted slate ring while territorial monster is not yet engaged)
+      const isPassiveTerritorial =
+        u.isMonster && u.aiProfile === 'territorial' && !u.territorialEngaged;
+      let passiveRing = token.userData.passiveRing as THREE.Mesh | undefined;
+      if (isPassiveTerritorial && !passiveRing) {
+        const ringGeo = new THREE.RingGeometry(0.36, 0.43, 28);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0x94a3b8,
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        passiveRing = new THREE.Mesh(ringGeo, ringMat);
+        passiveRing.position.y = 0.035;
+        token.add(passiveRing);
+        token.userData.passiveRing = passiveRing;
+      }
+      if (passiveRing) {
+        passiveRing.visible = isPassiveTerritorial;
+      }
     }
 
-    // Active turn halo & floating 3D Turn Arrow ("seta")
+    // Active / Inspected halo & floating 3D Turn Arrow (arrow hidden in 20 Hz real-time mode)
+    const isRealtimeMode = units.some((u) => Boolean(u.rt));
     const activeUnit = units.find((u) => u.id === activeUnitId && u.alive);
     if (activeUnit) {
       this.activeHalo.visible = true;
@@ -2268,19 +2333,26 @@ export class TacticalSceneManager {
         activeFp === 3 ? 2.28 : activeFp === 2 ? 1.62 : 1,
       );
       this.activeHalo.scale.setScalar(activeFp === 3 ? 2.55 : activeFp === 2 ? 1.75 : 1);
-      this.footprintAnchorToWorld(activeUnit.x, activeUnit.z, activeFp, _vec3A);
+      const ax = activeUnit.rt ? activeUnit.rt.worldX : activeUnit.x;
+      const az = activeUnit.rt ? activeUnit.rt.worldZ : activeUnit.z;
+      this.footprintAnchorToWorld(ax, az, activeFp, _vec3A);
       this.activeHalo.position.set(_vec3A.x, _vec3A.y + 0.03, _vec3A.z);
 
-      this.turnArrowTarget.set(_vec3A.x, _vec3A.y + 1.52 + (activeScale - 1) * 0.92, _vec3A.z);
-      if (!this.turnArrowActive) {
-        this.turnArrow.position.copy(this.turnArrowTarget);
-        this.turnArrowActive = true;
-      }
-      this.turnArrow.visible = true;
-      const cone = this.turnArrow.getObjectByName('turn_arrow_cone') as THREE.Mesh | undefined;
-      if (cone && cone.material instanceof THREE.MeshStandardMaterial) {
-        cone.material.color.setHex(hex);
-        cone.material.emissive.setHex(activeUnit.team === 'blue' ? 0x0284c7 : 0xea580c);
+      if (isRealtimeMode) {
+        this.turnArrow.visible = false;
+        this.turnArrowActive = false;
+      } else {
+        this.turnArrowTarget.set(_vec3A.x, _vec3A.y + 1.52 + (activeScale - 1) * 0.92, _vec3A.z);
+        if (!this.turnArrowActive) {
+          this.turnArrow.position.copy(this.turnArrowTarget);
+          this.turnArrowActive = true;
+        }
+        this.turnArrow.visible = true;
+        const cone = this.turnArrow.getObjectByName('turn_arrow_cone') as THREE.Mesh | undefined;
+        if (cone && cone.material instanceof THREE.MeshStandardMaterial) {
+          cone.material.color.setHex(hex);
+          cone.material.emissive.setHex(activeUnit.team === 'blue' ? 0x0284c7 : 0xea580c);
+        }
       }
     } else {
       this.activeHalo.visible = false;
@@ -2296,11 +2368,88 @@ export class TacticalSceneManager {
   public syncContractObjects(
     contractRuntime?: CombatContractRuntime | null,
     units: CombatUnit[] = [],
+    objectiveRuntime?: CombatObjectiveRuntime | null,
   ): void {
     while (this.contractGroup.children.length > 0) {
       const child = this.contractGroup.children.pop()!;
       disposeObjectTree(child);
     }
+
+    // 0. Canonical Objective Zones (Defesa de Ponto, Retirada, Evacuação, Caçada)
+    if (objectiveRuntime && objectiveRuntime.zoneTiles.length > 0) {
+      const skipEscapeBecauseContractDrawsIt =
+        objectiveRuntime.zoneKind === 'escape_edge' &&
+        Boolean(contractRuntime && contractRuntime.safeZoneTiles.length > 0);
+      if (!skipEscapeBecauseContractDrawsIt) {
+        const fillHex =
+          objectiveRuntime.zoneKind === 'control_point'
+            ? 0x2563eb
+            : objectiveRuntime.zoneKind === 'hunt_exit'
+              ? 0xd97706
+              : 0x10b981;
+        const borderHex =
+          objectiveRuntime.zoneKind === 'control_point'
+            ? 0xf4cc6c
+            : objectiveRuntime.zoneKind === 'hunt_exit'
+              ? 0xfb7185
+              : 0x34d399;
+        for (const tile of objectiveRuntime.zoneTiles) {
+          const pos = this.gridToWorld(tile.x, tile.z, new THREE.Vector3());
+          const pad = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.88, 0.88),
+            new THREE.MeshBasicMaterial({
+              color: fillHex,
+              transparent: true,
+              opacity: 0.32,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          );
+          pad.rotation.x = -Math.PI / 2;
+          pad.position.set(pos.x, pos.y + 0.024, pos.z);
+          this.contractGroup.add(pad);
+
+          const border = new THREE.Mesh(
+            new THREE.RingGeometry(0.36, 0.44, 4),
+            new THREE.MeshBasicMaterial({
+              color: borderHex,
+              transparent: true,
+              opacity: 0.88,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          );
+          border.rotation.x = -Math.PI / 2;
+          border.rotation.z = Math.PI / 4;
+          border.position.set(pos.x, pos.y + 0.032, pos.z);
+          this.contractGroup.add(border);
+        }
+      }
+    }
+
+    // 0b. Hunt Fugitive target ring (Caçada)
+    if (objectiveRuntime?.id === 'hunt' && objectiveRuntime.huntTargetUnitId) {
+      const fugitive = units.find((u) => u.id === objectiveRuntime.huntTargetUnitId && u.alive);
+      if (fugitive) {
+        const fx = fugitive.rt?.worldX ?? fugitive.x;
+        const fz = fugitive.rt?.worldZ ?? fugitive.z;
+        const pos = this.gridToWorld(fx, fz, new THREE.Vector3());
+        const halo = new THREE.Mesh(
+          new THREE.RingGeometry(0.42, 0.54, 28),
+          new THREE.MeshBasicMaterial({
+            color: 0xf4cc6c,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.92,
+            depthWrite: false,
+          }),
+        );
+        halo.rotation.x = -Math.PI / 2;
+        halo.position.set(pos.x, pos.y + 0.04, pos.z);
+        this.contractGroup.add(halo);
+      }
+    }
+
     if (!contractRuntime) return;
 
     // 1. Safe Zone emerald extraction/escort pads
@@ -2710,6 +2859,154 @@ export class TacticalSceneManager {
     this.aimTargetRing = new THREE.Mesh(ringGeo, ringMat);
     this.aimTargetRing.position.set(toWorld.x, toBaseY + 0.04, toWorld.z);
     this.vfxGroup.add(this.aimTargetRing);
+  }
+
+  public syncIntentOverlay(
+    units: CombatUnit[],
+    enabled: boolean,
+    pinnedUnitId?: string,
+  ): void {
+    // Clean up previous frame's intent geometry & materials
+    while (this.intentOverlayGroup.children.length > 0) {
+      const child = this.intentOverlayGroup.children[0];
+      this.intentOverlayGroup.remove(child);
+      if (child instanceof THREE.Line || child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        if (Array.isArray(child.material)) {
+          child.material.forEach((m) => m.dispose());
+        } else {
+          (child.material as THREE.Material).dispose();
+        }
+      }
+    }
+
+    if (!enabled) return;
+
+    const aliveById = new Map<string, CombatUnit>();
+    for (const u of units) {
+      if (u.alive) aliveById.set(u.id, u);
+    }
+
+    const colorForIntent = (kind: string): number => {
+      switch (kind) {
+        case 'attack':
+          return 0xf87171; // rose-red: attack
+        case 'cast':
+          return 0xfbbf24; // amber-gold: casting / skill
+        case 'heal_support':
+          return 0x34d399; // emerald: heal / support / buff
+        case 'move':
+          return 0x38bdf8; // sky-blue: tactical movement
+        default:
+          return 0x94a3b8;
+      }
+    };
+
+    for (const u of units) {
+      if (!u.alive || !u.rt) continue;
+      const kind = u.rt.intentKind;
+      if (!kind || kind === 'idle') continue;
+
+      const fromGx = u.rt.worldX ?? u.x;
+      const fromGz = u.rt.worldZ ?? u.z;
+      const fromWorld = this.footprintAnchorToWorld(
+        fromGx,
+        fromGz,
+        u.footprintSize ?? 1,
+        new THREE.Vector3(),
+      );
+
+      let toWorld: THREE.Vector3 | null = null;
+      let toBaseY = 0;
+
+      if (u.rt.intentTargetId && u.rt.intentTargetId !== u.id) {
+        const targetUnit = aliveById.get(u.rt.intentTargetId);
+        if (targetUnit) {
+          toWorld = this.footprintAnchorToWorld(
+            targetUnit.rt?.worldX ?? targetUnit.x,
+            targetUnit.rt?.worldZ ?? targetUnit.z,
+            targetUnit.footprintSize ?? 1,
+            new THREE.Vector3(),
+          );
+          toBaseY = toWorld.y;
+        }
+      }
+
+      if (!toWorld && u.rt.intentTargetCoord) {
+        toWorld = this.gridToWorld(
+          u.rt.intentTargetCoord.x,
+          u.rt.intentTargetCoord.z,
+          new THREE.Vector3(),
+        );
+        toBaseY = toWorld.y;
+      }
+
+      if (!toWorld) continue;
+
+      const horizDist = Math.hypot(toWorld.x - fromWorld.x, toWorld.z - fromWorld.z);
+      if (horizDist < 0.16) continue;
+
+      fromWorld.y += 0.56;
+      toWorld.y += 0.36;
+
+      const isPinned = Boolean(pinnedUnitId && pinnedUnitId === u.id);
+      const baseOpacity = pinnedUnitId
+        ? isPinned
+          ? 0.96
+          : 0.32
+        : u.team === 'blue'
+          ? 0.78
+          : 0.56;
+      const colorHex = colorForIntent(kind);
+
+      const mid = new THREE.Vector3().lerpVectors(fromWorld, toWorld, 0.5);
+      mid.y += kind === 'cast' ? 0.58 : kind === 'move' ? 0.16 : 0.34;
+
+      const curve = new THREE.QuadraticBezierCurve3(fromWorld, mid, toWorld);
+      const pts = curve.getPoints(14);
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+
+      if (kind === 'move') {
+        const lineMat = new THREE.LineDashedMaterial({
+          color: colorHex,
+          dashSize: 0.18,
+          gapSize: 0.12,
+          transparent: true,
+          opacity: baseOpacity,
+          depthWrite: false,
+        });
+        const line = new THREE.Line(lineGeo, lineMat);
+        line.computeLineDistances();
+        this.intentOverlayGroup.add(line);
+      } else {
+        const lineMat = new THREE.LineBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: baseOpacity,
+          depthWrite: false,
+        });
+        const line = new THREE.Line(lineGeo, lineMat);
+        this.intentOverlayGroup.add(line);
+      }
+
+      // Target endpoint marker ring on floor
+      const ringGeo = new THREE.RingGeometry(
+        isPinned ? 0.16 : 0.12,
+        isPinned ? 0.24 : 0.19,
+        14,
+      );
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: Math.min(0.95, baseOpacity + 0.12),
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.set(toWorld.x, toBaseY + 0.045, toWorld.z);
+      this.intentOverlayGroup.add(ring);
+    }
   }
 
   private buildArrowProjectileMesh(colorStr: string): THREE.Group {
@@ -3444,13 +3741,47 @@ export class TacticalSceneManager {
 
     for (const [id, token] of this.unitMeshes.entries()) {
       if (this.moveAnim && this.moveAnim.unitId === id) continue;
+      const isCorpseToken = Boolean(token.userData.isCorpse);
       const targetPos = token.userData.targetPos as THREE.Vector3 | undefined;
+      if (isCorpseToken) {
+        if (targetPos) {
+          token.position.x = THREE.MathUtils.damp(token.position.x, targetPos.x, 12, dt);
+          token.position.z = THREE.MathUtils.damp(token.position.z, targetPos.z, 12, dt);
+          token.position.y = THREE.MathUtils.damp(token.position.y, targetPos.y, 12, dt);
+        }
+        if (token.userData.billboardPivot) {
+          this.updateBillboardTokenVisual(token, 'dead', 0, 1, 0);
+        }
+        continue;
+      }
+      const isRtDriven = Boolean(token.userData.rtDriven);
+      const isRtMoving = Boolean(token.userData.rtIsMoving);
+      const posLambda = isRtDriven ? 18 : 4.2;
       if (targetPos) {
-        token.position.x = THREE.MathUtils.damp(token.position.x, targetPos.x, 4.2, dt);
-        token.position.z = THREE.MathUtils.damp(token.position.z, targetPos.z, 4.2, dt);
-        token.position.y = THREE.MathUtils.damp(token.position.y, targetPos.y, 4.2, dt);
+        token.position.x = THREE.MathUtils.damp(token.position.x, targetPos.x, posLambda, dt);
+        token.position.z = THREE.MathUtils.damp(token.position.z, targetPos.z, posLambda, dt);
+        const phaseForStride = (token.userData.idlePhase as number | undefined) ?? 0;
+        const is25D = Boolean(token.userData.billboardPivot);
+        const strideLift = isRtMoving
+          ? Math.abs(Math.sin(elapsed * 8.5 + phaseForStride)) * (is25D ? 0.035 : 0.14)
+          : 0;
+        token.position.y = THREE.MathUtils.damp(
+          token.position.y,
+          targetPos.y + strideLift,
+          posLambda,
+          dt,
+        );
         const fpMarkerIdle = this.unitFootprintMarkers.get(id);
-        if (fpMarkerIdle) fpMarkerIdle.position.copy(token.position);
+        if (fpMarkerIdle) {
+          fpMarkerIdle.position.set(token.position.x, targetPos.y, token.position.z);
+        }
+      }
+      const targetFacing = token.userData.targetFacing as number | undefined;
+      if (isRtDriven && typeof targetFacing === 'number') {
+        let diff = targetFacing - token.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        token.rotation.y += diff * (1 - Math.exp(-14 * dt));
       }
 
       const fig = token.getObjectByName('token_figure');
@@ -3550,7 +3881,7 @@ export class TacticalSceneManager {
       const phase = (token.userData.idlePhase as number | undefined) ?? 0;
       const billboardPivot = token.userData.billboardPivot as THREE.Object3D | null | undefined;
       if (billboardPivot) {
-        let animState: SpriteAnimState = 'idle';
+        let animState: SpriteAnimState = isRtMoving ? 'walk' : 'idle';
         let animProgress: number | undefined = undefined;
         if (flashInfo) {
           animState = 'hit';

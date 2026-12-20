@@ -29,7 +29,7 @@ import {
   resolveMissionCardEnemies,
   scaleEnemiesProportionally,
 } from './campaignData';
-import { computeDerivedUnitStats } from './classes';
+import { clampDraftAttributesToCap, computeDerivedUnitStats } from './classes';
 import {
   ADVANCED_HELMETS,
   ALL_HELMETS,
@@ -108,6 +108,7 @@ import {
   CampaignActId,
   CampaignNodeState,
   CombatContractRuntime,
+  CombatObjectiveRuntime,
   CombatUnit,
   ConsumableId,
   DistrictId,
@@ -132,8 +133,13 @@ import {
   UnitCustomizationDraft,
 } from './types';
 
-const RUN_STORAGE_KEY = 'bastion_act1_run_v4';
-const LEGACY_RUN_KEYS = ['bastion_grid_run_v1', 'bastion_act1_run_v2', 'bastion_act1_run_v3'];
+const RUN_STORAGE_KEY = 'bastion_act1_run_v5_biblia';
+const LEGACY_RUN_KEYS = [
+  'bastion_grid_run_v1',
+  'bastion_act1_run_v2',
+  'bastion_act1_run_v3',
+  'bastion_act1_run_v4',
+];
 
 const HERO_FIRST_NAMES = [
   'Aldric',
@@ -257,7 +263,7 @@ function syncSquadWithReserve(run: RunState): RunState {
     const prof = resolveProfessionId(h.profession);
     const cleanLoadout = sanitizeLoadoutForCombatant(h.loadout, prof);
     const gender = h.gender ?? 'male';
-    return {
+    const normalizedBase = {
       ...h,
       profession: prof,
       gender,
@@ -272,6 +278,7 @@ function syncSquadWithReserve(run: RunState): RunState {
       backpack: h.backpack ?? [],
       loadout: cleanLoadout,
     };
+    return clampDraftAttributesToCap(normalizedBase).draft;
   });
 
   const hydrated = hydrateAndSyncItemInstances({
@@ -1290,6 +1297,7 @@ export function investAttributePointInRun(
     sanctuary,
     hero.skills,
     hero.allocatedAttributes,
+    hero.level ?? 1,
   );
   const after = computeDerivedUnitStats(
     resolveProfessionId(updated.profession),
@@ -1300,6 +1308,7 @@ export function investAttributePointInRun(
     sanctuary,
     updated.skills,
     updated.allocatedAttributes,
+    updated.level ?? 1,
   );
 
   const hpGain = Math.max(0, after.maxHp - before.maxHp);
@@ -3795,7 +3804,7 @@ function buildInitialContractRuntime(
     { x: 1, z: Math.floor(mapSize / 2) },
   ];
 
-  // Contrato 0.1 — Extração (Ato 0 Prontera)
+  // Contrato 0.1 — Extração (Ato 0 Prontera — Seção 5.4: reforços a cada 8 s)
   if (contract.kind === 'extraction') {
     const enemyNearX = Math.max(4, Math.floor(mapSize * 0.66));
     const enemyMidX = Math.max(5, Math.floor(mapSize * 0.78));
@@ -3809,7 +3818,7 @@ function buildInitialContractRuntime(
       kind: 'extraction',
       title: contract.title,
       objectiveText:
-        'Colete até 4 pacotes de minério bruto no lado inimigo do mapa (2 slots na mochila; Diminuir Agilidade: -1 AGI e -1 ESQ enquanto carrega) e recue na Zona Segura. Os monstros são agressivos e perseguem o grupo; 1 reforço leve surge a cada 2 rodadas após o 1º pacote.',
+        'Colete até 4 pacotes de minério bruto no lado inimigo (2 slots; -1 AGI / -1 ESQ enquanto carrega) e recue pela zona de fuga. Reforços leves surgem a cada 8 s após o 1º pacote.',
       safeZoneTiles,
       cargoNodes: [
         { id: 'cargo_1', label: 'Minério Bruto I', x: enemyNearX, z: zTop, pos: { x: enemyNearX, z: zTop }, collected: false, extracted: false },
@@ -3824,7 +3833,9 @@ function buildInitialContractRuntime(
       reinforcementWave: 0,
       reinforcementTriggerMode: 'after_first_cargo',
       reinforcementInterval: 2,
+      reinforcementIntervalSec: 8,
       nextReinforcementRound: undefined,
+      nextReinforcementAtSec: undefined,
       reinforcementBudgetMin: 1,
       reinforcementBudgetMax: 2,
       reinforcementMaxPerWave: 1,
@@ -3841,16 +3852,17 @@ function buildInitialContractRuntime(
     };
   }
 
-  // Contrato 0.2 — Sabotagem (Ato 0 Prontera: 3 Ovos/Pupas reais em até 7 rodadas)
+  // Contrato 0.2 — Sabotagem (Ato 0 Prontera — Seção 5.4: 3 alvos em 20 s + recuo para a borda segura)
   if (contract.kind === 'sabotage') {
     return {
       contractId: contract.id,
       kind: 'sabotage',
       title: contract.title,
       objectiveText:
-        'Destrua os 3 Alvos de Sabotagem (Ovos de Besouro-Ladrão ou Pupas) em até 7 rodadas! Sucesso reduz Escolta do MVP pela metade (4→2) e -15% de PV máximo.',
+        'Destrua os 3 Alvos de Sabotagem em 20 s e recue para a borda segura! Ondas de guarda em 8 s e 16 s. Sucesso reduz Escolta do MVP pela metade (4→2) e -15% de PV máximo.',
       safeZoneTiles,
-      maxRounds: 7,
+      maxRounds: 5,
+      timeLimitSec: 20,
       sabotageUnitMode: true,
       sabotageTotalUnits: 3,
       sabotageTargets: [],
@@ -3858,6 +3870,7 @@ function buildInitialContractRuntime(
       reinforcementWave: 0,
       reinforcementTriggerMode: 'scheduled_rounds',
       reinforcementScheduledRounds: [2, 4],
+      reinforcementTimesSec: [8, 16],
       reinforcementBudgetMin: 3,
       reinforcementBudgetMax: 4,
       reinforcementsSpawned: 0,
@@ -3874,16 +3887,17 @@ function buildInitialContractRuntime(
     };
   }
 
-  // Contrato 1.1 Opção B — Resistência "Última Barricada" (Ato 1 Payon: 5 rodadas, ondas R2 & R4 Budget 5–6)
+  // Contrato 1.1 Opção B — Resistência "Guarnição da Encosta" (Ato 1 Payon — Seção 5.4: 20 s, ondas em 8 s e 16 s)
   if (contract.kind === 'defense') {
     return {
       contractId: contract.id,
       kind: 'defense',
       title: contract.title,
       objectiveText:
-        'Defenda ao menos 1 das 3 Caixas de Suprimentos atrás da barricada de madeira por 5 rodadas! Ondas de Budget 5–6 atacam nas Rodadas 2 e 4.',
+        'Defenda ao menos 1 das 3 Caixas de Suprimentos por 20 s! Ondas de Budget 5–6 atacam em 8 s e 16 s.',
       safeZoneTiles: [],
       surviveRounds: 5,
+      surviveTargetSec: 20,
       defenseCrates: [
         {
           id: 'crate_1',
@@ -3923,6 +3937,7 @@ function buildInitialContractRuntime(
       reinforcementWave: 0,
       reinforcementTriggerMode: 'scheduled_rounds',
       reinforcementScheduledRounds: [2, 4],
+      reinforcementTimesSec: [8, 16],
       reinforcementBudgetMin: 5,
       reinforcementBudgetMax: 6,
       reinforcementsSpawned: 0,
@@ -3943,14 +3958,14 @@ function buildInitialContractRuntime(
     };
   }
 
-  // Contrato 1.2 — Resgate (Ato 1 Payon: 1 PA adjacente, 3 caselas/turno, fim da fila, ondas Budget 4–5 pós-alarme)
+  // Contrato 1.2 — Resgate / Escolta (Ato 1 Payon — Seção 5.4: libertar consome 0,5 s adjacente, reforços a cada 8 s)
   if (contract.kind === 'rescue') {
     return {
       contractId: contract.id,
       kind: 'rescue',
       title: contract.title,
       objectiveText:
-        'Aproxime-se do Batedor e gaste 1 PA adjacente para libertá-lo (3 caselas/turno, fim da fila; afetado por Aumentar Agilidade). 100% PV = Épico · >50% PV = Raro.',
+        'Aproxime-se do Batedor por 0,5 s adjacente para libertá-lo e escolte-o até a saída com PV > 0 (reforços a cada 8 s pós-alarme). 100% PV = Épico · >50% PV = Raro.',
       safeZoneTiles,
       escortTotal: 1,
       escortTotalNpcs: 1,
@@ -3959,11 +3974,14 @@ function buildInitialContractRuntime(
       escortDied: 0,
       escortDeadCount: 0,
       rescueAlarmTriggered: false,
+      liberationDurationSec: 0.5,
       canRetreat: true,
       reinforcementWave: 0,
       reinforcementTriggerMode: 'after_alarm',
       reinforcementInterval: 2,
+      reinforcementIntervalSec: 8,
       nextReinforcementRound: undefined,
+      nextReinforcementAtSec: undefined,
       reinforcementBudgetMin: 4,
       reinforcementBudgetMax: 5,
       reinforcementsSpawned: 0,
@@ -3984,14 +4002,15 @@ function buildInitialContractRuntime(
     };
   }
 
-  // Contrato 1.3 — Extermínio "Prova de Campeão" (1–3 heróis, arena fechada)
+  // Contrato 1.3 — Duelo de Arena "Prova de Campeão" (Seção 5.4: 1 ou 2 heróis derrotam a elite em até 90 s)
   return {
     contractId: contract.id,
     kind: 'arena',
     title: contract.title,
     objectiveText:
-      'Prova de Campeão (1–3 Heróis): Derrote o Elite de Payon e sua escolta na arena fechada para ganhar Peça de Conjunto de Sinergia garantida e salto de XP!',
+      'Prova de Campeão (1 ou 2 Heróis): Derrote a elite de Payon em até 90 s para ganhar Peça de Conjunto de Sinergia garantida e salto de XP!',
     safeZoneTiles: [],
+    timeLimitSec: 90,
     canRetreat: false,
   };
 }
@@ -4399,6 +4418,7 @@ export function finalizeCampaignCombatOutcome(
   blueUnits: CombatUnit[],
   stats: MatchStats,
   contractRuntime?: CombatContractRuntime | null,
+  objectiveRuntime?: CombatObjectiveRuntime | null,
 ): RunState {
   const target = run.activeCampaignTarget;
   if (!target) {
@@ -4540,7 +4560,7 @@ export function finalizeCampaignCombatOutcome(
       derived.maxPm,
       Math.max(0, unit.pm) + Math.ceil(derived.maxPm * POST_COMBAT_PM_RECOVERY_PCT),
     );
-    if (!unit.alive) {
+    if (!unit.alive && !unit.rt?.escapedZone) {
       return {
         ...xpRes.draft,
         backpack: syncedBackpack,
@@ -4565,8 +4585,29 @@ export function finalizeCampaignCombatOutcome(
   const avgHeroXpEarned = Math.round(roomXpEarnedSum / Math.max(1, participatingEntries.length));
   const nextActXpTotal = (run.actXpEarnedTotal ?? 0) + avgHeroXpEarned;
 
-  const secondaryDone = evaluateSecondaryChallenge(card, stats);
-  const secondaryGold = secondaryDone ? card.secondaryGoldBonus : 0;
+  // Seção 5.1: Restrições de recompensa concedem bônus de Ouro e NUNCA alteram a condição de vitória
+  let secondaryDone = false;
+  let secondaryGold = 0;
+  let metRestrictionLabels: string[] = [];
+  if (objectiveRuntime) {
+    const results = objectiveRuntime.restrictionResults ?? [];
+    if (objectiveRuntime.restrictions.length > 0 && results.length > 0) {
+      const metList = results.filter((r) => r.met);
+      metRestrictionLabels = metList.map((r) => r.label);
+      secondaryDone = metList.length > 0;
+      const poolBonus = Math.max(card.secondaryGoldBonus, objectiveRuntime.restrictionBonusGold ?? 0);
+      secondaryGold = Math.round((poolBonus * metList.length) / results.length);
+    } else if (objectiveRuntime.restrictions.length === 0) {
+      secondaryDone = false;
+      secondaryGold = 0;
+    } else {
+      secondaryDone = evaluateSecondaryChallenge(card, stats);
+      secondaryGold = secondaryDone ? card.secondaryGoldBonus : 0;
+    }
+  } else {
+    secondaryDone = evaluateSecondaryChallenge(card, stats);
+    secondaryGold = secondaryDone ? card.secondaryGoldBonus : 0;
+  }
   let totalGoldEarned = card.guaranteedGold + secondaryGold;
   const goldSpentInBattle = stats.goldSpentInCombat ?? 0;
 
@@ -4718,13 +4759,15 @@ export function finalizeCampaignCombatOutcome(
       awardConsumableToBackpacks('elemental_oil', 1);
       awardConsumableToBackpacks('ward_scroll', 1);
       awardConsumableToBackpacks('potion', 1);
-      lastContractSummary = `Contrato 1.1 Opção B (Última Barricada) venceu as 5 rodadas! +2 Poções Superiores, +2 Ervas Azuis, +2 Antídotos, +1 Óleo Elemental, +1 Perg. Barreira, +40% XP bônus e +2 Fragmentos!`;
+      lastContractSummary = `Contrato 1.1 (Guarnição da Encosta) venceu os 20 s! +2 Poções Superiores, +2 Ervas Azuis, +2 Antídotos, +1 Óleo Elemental, +1 Perg. Barreira, +40% XP bônus e +2 Fragmentos!`;
     } else if (contract.kind === 'arena') {
       const pickedSet = pickRandom(ALL_SET_ITEMS);
       const created = pushInst(pickedSet.slot, pickedSet.itemId, 'rare');
       forgeFragmentsEarned = 2;
       lastContractSummary = `Contrato 1.3 Prova de Campeão vencida! Peça de Conjunto de Sinergia Rara garantida: ${created ? formatItemInstanceLabel(created) : pickedSet.itemId}, +60% XP bônus e +2 Fragmentos!`;
     }
+  } else if (metRestrictionLabels.length > 0 && secondaryGold > 0) {
+    lastContractSummary = `Restrição de recompensa cumprida (${metRestrictionLabels.join(', ')}): +${secondaryGold} Ouro bônus!`;
   }
 
   // Rescue hero on Node 6 (if roster < 6)
@@ -4944,17 +4987,57 @@ export function finalizeCampaignCombatOutcome(
 }
 
 /**
- * Unified combat defeat resolver:
- * - Heroes who died (0 PV) in a failed battle are lost (their non-apprentice/non-original items return to the stash).
- * - If ANY living hero remains (survived the combat, waited in camp reserve, or was on Work Contract),
- *   the Run DOES NOT END and continues from the Hub.
- * - The Run ONLY ends (TPK) if ALL heroes in the company are dead (0 living heroes remaining).
+ * Produces a deep-cloned snapshot of RunState without any nested preBattleRunSnapshot.
+ */
+export function cloneRunWithoutSnapshot(
+  run: RunState,
+): Omit<RunState, 'preBattleRunSnapshot'> {
+  const withoutSnap: Record<string, unknown> = { ...run };
+  delete withoutSnap.preBattleRunSnapshot;
+  return JSON.parse(JSON.stringify(withoutSnap)) as Omit<RunState, 'preBattleRunSnapshot'>;
+}
+
+/**
+ * Restores a RunState to the exact pre-battle status quo ante captured before entering a room.
+ * Keeps all heroes, stats, HP/PM, equipment, backpacks, consumables, gold, mercenaries, and
+ * campaign progress intact, clearing transient combat/snapshot flags.
+ */
+export function restoreRunFromPreBattleSnapshot(
+  run: RunState,
+  summaryLabel?: string,
+): RunState {
+  const source = run.preBattleRunSnapshot
+    ? (JSON.parse(JSON.stringify(run.preBattleRunSnapshot)) as RunState)
+    : (cloneRunWithoutSnapshot(run) as RunState);
+
+  const restored = syncSquadWithReserve({
+    ...source,
+    active: true,
+    failedRun: false,
+    completedRun: false,
+    awaitingReward: false,
+    activeMission: undefined,
+    activeCampaignTarget: undefined,
+    preBattleRunSnapshot: undefined,
+    lastContractSummary:
+      summaryLabel ??
+      'Estado restaurado ao status quo ante de entrar na sala. Você pode tentar novamente mantendo todos os personagens, status e itens.',
+  });
+  saveRunState(restored);
+  return restored;
+}
+
+/**
+ * Unified combat defeat resolver for Run (campanha):
+ * - Always rolls back to the exact status quo ante before entering the room.
+ * - No permadeath, no item/consumable/gold loss, no mercenary tick-down, and no TPK/Run end.
+ * - The player can retry the room endlessly until victorious or choosing to retire manually.
  */
 export function finalizeCampaignCombatDefeat(
   run: RunState,
-  meta: MetaProgressState,
-  blueUnits: CombatUnit[],
-  stats: MatchStats,
+  _meta: MetaProgressState,
+  _blueUnits: CombatUnit[],
+  _stats: MatchStats,
   contractRuntime?: CombatContractRuntime | null,
   failureReason?: string,
 ): { run: RunState; isTpk: boolean } {
@@ -4963,176 +5046,17 @@ export function finalizeCampaignCombatDefeat(
     target?.kind === 'contract'
       ? (run.sideContracts ?? []).find((c) => c.id === target.targetId) ?? null
       : null;
+  const node =
+    target?.kind === 'node'
+      ? (run.campaignNodes ?? []).find((n) => n.id === target.targetId) ?? null
+      : null;
 
-  const sanctuary = getRelicSanctuaryBonuses(meta);
-  const findUnitForDraft = (draft: UnitCustomizationDraft) =>
-    blueUnits.find((u) => !u.isEscortNpc && (u.draftId === draft.draftId || u.name === draft.label));
+  const label = contract?.title ?? contractRuntime?.title ?? node?.title ?? 'Sala';
+  const reasonText = failureReason ? `${failureReason} ` : '';
+  const summary = `Derrota em ${label}. ${reasonText}Todos os personagens, status, itens, consumíveis e ouro voltaram ao estado anterior à entrada na sala.`;
 
-  const POST_COMBAT_HP_RECOVERY_PCT = 0.3;
-  const POST_COMBAT_PM_RECOVERY_PCT = 0.6;
-
-  let nextInstances = [...run.itemInstances];
-  let nextDeployedIds = [...run.deployedIds];
-  const fallenNames: string[] = [];
-  const participatedSurvivingIds = new Set<string>();
-  const survivingReserve: UnitCustomizationDraft[] = [];
-
-  for (const draft of run.reserveSquad) {
-    const unit = findUnitForDraft(draft);
-    const derived = computeDerivedUnitStats(
-      resolveProfessionId(draft.profession),
-      draft.race,
-      draft.loadout,
-      draft.humanBonusAttrs,
-      draft.baseAttributesOverride,
-      sanctuary,
-      draft.skills,
-      draft.allocatedAttributes,
-    );
-
-    if (!unit) {
-      // Hero stayed in camp reserve or on Work Contract -> survives!
-      if (run.workContract?.draftId === draft.draftId) {
-        survivingReserve.push(draft);
-        continue;
-      }
-      const curHp = draft.startingHp ?? derived.maxHp;
-      const curPm = draft.startingPm ?? derived.maxPm;
-      const recoveredHp = draft.exhausted
-        ? curHp
-        : Math.min(derived.maxHp, curHp + Math.ceil(derived.maxHp * POST_COMBAT_HP_RECOVERY_PCT));
-      const recoveredPm = Math.min(
-        derived.maxPm,
-        curPm + Math.ceil(derived.maxPm * POST_COMBAT_PM_RECOVERY_PCT),
-      );
-      survivingReserve.push({
-        ...draft,
-        startingHp: recoveredHp >= derived.maxHp ? undefined : recoveredHp,
-        startingPm: recoveredPm >= derived.maxPm ? undefined : recoveredPm,
-      });
-      continue;
-    }
-
-    if (!unit.alive) {
-      // Fallen in a defeated battle -> dies permanently; non-apprentice/non-original items return to stash
-      fallenNames.push(draft.label);
-      nextDeployedIds = nextDeployedIds.filter((id) => id !== draft.draftId);
-      const stripped = stripHeroGearOnDeparture(draft, nextInstances);
-      nextInstances = stripped.itemInstances;
-      continue;
-    }
-
-    // Survived the failed combat -> returns alive to camp
-    participatedSurvivingIds.add(draft.draftId);
-    const syncedBackpack = stripCargoFromBackpack(unit.backpack ?? draft.backpack);
-    const recoveredHp = Math.min(
-      derived.maxHp,
-      Math.max(1, unit.hp) + Math.ceil(derived.maxHp * POST_COMBAT_HP_RECOVERY_PCT),
-    );
-    const recoveredPm = Math.min(
-      derived.maxPm,
-      Math.max(0, unit.pm) + Math.ceil(derived.maxPm * POST_COMBAT_PM_RECOVERY_PCT),
-    );
-    survivingReserve.push({
-      ...draft,
-      backpack: syncedBackpack,
-      exhausted: false,
-      startingHp: recoveredHp >= derived.maxHp ? undefined : recoveredHp,
-      startingPm: recoveredPm >= derived.maxPm ? undefined : recoveredPm,
-    });
-  }
-
-  // Tick down temporary mercenaries among surviving participants
-  const mercResult = processTemporaryMercenariesPostCombat(
-    survivingReserve,
-    nextDeployedIds,
-    nextInstances,
-    participatedSurvivingIds,
-  );
-  const finalReserve = mercResult.reserveSquad;
-  nextDeployedIds = mercResult.deployedIds;
-  nextInstances = mercResult.itemInstances;
-
-  const goldSpentInBattle = stats.goldSpentInCombat ?? 0;
-
-  // True TPK only when 0 living heroes remain across the entire company
-  if (finalReserve.length === 0) {
-    const nextAct1Stats = {
-      ...run.act1Stats,
-      gloryAwarded: calculateGloryShardsFromStats(run.act1Stats),
-    };
-    const tpkRun: RunState = {
-      ...run,
-      active: false,
-      failedRun: true,
-      completedRun: false,
-      awaitingReward: false,
-      activeMission: undefined,
-      activeCampaignTarget: undefined,
-      gold: Math.max(0, run.gold - goldSpentInBattle),
-      itemInstances: nextInstances,
-      reserveSquad: [],
-      squad: [],
-      deployedIds: [],
-      workContract: null,
-      act1Stats: nextAct1Stats,
-      lastContractSummary:
-        'TPK — Todos os heróis da companhia tombaram. Use "Aposentar Aventureiros" para guardar itens no Baú Espiritual e iniciar uma nova Run.',
-    };
-    saveRunState(tpkRun);
-    return { run: tpkRun, isTpk: true };
-  }
-
-  // At least one hero is still alive -> run continues!
-  let nextWorkContract = run.workContract ?? null;
-  const availableInCamp = finalReserve.filter((h) => h.draftId !== nextWorkContract?.draftId);
-  let recalledWorkNotice = '';
-  if (availableInCamp.length === 0 && nextWorkContract) {
-    recalledWorkNotice = `${nextWorkContract.heroLabel} foi reconvocado(a) do Contrato de Trabalho para manter a companhia ativa.`;
-    nextWorkContract = null;
-  }
-
-  nextDeployedIds = nextDeployedIds.filter(
-    (id) => id !== nextWorkContract?.draftId && finalReserve.some((h) => h.draftId === id),
-  );
-  if (nextDeployedIds.length === 0) {
-    const fallback =
-      finalReserve.find((h) => h.draftId !== nextWorkContract?.draftId && !h.exhausted) ??
-      finalReserve.find((h) => h.draftId !== nextWorkContract?.draftId);
-    if (fallback) nextDeployedIds.push(fallback.draftId);
-  }
-
-  const label = contract?.title ?? contractRuntime?.title ?? 'Combate';
-  const reasonText =
-    failureReason ??
-    (fallenNames.length > 0
-      ? `Heróis caídos em combate: ${fallenNames.join(', ')}.`
-      : 'O esquadrão recuou do combate.');
-  const summaryParts = [
-    `Falha em ${label}: ${reasonText}`,
-    `${finalReserve.length} herói(s) seguem vivos — a Run continua ativa!`,
-  ];
-  if (recalledWorkNotice) summaryParts.push(recalledWorkNotice);
-  if (mercResult.expiredNotices.length > 0) summaryParts.push(...mercResult.expiredNotices);
-
-  const nextRun = syncSquadWithReserve({
-    ...run,
-    active: true,
-    failedRun: false,
-    completedRun: false,
-    awaitingReward: false,
-    activeMission: undefined,
-    activeCampaignTarget: undefined,
-    workContract: nextWorkContract,
-    gold: Math.max(0, run.gold - goldSpentInBattle),
-    itemInstances: nextInstances,
-    reserveSquad: finalReserve,
-    deployedIds: nextDeployedIds,
-    lastContractSummary: summaryParts.join(' '),
-  });
-
-  saveRunState(nextRun);
-  return { run: nextRun, isTpk: false };
+  const restored = restoreRunFromPreBattleSnapshot(run, summary);
+  return { run: restored, isTpk: false };
 }
 
 /**

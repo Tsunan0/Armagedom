@@ -179,6 +179,7 @@ export const DeploymentScreen: React.FC<DeploymentScreenProps> = ({
                     sanctuary,
                     hero.skills,
                     hero.allocatedAttributes,
+                    hero.level ?? 1,
                   );
                   const curHp = hero.exhausted ? 1 : hero.startingHp ?? derived.maxHp;
                   const heroSkills = getUnitSkills('combatant', undefined, hero, true).filter(

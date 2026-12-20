@@ -236,12 +236,12 @@ export const ActionDock: React.FC<ActionDockProps> = ({
       return { ok: false, reason: 'Necessita Recarregar a arma' };
     }
 
-    // Strict 1 basic attack per turn cap (encourages skills/spells/Preparar)
+    // Strict 1 damaging action per turn cap (Basic Attack OR 1 damaging class skill)
     if (sk.isBasicAttack && activeUnit.usedBasicAttackThisTurn) {
-      return { ok: false, reason: 'Limite: 1 Ataque Básico por turno (use habilidades ou magias)' };
+      return { ok: false, reason: 'Limite: apenas 1 ataque básico ou habilidade de dano por turno' };
     }
     if (sk.exclusiveWithBasicAttack && activeUnit.usedBasicAttackThisTurn) {
-      return { ok: false, reason: 'Não pode combinar com Ataque Básico no mesmo turno' };
+      return { ok: false, reason: 'Limite: apenas 1 ataque básico ou habilidade de dano por turno' };
     }
 
     // Weapon category requirement

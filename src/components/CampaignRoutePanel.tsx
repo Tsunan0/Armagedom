@@ -33,6 +33,7 @@ import {
   getActRefineCap,
   getHeroUidForSlot,
 } from '../game/itemInstances';
+import { OBJECTIVE_CATALOG, RESTRICTION_CATALOG } from '../game/objectives';
 import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions';
 import { rollOutpostRecruitCandidates } from '../game/runManager';
 import {
@@ -66,7 +67,7 @@ const CONTRACT_KIND_LABEL: Record<SideContractState['kind'], string> = {
   sabotage: 'Sabotagem · 3 Alvos / 5 Rodadas',
   escort: 'Escolta · NPCs IA',
   rescue: 'Resgate · Batedor Cativo',
-  defense: 'Resistência · 5 Rodadas',
+  defense: 'Resistência · 7 Rodadas',
   arena: 'Extermínio · 1–3 Heróis',
   work: 'Trabalho · Reserva (2 Combates)',
   mini_act: 'Mini-Ato · 2 Etapas',
@@ -422,10 +423,41 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                   <div className="text-xs font-bold text-[#f7f1e3]">{node.title}</div>
                   <p className="text-[11px] text-[#b7ab98] leading-relaxed">{node.subtitle}</p>
                   {node.arenaCard && resolvedPreview && (
-                    <div className="text-[10px] font-mono text-[#9d907d] pt-1 space-y-0.5">
+                    <div className="text-[10px] font-mono text-[#9d907d] pt-1 space-y-1">
+                      {node.arenaCard.objectiveConfig && (
+                        <div className="flex flex-wrap items-center gap-1 font-sans">
+                          <span className="rounded border border-sky-400/45 bg-[#10203a] px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                            {OBJECTIVE_CATALOG[node.arenaCard.objectiveConfig.id]?.shortName ??
+                              node.arenaCard.objectiveConfig.title}
+                            {node.arenaCard.objectiveConfig.timeLimitSec
+                              ? ` · ${node.arenaCard.objectiveConfig.timeLimitSec}s`
+                              : node.arenaCard.objectiveConfig.surviveTargetSec
+                                ? ` · ${node.arenaCard.objectiveConfig.surviveTargetSec}s`
+                                : ''}
+                          </span>
+                          {node.arenaCard.objectiveConfig.restrictions.length > 0 ? (
+                            node.arenaCard.objectiveConfig.restrictions.map((rid) => (
+                              <span
+                                key={rid}
+                                title={RESTRICTION_CATALOG[rid]?.description}
+                                className="rounded border border-amber-500/40 bg-amber-950/30 px-1.5 py-0.5 text-[10px] font-medium text-amber-200"
+                              >
+                                {RESTRICTION_CATALOG[rid]?.name ?? rid}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="rounded border border-slate-600/40 bg-slate-900/50 px-1.5 py-0.5 text-[10px] text-slate-300">
+                              Sem restrição
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div>
-                        Ouro +{node.arenaCard.guaranteedGold} · Bônus +{node.arenaCard.secondaryGoldBonus} ·{' '}
-                        {resolvedPreview.enemies.length} inimigo(s)
+                        Ouro +{node.arenaCard.guaranteedGold}
+                        {node.arenaCard.secondaryGoldBonus > 0
+                          ? ` · Bônus +${node.arenaCard.secondaryGoldBonus}`
+                          : ''}{' '}
+                        · {resolvedPreview.enemies.length} inimigo(s)
                       </div>
                       {resolvedPreview.budgetResult && (
                         <div className="text-amber-300/90">
@@ -713,11 +745,11 @@ export const CampaignRoutePanel: React.FC<CampaignRoutePanelProps> = ({
                           )}
                         </div>
 
-                        {/* Option B — Defense "Última Barricada" (5 Rounds) */}
+                        {/* Option B — Defense "Última Barricada" (7 Rounds) */}
                         <div className="rounded-md border border-amber-500/30 bg-amber-950/20 p-2 space-y-1.5">
                           <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1">
                             <Shield className="w-3 h-3" />
-                            Opção B · Resistência “Última Barricada” (5 Rodadas)
+                            Opção B · Resistência “Última Barricada” (7 Rodadas)
                           </div>
                           <button
                             type="button"

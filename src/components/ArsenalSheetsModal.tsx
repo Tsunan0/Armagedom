@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   ExternalLink,
   FileSpreadsheet,
   Link2,
@@ -15,13 +16,15 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
-  ArsenalTabKey,
-  buildArsenalSheetTabs,
+  downloadCatalogTabCsv,
+  downloadFullCatalogJson,
+  EXPORT_CATALOG_CONFIGS,
+  ExportCatalogKind,
   getTotalArsenalEntries,
 } from '../game/arsenalExport';
 import {
   clearCachedAccessToken,
-  clearLinkedArsenalSheet,
+  clearLinkedCatalogSheet,
   createArsenalSpreadsheet,
   DriveSpreadsheetItem,
   extractSpreadsheetId,
@@ -30,16 +33,19 @@ import {
   initGoogleAuth,
   LinkedArsenalSheet,
   listRecentSpreadsheets,
-  loadLinkedArsenalSheet,
-  saveLinkedArsenalSheet,
+  loadLinkedCatalogSheet,
+  saveLinkedCatalogSheet,
   signInWithGoogleWorkspace,
   signOutGoogleWorkspace,
   syncArsenalSpreadsheet,
 } from '../services/googleSheetsService';
 
 interface ArsenalSheetsModalProps {
+  initialCatalog?: ExportCatalogKind;
   onClose: () => void;
 }
+
+const CATALOG_ORDER: ExportCatalogKind[] = ['arsenal', 'classes', 'monsters'];
 
 function formatSyncTimestamp(iso: string): string {
   try {
@@ -57,11 +63,17 @@ function formatSyncTimestamp(iso: string): string {
   }
 }
 
-export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose }) => {
-  const tabs = useMemo(() => buildArsenalSheetTabs(), []);
+export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({
+  initialCatalog = 'arsenal',
+  onClose,
+}) => {
+  const [catalogKind, setCatalogKind] = useState<ExportCatalogKind>(initialCatalog);
+  const catalogMeta = EXPORT_CATALOG_CONFIGS[catalogKind];
+
+  const tabs = useMemo(() => catalogMeta.buildTabs(), [catalogMeta]);
   const totalEntries = useMemo(() => getTotalArsenalEntries(tabs), [tabs]);
 
-  const [activeTabKey, setActiveTabKey] = useState<ArsenalTabKey>('mainHand');
+  const [activeTabKey, setActiveTabKey] = useState<string>(() => tabs[0]?.key ?? '');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Google Workspace auth state (access token is kept strictly in memory inside googleSheetsService)
@@ -69,10 +81,10 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
   const [needsAuth, setNeedsAuth] = useState<boolean>(() => !getCachedAccessToken());
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  // Google Sheets state
-  const [newSheetTitle, setNewSheetTitle] = useState('Bastion Grid — Arsenal Atual');
+  // Google Sheets state (per-catalog linked sheet)
+  const [newSheetTitle, setNewSheetTitle] = useState<string>(catalogMeta.defaultSheetTitle);
   const [linkedSheet, setLinkedSheet] = useState<LinkedArsenalSheet | null>(() =>
-    loadLinkedArsenalSheet(),
+    loadLinkedCatalogSheet(initialCatalog),
   );
   const [recentSheets, setRecentSheets] = useState<DriveSpreadsheetItem[]>([]);
   const [loadingRecent, setLoadingRecent] = useState(false);
@@ -89,6 +101,20 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
     spreadsheetId: string;
     title: string;
   } | null>(null);
+
+  const handleSwitchCatalog = (nextKind: ExportCatalogKind) => {
+    if (nextKind === catalogKind || busyLabel) return;
+    const nextMeta = EXPORT_CATALOG_CONFIGS[nextKind];
+    const nextTabs = nextMeta.buildTabs();
+    setCatalogKind(nextKind);
+    setActiveTabKey(nextTabs[0]?.key ?? '');
+    setSearchQuery('');
+    setNewSheetTitle(nextMeta.defaultSheetTitle);
+    setLinkedSheet(loadLinkedCatalogSheet(nextKind));
+    setPendingSyncTarget(null);
+    setStatusMessage(null);
+    setErrorMessage(null);
+  };
 
   const loadDriveSpreadsheets = async (token: string) => {
     setLoadingRecent(true);
@@ -161,8 +187,12 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      const outcome = await createArsenalSpreadsheet(token, newSheetTitle, tabs, (step) =>
-        setBusyLabel(step),
+      const outcome = await createArsenalSpreadsheet(
+        token,
+        newSheetTitle,
+        tabs,
+        (step) => setBusyLabel(step),
+        catalogKind,
       );
       setLinkedSheet({
         spreadsheetId: outcome.spreadsheetId,
@@ -217,8 +247,12 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      const outcome = await syncArsenalSpreadsheet(token, target.spreadsheetId, tabs, (step) =>
-        setBusyLabel(step),
+      const outcome = await syncArsenalSpreadsheet(
+        token,
+        target.spreadsheetId,
+        tabs,
+        (step) => setBusyLabel(step),
+        catalogKind,
       );
       setLinkedSheet({
         spreadsheetId: outcome.spreadsheetId,
@@ -252,10 +286,12 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
       url: file.webViewLink || `https://docs.google.com/spreadsheets/d/${file.id}/edit`,
       lastSyncedAt: file.modifiedTime ?? new Date().toISOString(),
     };
-    saveLinkedArsenalSheet(next);
+    saveLinkedCatalogSheet(next, catalogKind);
     setLinkedSheet(next);
     setShowLinkPicker(false);
-    setStatusMessage(`Planilha "${file.name}" vinculada. Clique em Re-sincronizar para atualizar.`);
+    setStatusMessage(
+      `Planilha "${file.name}" vinculada. Clique em Re-sincronizar para enviar os dados ${catalogMeta.syncNoun}.`,
+    );
     setErrorMessage(null);
   };
 
@@ -271,16 +307,18 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
       url: `https://docs.google.com/spreadsheets/d/${extracted}/edit`,
       lastSyncedAt: new Date().toISOString(),
     };
-    saveLinkedArsenalSheet(next);
+    saveLinkedCatalogSheet(next, catalogKind);
     setLinkedSheet(next);
     setManualLinkInput('');
     setShowLinkPicker(false);
     setErrorMessage(null);
-    setStatusMessage('Planilha vinculada pelo ID. Clique em Re-sincronizar para enviar o Arsenal.');
+    setStatusMessage(
+      `Planilha vinculada pelo ID. Clique em Re-sincronizar para enviar os dados ${catalogMeta.syncNoun}.`,
+    );
   };
 
   const handleUnlinkSheet = () => {
-    clearLinkedArsenalSheet();
+    clearLinkedCatalogSheet(catalogKind);
     setLinkedSheet(null);
     setPendingSyncTarget(null);
     setStatusMessage(null);
@@ -304,25 +342,65 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
     [activeTab],
   );
 
+  const handleExportCurrentCsv = () => {
+    downloadCatalogTabCsv(catalogMeta.csvFilePrefix, activeTab);
+    setStatusMessage(`Arquivo CSV da aba "${activeTab.title}" baixado.`);
+    setErrorMessage(null);
+  };
+
+  const handleExportFullJson = () => {
+    downloadFullCatalogJson(catalogMeta, tabs);
+    setStatusMessage(
+      `Arquivo JSON completo ${catalogMeta.syncNoun} (${totalEntries} registros) baixado.`,
+    );
+    setErrorMessage(null);
+  };
+
   return (
     <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-5">
       <div className="flex h-[90vh] w-full max-w-7xl flex-col overflow-hidden rounded-xl border border-[#4a3723] bg-[#120f0d] text-[#f4efe6] shadow-2xl">
         {/* Top Bar */}
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#36281b] bg-[#18130f] px-5 py-3.5 shrink-0">
-          <div className="min-w-0">
-            <h2 className="font-display text-base sm:text-lg font-bold tracking-wide text-[#f7f1e3]">
-              Catálogo do Arsenal &amp; Google Sheets
-            </h2>
-            <p className="text-xs text-[#b7ab98] font-mono tabular-nums">
-              {totalEntries} registros ativos · {tabs.length} abas estruturadas · Fonte viva do jogo
-            </p>
+          <div className="flex flex-wrap items-center gap-4 min-w-0">
+            <div className="min-w-0">
+              <h2 className="font-display text-base sm:text-lg font-bold tracking-wide text-[#f7f1e3]">
+                {catalogMeta.modalTitle}
+              </h2>
+              <p className="text-xs text-[#b7ab98] font-mono tabular-nums">
+                {totalEntries} registros ativos · {tabs.length} abas estruturadas · Fonte viva do jogo
+              </p>
+            </div>
+
+            {/* Catalog Switcher */}
+            <div className="flex items-center rounded-lg border border-[#3a2b1d] bg-[#100d0a] p-0.5 text-xs">
+              {CATALOG_ORDER.map((kind) => {
+                const cfg = EXPORT_CATALOG_CONFIGS[kind];
+                const isSelected = kind === catalogKind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => handleSwitchCatalog(kind)}
+                    disabled={Boolean(busyLabel)}
+                    className={`rounded-md px-2.5 py-1 font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                      isSelected
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-[#c9beab] hover:bg-[#1e1712] hover:text-[#f7f1e3]'
+                    }`}
+                  >
+                    {cfg.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
             {!needsAuth && user ? (
               <div className="flex items-center gap-3 text-xs text-[#d6cbb8]">
                 <span className="truncate max-w-[220px]" title={user.email ?? undefined}>
-                  Google conectado · <strong className="text-[#f7f1e3]">{user.email ?? user.displayName}</strong>
+                  Google conectado ·{' '}
+                  <strong className="text-[#f7f1e3]">{user.email ?? user.displayName}</strong>
                 </span>
                 <button
                   type="button"
@@ -375,7 +453,7 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
             <button
               type="button"
               onClick={onClose}
-              aria-label="Fechar Catálogo do Arsenal"
+              aria-label={`Fechar ${catalogMeta.modalTitle}`}
               className="rounded-lg border border-[#4a3723] bg-[#211a14] p-2 text-[#d6cbb8] hover:bg-[#2c221a] hover:text-white transition cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
@@ -388,11 +466,14 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
           <div className="flex flex-wrap items-center justify-between gap-3">
             {/* Create new spreadsheet */}
             <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[280px]">
-              <label htmlFor="arsenal-sheet-title" className="text-xs font-semibold text-[#c9beab] whitespace-nowrap">
+              <label
+                htmlFor="catalog-sheet-title"
+                className="text-xs font-semibold text-[#c9beab] whitespace-nowrap"
+              >
                 Nova planilha:
               </label>
               <input
-                id="arsenal-sheet-title"
+                id="catalog-sheet-title"
                 type="text"
                 value={newSheetTitle}
                 onChange={(e) => setNewSheetTitle(e.target.value)}
@@ -473,7 +554,7 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
           {linkedSheet && (
             <div className="text-[11px] text-[#9f917c] font-mono tabular-nums">
               Planilha vinculada: {linkedSheet.spreadsheetId} · Última sincronização:{' '}
-              {formatSyncTimestamp(linkedSheet.lastSyncedAt)} · Abas extras criadas manualmente são preservadas
+              {formatSyncTimestamp(linkedSheet.lastSyncedAt)} · Abas extras (incluindo outros catálogos) são preservadas
             </div>
           )}
 
@@ -596,7 +677,7 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
           )}
         </section>
 
-        {/* Category Tabs & Search Toolbar */}
+        {/* Category Tabs, Local Download & Search Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2e2217] bg-[#120f0d] px-5 py-2.5 shrink-0">
           <div className="flex flex-wrap items-center gap-1">
             {tabs.map((t) => {
@@ -621,25 +702,47 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
             })}
           </div>
 
-          <div className="relative flex items-center min-w-[220px] max-w-xs flex-1">
-            <Search className="w-3.5 h-3.5 text-[#8b7d69] absolute left-2.5 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={`Filtrar em ${activeTab.title}...`}
-              className="w-full rounded-lg border border-[#3a2b1d] bg-[#18130f] pl-8 pr-7 py-1.5 text-xs text-[#f7f1e3] placeholder:text-[#7c6f5c] focus:border-amber-500 focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Limpar busca"
-                className="absolute right-2 text-[#9f917c] hover:text-white cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+          <div className="flex flex-wrap items-center gap-2 flex-1 justify-end min-w-[260px]">
+            <button
+              type="button"
+              onClick={handleExportCurrentCsv}
+              title={`Baixar a aba "${activeTab.title}" em arquivo CSV (Excel / Sheets)`}
+              className="flex items-center gap-1.5 rounded-lg border border-[#4a3723] bg-[#1e1813] px-2.5 py-1.5 text-xs font-semibold text-[#e7ded0] hover:bg-[#29211a] transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 text-amber-400" />
+              CSV (Aba)
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportFullJson}
+              title={`Baixar todas as ${tabs.length} abas ${catalogMeta.syncNoun} em JSON`}
+              className="flex items-center gap-1.5 rounded-lg border border-[#4a3723] bg-[#1e1813] px-2.5 py-1.5 text-xs font-semibold text-[#e7ded0] hover:bg-[#29211a] transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-400" />
+              JSON (Tudo)
+            </button>
+
+            <div className="relative flex items-center min-w-[190px] max-w-xs flex-1">
+              <Search className="w-3.5 h-3.5 text-[#8b7d69] absolute left-2.5 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={`Filtrar em ${activeTab.title}...`}
+                className="w-full rounded-lg border border-[#3a2b1d] bg-[#18130f] pl-8 pr-7 py-1.5 text-xs text-[#f7f1e3] placeholder:text-[#7c6f5c] focus:border-amber-500 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Limpar busca"
+                  className="absolute right-2 text-[#9f917c] hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -685,6 +788,8 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
                       const isIdCol = cIdx === 0;
                       const isNameCol = cIdx === 1;
                       const isLastCol = cIdx === row.length - 1;
+                      const textLen = String(cell).length;
+                      const isLongText = !isNumeric && !isIdCol && !isNameCol && textLen > 48;
                       return (
                         <td
                           key={cIdx}
@@ -695,8 +800,8 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
                                 ? 'font-mono text-[11px] text-[#9f917c] whitespace-nowrap'
                                 : isNameCol
                                   ? 'font-semibold text-[#f7f1e3] whitespace-nowrap'
-                                  : isLastCol
-                                    ? 'text-[#c9beab] min-w-[260px] max-w-[420px]'
+                                  : isLastCol || isLongText
+                                    ? 'text-[#c9beab] min-w-[260px] max-w-[460px]'
                                     : 'text-[#d6cbb8] whitespace-nowrap'
                           }`}
                         >
@@ -716,9 +821,7 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
           <span className="font-mono tabular-nums">
             Exibindo {filteredRows.length} de {activeTab.rows.length} registros em {activeTab.title}
           </span>
-          <span>
-            Todas as 8 abas da planilha refletem os dados exatos de equipamentos, requisitos, conjuntos e consumíveis do código atual.
-          </span>
+          <span>{catalogMeta.footerDescription}</span>
         </footer>
       </div>
 
@@ -734,7 +837,7 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
                     Confirmar Re-sincronização no Google Sheets
                   </h3>
                   <p className="text-xs text-[#b7ab98] mt-0.5">
-                    Esta ação sobrescreverá o conteúdo das 8 abas do Arsenal na planilha abaixo.
+                    Esta ação sobrescreverá o conteúdo das {tabs.length} abas {catalogMeta.syncNoun} na planilha abaixo.
                   </p>
                 </div>
               </div>
@@ -772,7 +875,7 @@ export const ArsenalSheetsModal: React.FC<ArsenalSheetsModalProps> = ({ onClose 
               </div>
 
               <p className="text-[11px] text-[#9f917c] pt-1">
-                Quaisquer abas extras criadas manualmente por você nesta planilha (como rascunhos dos Atos 2–4) não serão alteradas nem removidas.
+                Quaisquer abas extras existentes nesta planilha (incluindo outros catálogos ou rascunhos manuais) não serão alteradas nem removidas.
               </p>
             </div>
 

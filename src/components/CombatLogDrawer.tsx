@@ -8,7 +8,7 @@ interface CombatLogDrawerProps {
   onClose: () => void;
 }
 
-type LogFilter = 'all' | 'damage' | 'synergy' | 'system';
+type LogFilter = 'all' | 'doctrine' | 'damage' | 'synergy' | 'system';
 
 export const CombatLogDrawer: React.FC<CombatLogDrawerProps> = ({
   logs,
@@ -20,6 +20,9 @@ export const CombatLogDrawer: React.FC<CombatLogDrawerProps> = ({
 
   const filtered = logs.filter((entry) => {
     if (filter === 'all') return true;
+    if (filter === 'doctrine') {
+      return entry.category === 'doctrine' || Boolean(entry.doctrineDecision);
+    }
     if (filter === 'damage') return entry.category === 'damage' || entry.category === 'heal';
     if (filter === 'synergy') {
       return (
@@ -39,13 +42,13 @@ export const CombatLogDrawer: React.FC<CombatLogDrawerProps> = ({
   if (!open) return null;
 
   return (
-    <div className="pointer-events-auto ro-window fixed top-16 right-3 bottom-28 z-20 w-[340px] max-w-[92vw] flex flex-col rounded-xl overflow-hidden">
+    <div className="pointer-events-auto ro-window fixed top-16 right-3 bottom-28 z-20 w-[356px] max-w-[92vw] flex flex-col rounded-xl overflow-hidden">
       {/* Header */}
       <div className="ro-header flex items-center justify-between px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <ScrollText className="w-4 h-4 text-[#f4cc6c]" />
           <span className="font-display text-xs font-bold uppercase tracking-wider text-[#f8f0dc]">
-            Crônica de Combate
+            Crônica & Decisões
           </span>
         </div>
         <button
@@ -58,14 +61,15 @@ export const CombatLogDrawer: React.FC<CombatLogDrawerProps> = ({
       </div>
 
       {/* Filters */}
-      <div className="flex items-center gap-1 border-b border-[#2b446e] bg-[#101d34] px-2.5 py-1.5 text-[11px]">
-        <Filter className="w-3 h-3 text-[#7f9bc7] mr-1 shrink-0" />
+      <div className="flex flex-wrap items-center gap-1 border-b border-[#2b446e] bg-[#101d34] px-2.5 py-1.5 text-[11px]">
+        <Filter className="w-3 h-3 text-[#7f9bc7] mr-0.5 shrink-0" />
         {(
           [
             { id: 'all', label: 'Todos' },
+            { id: 'doctrine', label: 'Doutrina' },
             { id: 'damage', label: 'Dano/Cura' },
             { id: 'synergy', label: 'Sinergias' },
-            { id: 'system', label: 'Turnos' },
+            { id: 'system', label: 'Sistema' },
           ] as Array<{ id: LogFilter; label: string }>
         ).map((f) => (
           <button
@@ -100,6 +104,86 @@ export const CombatLogDrawer: React.FC<CombatLogDrawerProps> = ({
                   ? 'border-rose-400/50'
                   : 'border-[#2b446e]';
             const dodge = entry.dodgeRoll;
+            const dec = entry.doctrineDecision;
+
+            if (dec) {
+              const secLabel = `${dec.elapsedSec.toFixed(1).replace('.', ',')}s`;
+              const isTransition = dec.kind === 'transition';
+              return (
+                <div
+                  key={entry.id}
+                  className={`rounded-lg border ${
+                    isTransition
+                      ? 'border-amber-400/60 bg-[#1a1f31]'
+                      : 'border-sky-400/40 bg-[#111e36]'
+                  } p-2.5 space-y-1 font-mono text-[11px]`}
+                >
+                  {/* Nível 1: Tempo · Herói · Postura ativa ou TRANSIÇÃO */}
+                  <div className="flex flex-wrap items-center gap-1.5 leading-snug">
+                    <span className="text-[#8ca6cf] tabular-nums">{secLabel}</span>
+                    <span className="text-[#4a6a9b]">·</span>
+                    <span className="font-sans font-bold text-[#f4f7ff]">
+                      {entry.actorName.replace(' (Azul)', '').replace(' (Vermelho)', '')}
+                    </span>
+                    <span className="text-[#4a6a9b]">·</span>
+                    {isTransition ? (
+                      <span className="rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                        TRANSIÇÃO → {dec.transitionToStance}
+                      </span>
+                    ) : (
+                      <span className="rounded border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                        postura {dec.stanceName}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Nível 2: Regra que disparou ou motivo da transição */}
+                  <div className="pl-2 font-sans text-[11px] text-[#e6effd] leading-snug">
+                    {isTransition ? (
+                      <span>
+                        <span className="text-[#9fb8de]">motivo:</span> {dec.ruleText}
+                        {dec.transitionIndex ? (
+                          <span className="text-[#8ca6cf]">
+                            {' '}
+                            (gatilho da transição {dec.transitionIndex})
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : dec.kind === 'rule' ? (
+                      <span>
+                        <span className="font-mono font-bold text-[#f4cc6c]">
+                          regra {dec.ruleIndex}
+                        </span>{' '}
+                        <span className="text-[#a9c0e2]">({dec.ruleText})</span>{' '}
+                        <span className="text-[#f4cc6c]">→</span>{' '}
+                        <span className="font-semibold text-white">{dec.actionSummary}</span>
+                      </span>
+                    ) : (
+                      <span>
+                        <span className="font-mono text-[#94a3b8]">padrão</span>{' '}
+                        <span className="text-[#a9c0e2]">({dec.ruleText})</span>{' '}
+                        <span className="text-[#f4cc6c]">→</span>{' '}
+                        <span className="font-semibold text-white">{dec.actionSummary}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Nível 3: Regras superiores que não dispararam e trava de compromisso */}
+                  {((dec.skippedNotes && dec.skippedNotes.length > 0) || dec.commitmentNote) && (
+                    <div className="pl-2 pt-0.5 space-y-0.5 text-[10px] leading-snug">
+                      {dec.skippedNotes?.map((note, idx) => (
+                        <div key={idx} className="text-[#88a1c6]">
+                          [{note}]
+                        </div>
+                      ))}
+                      {dec.commitmentNote && (
+                        <div className="text-amber-300/90">[{dec.commitmentNote}]</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            }
 
             return (
               <div

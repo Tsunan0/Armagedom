@@ -7,7 +7,7 @@ import {
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { ArsenalSheetTab } from '../game/arsenalExport';
+import { CatalogSheetTab, ExportCatalogKind } from '../game/arsenalExport';
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/drive',
@@ -17,7 +17,11 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets.readonly',
 ] as const;
 
-const LINKED_SHEET_STORAGE_KEY = 'bastion_grid_linked_arsenal_sheet_v1';
+const LINKED_SHEET_STORAGE_KEYS: Record<ExportCatalogKind, string> = {
+  arsenal: 'bastion_grid_linked_arsenal_sheet_v1',
+  classes: 'bastion_grid_linked_classes_sheet_v1',
+  monsters: 'bastion_grid_linked_monsters_sheet_v1',
+};
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -113,9 +117,11 @@ export async function signOutGoogleWorkspace(): Promise<void> {
   await auth.signOut();
 }
 
-export function loadLinkedArsenalSheet(): LinkedArsenalSheet | null {
+export function loadLinkedCatalogSheet(
+  catalog: ExportCatalogKind = 'arsenal',
+): LinkedArsenalSheet | null {
   try {
-    const raw = window.localStorage.getItem(LINKED_SHEET_STORAGE_KEY);
+    const raw = window.localStorage.getItem(LINKED_SHEET_STORAGE_KEYS[catalog]);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LinkedArsenalSheet>;
     if (!parsed.spreadsheetId || !parsed.title || !parsed.url) return null;
@@ -130,20 +136,35 @@ export function loadLinkedArsenalSheet(): LinkedArsenalSheet | null {
   }
 }
 
-export function saveLinkedArsenalSheet(sheet: LinkedArsenalSheet): void {
+export function saveLinkedCatalogSheet(
+  sheet: LinkedArsenalSheet,
+  catalog: ExportCatalogKind = 'arsenal',
+): void {
   try {
-    window.localStorage.setItem(LINKED_SHEET_STORAGE_KEY, JSON.stringify(sheet));
+    window.localStorage.setItem(LINKED_SHEET_STORAGE_KEYS[catalog], JSON.stringify(sheet));
   } catch {
     // Ignore storage quota issues cleanly
   }
 }
 
-export function clearLinkedArsenalSheet(): void {
+export function clearLinkedCatalogSheet(catalog: ExportCatalogKind = 'arsenal'): void {
   try {
-    window.localStorage.removeItem(LINKED_SHEET_STORAGE_KEY);
+    window.localStorage.removeItem(LINKED_SHEET_STORAGE_KEYS[catalog]);
   } catch {
     // Ignore
   }
+}
+
+export function loadLinkedArsenalSheet(): LinkedArsenalSheet | null {
+  return loadLinkedCatalogSheet('arsenal');
+}
+
+export function saveLinkedArsenalSheet(sheet: LinkedArsenalSheet): void {
+  saveLinkedCatalogSheet(sheet, 'arsenal');
+}
+
+export function clearLinkedArsenalSheet(): void {
+  clearLinkedCatalogSheet('arsenal');
 }
 
 export function extractSpreadsheetId(input: string): string | null {
@@ -213,7 +234,7 @@ export async function listRecentSpreadsheets(
 }
 
 function buildFormattingRequests(
-  tabSheetIds: Array<{ tab: ArsenalSheetTab; sheetId: number }>,
+  tabSheetIds: Array<{ tab: CatalogSheetTab; sheetId: number }>,
 ): Record<string, unknown>[] {
   const requests: Record<string, unknown>[] = [];
 
@@ -329,11 +350,12 @@ function buildFormattingRequests(
 export async function createArsenalSpreadsheet(
   accessToken: string,
   title: string,
-  tabs: ArsenalSheetTab[],
+  tabs: CatalogSheetTab[],
   onProgress?: (label: string) => void,
+  catalog: ExportCatalogKind = 'arsenal',
 ): Promise<SheetSyncOutcome> {
-  const safeTitle = title.trim() || 'Bastion Grid — Arsenal Atual';
-  onProgress?.('Criando planilha com 8 abas...');
+  const safeTitle = title.trim() || 'Bastion Grid — Catálogo Atual';
+  onProgress?.(`Criando planilha com ${tabs.length} abas...`);
 
   interface CreatedSpreadsheetResp {
     spreadsheetId: string;
@@ -368,7 +390,7 @@ export async function createArsenalSpreadsheet(
   const spreadsheetUrl =
     created.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
 
-  onProgress?.('Preenchendo equipamentos, conjuntos e consumíveis...');
+  onProgress?.('Preenchendo registros nas abas da planilha...');
   await googleApiFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,
     accessToken,
@@ -390,7 +412,7 @@ export async function createArsenalSpreadsheet(
       const found = created.sheets.find((s) => s.properties.title === tab.title);
       return found ? { tab, sheetId: found.properties.sheetId } : null;
     })
-    .filter((entry): entry is { tab: ArsenalSheetTab; sheetId: number } => entry !== null);
+    .filter((entry): entry is { tab: CatalogSheetTab; sheetId: number } => entry !== null);
 
   if (tabSheetIds.length > 0) {
     await googleApiFetch(
@@ -407,12 +429,15 @@ export async function createArsenalSpreadsheet(
 
   const lastSyncedAt = new Date().toISOString();
   const totalRows = tabs.reduce((sum, t) => sum + t.rows.length, 0);
-  saveLinkedArsenalSheet({
-    spreadsheetId,
-    title: created.properties?.title || safeTitle,
-    url: spreadsheetUrl,
-    lastSyncedAt,
-  });
+  saveLinkedCatalogSheet(
+    {
+      spreadsheetId,
+      title: created.properties?.title || safeTitle,
+      url: spreadsheetUrl,
+      lastSyncedAt,
+    },
+    catalog,
+  );
 
   return {
     spreadsheetId,
@@ -427,8 +452,9 @@ export async function createArsenalSpreadsheet(
 export async function syncArsenalSpreadsheet(
   accessToken: string,
   spreadsheetId: string,
-  tabs: ArsenalSheetTab[],
+  tabs: CatalogSheetTab[],
   onProgress?: (label: string) => void,
+  catalog: ExportCatalogKind = 'arsenal',
 ): Promise<SheetSyncOutcome> {
   onProgress?.('Lendo estrutura atual da planilha...');
 
@@ -482,14 +508,14 @@ export async function syncArsenalSpreadsheet(
     }
   }
 
-  onProgress?.('Limpando e atualizando as 8 abas do Arsenal...');
+  onProgress?.(`Limpando e atualizando as ${tabs.length} abas...`);
   await googleApiFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchClear`,
     accessToken,
     {
       method: 'POST',
       body: JSON.stringify({
-        ranges: tabs.map((tab) => `${escapeSheetTitleForA1(tab.title)}!A:Z`),
+        ranges: tabs.map((tab) => `${escapeSheetTitleForA1(tab.title)}!A:AZ`),
       }),
     },
   );
@@ -515,7 +541,7 @@ export async function syncArsenalSpreadsheet(
       const id = existingByTitle.get(tab.title);
       return id !== undefined ? { tab, sheetId: id } : null;
     })
-    .filter((entry): entry is { tab: ArsenalSheetTab; sheetId: number } => entry !== null);
+    .filter((entry): entry is { tab: CatalogSheetTab; sheetId: number } => entry !== null);
 
   if (tabSheetIds.length > 0) {
     await googleApiFetch(
@@ -530,18 +556,21 @@ export async function syncArsenalSpreadsheet(
     );
   }
 
-  const title = meta.properties?.title || 'Arsenal Bastion Grid';
+  const title = meta.properties?.title || 'Bastion Grid — Catálogo';
   const spreadsheetUrl =
     meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
   const lastSyncedAt = new Date().toISOString();
   const totalRows = tabs.reduce((sum, t) => sum + t.rows.length, 0);
 
-  saveLinkedArsenalSheet({
-    spreadsheetId,
-    title,
-    url: spreadsheetUrl,
-    lastSyncedAt,
-  });
+  saveLinkedCatalogSheet(
+    {
+      spreadsheetId,
+      title,
+      url: spreadsheetUrl,
+      lastSyncedAt,
+    },
+    catalog,
+  );
 
   return {
     spreadsheetId,

@@ -9,6 +9,7 @@ import {
   ObstacleType,
   TileData,
 } from './types';
+import { computeCanonicalGridSide } from './canonicalCombat';
 import {
   generateThematicArenaGrid,
   isThematicBiome,
@@ -123,37 +124,31 @@ export function getGridDimensions(grid: TileData[][]): MapDimensions {
 }
 
 /**
- * Enforces all procedural room dimension invariants:
- * 1) Larger side >= ceil(initialEntityCount * 4) (and at least 16 for large-scale arenas)
- * 2) Smaller side is strictly greater than half of the larger side (min * 2 > max)
+ * Seção 4.1 — Densidade-Alvo do Tabuleiro (20%):
+ * lado = round(sqrt(entidades / 0.20)), com densidade-alvo entre 18% e 22%.
+ * Ex.: 14 entidades -> lado 8 (8×8).
  */
 export function validateRoomDimensions(
   width: number,
   height: number,
   initialEntityCount: number,
 ): MapDimensions {
-  const minLarge = Math.max(16, Math.ceil(initialEntityCount * 4));
-  const minSmall = Math.max(9, Math.floor(minLarge / 2) + 1);
-  let w = Math.max(minSmall, Math.round(width));
-  let h = Math.max(minSmall, Math.round(height));
+  const canonicalSide = computeCanonicalGridSide(initialEntityCount);
+  const minSide = Math.max(7, canonicalSide - 1);
+  const maxSide = Math.min(20, canonicalSide + 2);
+  let w = Math.max(minSide, Math.min(maxSide, Math.round(width)));
+  let h = Math.max(minSide, Math.min(maxSide, Math.round(height)));
 
-  if (Math.max(w, h) < minLarge) {
-    if (w >= h) w = minLarge;
-    else h = minLarge;
-  }
-
-  if (w < h && w * 2 <= h) {
-    w = Math.max(minSmall, Math.floor(h / 2) + 1);
-  } else if (h < w && h * 2 <= w) {
-    h = Math.max(minSmall, Math.floor(w / 2) + 1);
+  // Garante proporção tática equilibrada e área próxima da densidade-alvo de 20%
+  if (w * h < Math.ceil(initialEntityCount / 0.25)) {
+    w = Math.max(w, canonicalSide);
+    h = Math.max(h, canonicalSide);
   }
   return { width: w, height: h };
 }
 
 /**
- * Procedurally rolls rectangular or square room dimensions (width x height)
- * respecting minimum large side (>= ceil(entities * 4))
- * and strict aspect ratio (min * 2 > max, i.e., shorter side never half or less of longer side).
+ * Rola dimensões procedurais seguindo a fórmula canônica de densidade 20% (Seção 4.1).
  */
 export function rollProceduralRoomDimensions(
   initialEntityCount: number,
@@ -161,28 +156,23 @@ export function rollProceduralRoomDimensions(
   options?: { minExtra?: number; maxSideCap?: number },
 ): MapDimensions {
   const rng = mulberry32((seed ^ 0x6b2f91a3) >>> 0);
-  const minLarge = Math.max(16, Math.ceil(initialEntityCount * 4));
-  const minSmall = Math.max(9, Math.floor(minLarge / 2) + 1);
-  const extra = Math.max(0, options?.minExtra ?? 0);
-  const hardCap = Math.max(
-    minLarge + extra + 4,
-    options?.maxSideCap ?? Math.min(64, Math.max(44, minLarge + extra + 5)),
-  );
+  const baseSide = computeCanonicalGridSide(initialEntityCount);
+  const extra = Math.min(2, Math.max(0, options?.minExtra ?? 0));
+  const cap = options?.maxSideCap ? Math.min(20, options.maxSideCap) : 18;
+  const targetSide = Math.min(cap, baseSide + extra);
 
-  const largeMin = Math.min(hardCap, minLarge + extra);
-  const largeMax = Math.min(hardCap, largeMin + 4);
-  const largeSide = largeMin + Math.floor(rng() * (largeMax - largeMin + 1));
-
-  // Strict aspect constraint: smallSide >= minSmall AND smallSide * 2 > largeSide
-  const smallMin = Math.max(minSmall, Math.floor(largeSide / 2) + 1);
-  const smallMax = largeSide;
-  const clampedSmallMin = Math.min(smallMin, smallMax);
-  const smallSide = clampedSmallMin + Math.floor(rng() * (smallMax - clampedSmallMin + 1));
-
-  const swap = rng() < 0.45;
-  const rawW = swap ? smallSide : largeSide;
-  const rawH = swap ? largeSide : smallSide;
-  return validateRoomDimensions(rawW, rawH, initialEntityCount);
+  // Varia levemente entre quadrado (SxS) e retangular (S x S+1) preservando ~18%-22% de densidade
+  const roll = rng();
+  let w = targetSide;
+  let h = targetSide;
+  if (roll < 0.3) {
+    w = Math.min(cap, targetSide + 1);
+    h = Math.max(7, targetSide - (targetSide >= 9 ? 1 : 0));
+  } else if (roll < 0.6) {
+    w = Math.max(7, targetSide - (targetSide >= 9 ? 1 : 0));
+    h = Math.min(cap, targetSide + 1);
+  }
+  return validateRoomDimensions(w, h, initialEntityCount);
 }
 
 export function getSpawnZones(

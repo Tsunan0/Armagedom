@@ -82,7 +82,7 @@ const RECRUIT_HERO_NAMES = [
 
 const IMBUE_ELEMENTS: ElementType[] = ['Fogo', 'Água', 'Vento', 'Terra', 'Sagrado', 'Sombrio'];
 
-const ATTR_KEYS: AttributeKey[] = ['FOR', 'DEX', 'AGI', 'INT', 'VIG'];
+const ATTR_KEYS: AttributeKey[] = ['FOR', 'DEX', 'AGI', 'INT', 'VIG', 'SOR'];
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;

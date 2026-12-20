@@ -3251,7 +3251,7 @@ export function aggregateActiveSetBonuses(
   loadout: UnitLoadout,
 ): AggregatedSetBonuses {
   const agg: AggregatedSetBonuses = {
-    attrBonus: { FOR: 0, DEX: 0, AGI: 0, INT: 0, VIG: 0 },
+    attrBonus: { FOR: 0, DEX: 0, AGI: 0, INT: 0, VIG: 0, SOR: 0 },
     maxHp: 0,
     maxPm: 0,
     physicalRd: 0,

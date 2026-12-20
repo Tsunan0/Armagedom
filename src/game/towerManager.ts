@@ -9,7 +9,7 @@ import {
   sanitizeRosterBackpacks,
   stripCargoFromBackpack,
 } from './backpack';
-import { computeDerivedUnitStats } from './classes';
+import { clampDraftAttributesToCap, computeDerivedUnitStats } from './classes';
 import {
   ADVANCED_HELMETS,
   ALL_HELMETS,
@@ -111,7 +111,8 @@ import {
   WeatherType,
 } from './types';
 
-const TOWER_STORAGE_KEY = 'bastion_endless_tower_v1';
+const TOWER_STORAGE_KEY = 'bastion_endless_tower_v2_biblia';
+const LEGACY_TOWER_KEYS = ['bastion_endless_tower_v1'];
 const TOWER_RECORD_KEY = 'bastion_endless_tower_record_v1';
 
 export const TOWER_MAX_COMBAT_PARTY = 6;
@@ -194,6 +195,9 @@ export function saveTowerRecord(record: TowerRecord): void {
 
 export function loadSavedTower(): TowerState | null {
   try {
+    for (const oldKey of LEGACY_TOWER_KEYS) {
+      localStorage.removeItem(oldKey);
+    }
     const raw = localStorage.getItem(TOWER_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as TowerState;
@@ -299,7 +303,7 @@ function syncTowerRoster(tower: TowerState): TowerState {
   const normalizedRoster = tower.roster.map((h) => {
     const prof = resolveProfessionId(h.profession);
     const cleanLoadout = sanitizeLoadoutForCombatant(h.loadout, prof);
-    return {
+    const normalizedBase = {
       ...h,
       profession: prof,
       race: 'human' as RaceId,
@@ -311,6 +315,7 @@ function syncTowerRoster(tower: TowerState): TowerState {
       skills: h.skills ?? {},
       loadout: cleanLoadout,
     };
+    return clampDraftAttributesToCap(normalizedBase).draft;
   });
 
   const hydrated = hydrateAndSyncItemInstances({
@@ -1993,6 +1998,7 @@ export function investAttributePointInTower(
     undefined,
     hero.skills,
     hero.allocatedAttributes,
+    hero.level ?? 1,
   );
   const after = computeDerivedUnitStats(
     resolveProfessionId(updated.profession),
@@ -2003,6 +2009,7 @@ export function investAttributePointInTower(
     undefined,
     updated.skills,
     updated.allocatedAttributes,
+    updated.level ?? 1,
   );
   const hpGain = Math.max(0, after.maxHp - before.maxHp);
   const adjustedDraft: UnitCustomizationDraft = {

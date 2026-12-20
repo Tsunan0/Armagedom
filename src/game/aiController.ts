@@ -784,7 +784,6 @@ function canAnyEnemyThreatenUnitNextTurn(
 const NON_OFFENSIVE_SELF_IDS = new Set([
   'dodge',
   'sprint',
-  'maneuver_stand_up',
   'maneuver_reload_pa',
   'maneuver_prepare',
   'orc_unyielding_stance',
@@ -1815,12 +1814,6 @@ export function decideNextAiStep(
   if (!aiUnit.isMonster) {
     if (aiUnit.status.hiddenTurns > 0) {
       return { type: 'end_turn' };
-    }
-    if (aiUnit.status.prone) {
-      const standUp = getUnitSkillById(aiUnit, 'maneuver_stand_up', inRunMode);
-      if (standUp && getSkillPreview(state, aiUnit, standUp, aiUnit.x, aiUnit.z, options).valid) {
-        return { type: 'skill', skillId: standUp.id, tx: aiUnit.x, tz: aiUnit.z };
-      }
     }
     if (aiUnit.needsReload) {
       const reloadPa = getUnitSkillById(aiUnit, 'maneuver_reload_pa', inRunMode);

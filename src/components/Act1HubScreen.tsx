@@ -1275,6 +1275,7 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
                     sanctuary,
                     hero.skills,
                     hero.allocatedAttributes,
+                    hero.level ?? 1,
                   );
                   const curHp = hero.exhausted ? 1 : hero.startingHp ?? derived.maxHp;
                   const curPm = hero.startingPm ?? derived.maxPm;
@@ -1594,6 +1595,7 @@ export const Act1HubScreen: React.FC<Act1HubScreenProps> = ({
                   sanctuary,
                   hero.skills,
                   hero.allocatedAttributes,
+                  hero.level ?? 1,
                 );
                 const curHp = hero.exhausted ? 1 : hero.startingHp ?? derived.maxHp;
                 const curPm = hero.startingPm ?? derived.maxPm;

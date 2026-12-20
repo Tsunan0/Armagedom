@@ -81,6 +81,7 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
         sanctuary,
         activeHero.skills,
         activeHero.allocatedAttributes,
+        activeHero.level ?? 1,
       )
     : null;
 
@@ -428,6 +429,7 @@ export const RunRewardModal: React.FC<RunRewardModalProps> = ({
                   sanctuary,
                   hero.skills,
                   hero.allocatedAttributes,
+                  hero.level ?? 1,
                 );
                 const hpNow = hero.exhausted ? 0 : hero.startingHp ?? d.maxHp;
                 return (

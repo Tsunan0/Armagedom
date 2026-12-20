@@ -1,3 +1,5 @@
+import { computeCanonicalAttributeCap } from './canonicalCombat';
+import { PROFESSION_DEFINITIONS, resolveProfessionId } from './professions';
 import {
   AttributeKey,
   HeroSkillMap,
@@ -207,37 +209,8 @@ export const UNIVERSAL_MANEUVERS: SkillDefinition[] = [
     cooldown: 0,
     isBasicAttack: true,
     description:
-      '1 PA · 0 PM: Golpeia com a arma equipada (ou golpe contundente com cajado/tomo, ou desarmado com mãos vazias).',
-    synergyHint: 'Aplica passivas de perícia, elementos imbuídos e Ataque Duplo.',
-  },
-  {
-    id: 'maneuver_stand_up',
-    name: 'Levantar (Stand Up)',
-    category: 'maneuver',
-    paCost: 0,
-    pmCost: 0,
-    targetType: 'self',
-    range: 0,
-    cooldown: 0,
-    consumesAllMove: true,
-    isStandUpAction: true,
-    description:
-      '0 PA · Consome todo o Movimento do turno: Sai da postura Caído e retorna de pé.',
-    synergyHint: 'Permite voltar a agir normalmente; só anda novamente com bônus de movimento.',
-  },
-  {
-    id: 'maneuver_assist',
-    name: 'Ajudar / Dar Cobertura',
-    category: 'maneuver',
-    paCost: 1,
-    pmCost: 0,
-    targetType: 'ally',
-    range: 1,
-    cooldown: 0,
-    isAssistManeuver: true,
-    description:
-      '1 PA · Alc 1 (Aliado): Escolha conceder +2 ESQ até o próximo turno do aliado OU +2 DC no próximo ataque dele.',
-    synergyHint: 'Suporte tático imediato para qualquer aliado adjacente.',
+      'Ataque contínuo regido pelo intervalo de ASPD (AGI/arma). Golpeia com a arma equipada (ou desarmado com mãos vazias).',
+    synergyHint: 'Aplica passivas de perícia, elementos imbuídos, Crítico e Esquiva Perfeita.',
   },
   {
     id: 'maneuver_prepare',
@@ -250,7 +223,7 @@ export const UNIVERSAL_MANEUVERS: SkillDefinition[] = [
     cooldown: 0,
     isPrepareAction: true,
     description:
-      '1 PA · 0 PM (sem ter usado habilidade ou ataque básico no turno): Fica em prontidão até o próximo turno. Quando um inimigo entrar ou se mover dentro do alcance do seu Ataque Básico, desfere 1 ataque básico de Reação e encerra o Preparar.',
+      'Ação de Doutrina (0,5s): Arma uma reação automática para disparar um ataque quando o gatilho declarado ocorrer no alcance.',
     synergyHint: 'Ideal para emboscar inimigos que avançam ou vigiar corredores e gargalos.',
   },
 ];
@@ -1426,7 +1399,15 @@ export function investAttributePointInDraft(
 ): UnitCustomizationDraft {
   const available = Math.max(0, draft.attributePoints ?? 0);
   if (available <= 0) return draft;
+  const safeLevel = Math.max(1, Math.floor(draft.level ?? 1));
+  const cap = computeCanonicalAttributeCap(safeLevel);
+  const prof = PROFESSION_DEFINITIONS[resolveProfessionId(draft.profession)];
+  const baseVal =
+    draft.baseAttributesOverride?.[attr] ??
+    prof.baseAttributes[attr] ??
+    0;
   const cur = Math.max(0, draft.allocatedAttributes?.[attr] ?? 0);
+  if (baseVal + cur >= cap) return draft;
   return {
     ...draft,
     attributePoints: available - 1,
@@ -1446,20 +1427,25 @@ export function autoDistributeAttributePoints(
   const allocated: Partial<Record<AttributeKey, number>> = {};
   if (points <= 0) return allocated;
 
+  const cap = computeCanonicalAttributeCap(level);
+  const baseAttrs = PROFESSION_DEFINITIONS[resolveProfessionId(profession)].baseAttributes;
+
   const priorityByProf: Record<ProfessionId, AttributeKey[]> = {
-    swordsman: ['FOR', 'VIG', 'FOR', 'VIG', 'AGI', 'DEX'],
-    archer: ['DEX', 'AGI', 'DEX', 'VIG', 'AGI', 'INT'],
-    thief: ['AGI', 'DEX', 'AGI', 'DEX', 'VIG', 'FOR'],
-    gunslinger: ['DEX', 'AGI', 'DEX', 'VIG', 'AGI', 'INT'],
-    mage: ['INT', 'DEX', 'INT', 'VIG', 'INT', 'AGI'],
-    merchant: ['FOR', 'VIG', 'FOR', 'DEX', 'VIG', 'AGI'],
-    acolyte: ['INT', 'VIG', 'INT', 'DEX', 'VIG', 'AGI'],
-    taekwon: ['FOR', 'AGI', 'FOR', 'AGI', 'VIG', 'DEX'],
+    swordsman: ['FOR', 'VIG', 'FOR', 'VIG', 'AGI', 'DEX', 'SOR'],
+    archer: ['DEX', 'AGI', 'DEX', 'VIG', 'AGI', 'INT', 'SOR'],
+    thief: ['AGI', 'DEX', 'AGI', 'DEX', 'VIG', 'FOR', 'SOR'],
+    gunslinger: ['DEX', 'SOR', 'AGI', 'DEX', 'VIG', 'AGI', 'SOR'],
+    mage: ['INT', 'DEX', 'INT', 'VIG', 'INT', 'AGI', 'SOR'],
+    merchant: ['FOR', 'VIG', 'FOR', 'DEX', 'VIG', 'AGI', 'SOR'],
+    acolyte: ['INT', 'VIG', 'INT', 'DEX', 'VIG', 'AGI', 'SOR'],
+    taekwon: ['FOR', 'AGI', 'FOR', 'AGI', 'VIG', 'DEX', 'SOR'],
   };
 
-  const pool = priorityByProf[profession] ?? ['FOR', 'VIG', 'AGI', 'DEX', 'INT'];
+  const pool = priorityByProf[profession] ?? ['FOR', 'VIG', 'AGI', 'DEX', 'INT', 'SOR'];
   for (let i = 0; i < points; i++) {
-    const picked = pool[Math.floor(rng() * pool.length)];
+    const eligible = pool.filter((k) => (baseAttrs[k] ?? 0) + (allocated[k] ?? 0) < cap);
+    if (eligible.length === 0) break;
+    const picked = eligible[Math.floor(rng() * eligible.length)];
     allocated[picked] = (allocated[picked] ?? 0) + 1;
   }
   return allocated;
@@ -2674,6 +2660,13 @@ export function buildActiveSkillDefinitionsForHero(
           `${scaledArenaPm} PM (Arena)`,
         );
       }
+    }
+  }
+
+  // Regra global das 8 classes jogáveis: no máximo 1 ataque básico OU 1 habilidade de dano por turno
+  for (const sk of out) {
+    if (sk.category === 'class_skill' && sk.damageKind && !sk.healBase) {
+      sk.exclusiveWithBasicAttack = true;
     }
   }
 

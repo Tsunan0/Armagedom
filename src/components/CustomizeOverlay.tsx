@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   Bot,
+  Brain,
   CheckCircle2,
   Dices,
   Layers,
@@ -14,7 +15,13 @@ import {
 } from 'lucide-react';
 import { computeDerivedUnitStats } from '../game/classes';
 import { BOSS_RD_MULTIPLIER } from '../game/combatEngine';
+import { computeDoctrineDiff, resolveDoctrineForDraft } from '../game/doctrine';
 import { ELEMENT_META, ELEMENT_ORDER } from '../game/elements';
+import {
+  getArchetypeFleeTrait,
+  getEnemyArchetypeIdForSpecies,
+  getEnemyArchetypeMeta,
+} from '../game/enemyArchetypes';
 import {
   AMULET_ORDER,
   AMULETS,
@@ -85,6 +92,7 @@ import {
   RunState,
   UnitCustomizationDraft,
 } from '../game/types';
+import { DoctrineEditorModal } from './DoctrineEditorModal';
 import { AptitudeIcon } from './SetupOverlay';
 import { SkillTreePanel } from './SkillTreePanel';
 import {
@@ -140,9 +148,13 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
   const { hasSprite, resolve: resolveSprite, spriteSmoothing } = useSpriteStore();
   const [selectedId, setSelectedId] = useState<string>(drafts[0]?.draftId ?? '');
   const [middleTab, setMiddleTab] = useState<'gear' | 'skills'>('gear');
+  const [editingDoctrineDraftId, setEditingDoctrineDraftId] = useState<string | null>(null);
 
   const selected = drafts.find((d) => d.draftId === selectedId) ?? drafts[0];
   if (!selected) return null;
+  const editingDoctrineHero = editingDoctrineDraftId
+    ? drafts.find((d) => d.draftId === editingDoctrineDraftId) ?? null
+    : null;
 
   const isMonster = selected.isMonster || isMonsterArchetype(selected.unitClass);
   const monsterFamilyId = isMonster
@@ -170,6 +182,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
         undefined,
         selected.skills,
         selected.allocatedAttributes,
+        selected.level ?? 1,
       )
     : null;
 
@@ -793,7 +806,20 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                           </div>
                           <div>
                             <div className="text-[#87a2ca]">ESQ</div>
-                            <div className="font-bold text-cyan-300">+{sub.baseFlee}</div>
+                            <div className="font-bold text-cyan-300">
+                              +{sub.baseFlee}
+                              {(() => {
+                                const archId = getEnemyArchetypeIdForSpecies(sub.id, sub);
+                                const trait = getArchetypeFleeTrait(archId, Boolean(sub.isBoss));
+                                const archRaw = getEnemyArchetypeMeta(archId).fleeTrait ?? 0;
+                                if (trait === 0 && !(sub.isBoss && archRaw < 0)) return null;
+                                return (
+                                  <span className="ml-0.5 text-[9px] text-amber-300">
+                                    ({trait > 0 ? `+${trait}` : trait === 0 ? '0*' : trait})
+                                  </span>
+                                );
+                              })()}
+                            </div>
                           </div>
                           <div>
                             <div className="text-[#87a2ca]">DESLOC</div>
@@ -1519,7 +1545,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-5 gap-1.5 text-center font-mono tabular-nums">
+                <div className="grid grid-cols-6 gap-1.5 text-center font-mono tabular-nums">
                   {ATTRIBUTE_KEYS.map((k) => (
                     <div
                       key={k}
@@ -1527,7 +1553,7 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     >
                       <div className="text-[10px] font-bold text-[#8ca6cf]">{k}</div>
                       <div className="text-sm font-black text-white">
-                        {monsterSub.attributes[k]}
+                        {monsterSub.attributes[k] ?? 1}
                       </div>
                     </div>
                   ))}
@@ -1574,8 +1600,8 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                     compact
                   />
 
-                  {/* 5 Primary Attributes */}
-                  <div className="grid grid-cols-5 gap-1.5 text-center font-mono tabular-nums">
+                  {/* 6 Primary Attributes (incl. SOR) */}
+                  <div className="grid grid-cols-6 gap-1.5 text-center font-mono tabular-nums">
                     {ATTRIBUTE_KEYS.map((k) => (
                       <div
                         key={k}
@@ -1604,51 +1630,63 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                       <div className="text-sm font-black text-sky-400">{derived.maxPm}</div>
                     </div>
                     <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
-                      <div className="text-[10px] text-[#8ca6cf]">RD Física</div>
+                      <div className="text-[10px] text-[#8ca6cf]">ATQ / MATQ</div>
                       <div className="text-sm font-black text-[#f4cc6c]">
-                        {derived.physicalRd}
+                        {derived.atk} / {derived.matk}
                       </div>
                     </div>
                     <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
-                      <div className="text-[10px] text-[#8ca6cf]">RD Mágica</div>
+                      <div className="text-[10px] text-[#8ca6cf]">DEF / DEFM</div>
+                      <div className="text-sm font-black text-[#e2e8f0]">
+                        {derived.def} / {derived.defm}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">RD Fís / Mág</div>
                       <div className="text-sm font-black text-purple-300">
-                        {derived.magicRd}
+                        {derived.physicalRd} / {derived.magicRd}
                       </div>
                     </div>
                     <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
-                      <div className="text-[10px] text-[#8ca6cf]">Esquiva (FLEE)</div>
+                      <div className="text-[10px] text-[#8ca6cf]">Intervalo (ASPD)</div>
+                      <div className="text-sm font-black text-emerald-300">
+                        {derived.attackIntervalSec.toFixed(2)}s
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">Precisão / Esquiva</div>
                       <div className="text-sm font-black text-cyan-300">
-                        {derived.baseFlee >= 0 ? `+${derived.baseFlee}` : derived.baseFlee}
+                        {derived.accuracy} / {derived.baseFlee}
                       </div>
                     </div>
                     <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
-                      <div className="text-[10px] text-[#8ca6cf]">Desloc / 1 PA</div>
+                      <div className="text-[10px] text-[#8ca6cf]">Crít. / Esq. Perf.</div>
+                      <div className="text-sm font-black text-amber-300">
+                        {derived.baseCritChancePct ?? 0}% / {derived.perfectDodge}%
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">Conjuração (DEX)</div>
+                      <div className="text-sm font-black text-sky-300">
+                        −{derived.castReductionPct ?? 0}%
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">Resist. / Proc</div>
+                      <div className="text-sm font-black text-violet-300">
+                        {derived.statusResistFromVig ?? 0}% / {derived.procChancePct ?? 5}%
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">Cura Hab. / Poção</div>
+                      <div className="text-sm font-black text-emerald-300">
+                        ×{(derived.healSkillMult ?? 1).toFixed(2)} / ×{(derived.potionHealMult ?? 1).toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
+                      <div className="text-[10px] text-[#8ca6cf]">Mochila / Desloc</div>
                       <div className="text-sm font-black text-[#f4f7ff]">
-                        {derived.speed} caselas
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
-                      <div className="text-[10px] text-[#8ca6cf]">DC Ataque</div>
-                      <div className="text-sm font-black text-rose-300">
-                        {13 + derived.attackDcBonus}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
-                      <div className="text-[10px] text-[#8ca6cf]">Iniciativa</div>
-                      <div className="text-sm font-black text-yellow-300">
-                        1d6+{derived.initMod}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
-                      <div className="text-[10px] text-[#8ca6cf]">PA Máx (FOR)</div>
-                      <div className="text-sm font-black text-[#f4cc6c]">
-                        {derived.maxPa} PA
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-[#2b446e] bg-[#13223b] p-2">
-                      <div className="text-[10px] text-[#8ca6cf]">Regen PA (AGI)</div>
-                      <div className="text-sm font-black text-amber-200">
-                        +{derived.paRegen}/turno
+                        {derived.backpackCapacity ?? 4 + derived.attributes.FOR} · {derived.speed}c
                       </div>
                     </div>
                   </div>
@@ -1689,6 +1727,79 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
                       ))}
                     </div>
                   )}
+
+                  <div className="ro-subpanel rounded-lg p-3 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-bold text-[#f4f7ff] flex items-center gap-1.5">
+                        <Brain className="w-3.5 h-3.5 text-amber-300" />
+                        Doutrina Tática (IA)
+                      </div>
+                      {!isLockedRunEnemy && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingDoctrineDraftId(selected.draftId)}
+                          className="rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 transition cursor-pointer"
+                        >
+                          Editar Regras
+                        </button>
+                      )}
+                    </div>
+                    {(() => {
+                      const doc = resolveDoctrineForDraft(selected);
+                      const diff = computeDoctrineDiff(doc, resolveProfessionId(selected.profession));
+                      const initIdx = doc.initialStanceIndex ?? 0;
+                      const stances = doc.stances!;
+                      const activeCount = stances[initIdx].rules.filter((r) => r.enabled).length;
+                      return (
+                        <div className="space-y-1.5">
+                          <div className="text-[#a7c0e3] flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className={`rounded border px-1 py-0.2 font-mono text-[10px] font-bold shrink-0 ${
+                                  diff.overrideCount === 0
+                                    ? 'border-emerald-400/40 bg-emerald-950/50 text-emerald-300'
+                                    : 'border-[#f4cc6c]/60 bg-[#2c2414] text-[#f4cc6c]'
+                                }`}
+                              >
+                                {diff.badge}
+                              </span>
+                              <span className="truncate font-semibold text-[#e6eefc]">
+                                {stances[initIdx].name}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[10px] text-[#8ca6cf] shrink-0">
+                              {activeCount}/8 · {(doc.transitions ?? []).length} tr.
+                            </span>
+                          </div>
+                          {!isLockedRunEnemy && (
+                            <select
+                              value={String(initIdx)}
+                              onChange={(e) => {
+                                const nextIdx = Number(e.target.value) as 0 | 1 | 2 | 3;
+                                const nextSt = stances[nextIdx];
+                                onUpdateDraft(selected.draftId, (d) => ({
+                                  ...d,
+                                  doctrine: {
+                                    ...doc,
+                                    initialStanceIndex: nextIdx,
+                                    name: nextSt.name,
+                                    rules: nextSt.rules.map((r) => ({ ...r })),
+                                  },
+                                }));
+                              }}
+                              className="w-full rounded border border-[#2d4875] bg-[#0b1528] px-2 py-1 text-[11px] font-semibold text-[#e6effd] focus:border-[#f4cc6c] focus:outline-none cursor-pointer"
+                            >
+                              {stances.map((st) => (
+                                <option key={st.index} value={String(st.index)}>
+                                  Postura Inicial: {st.index + 1}. {st.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
 
                   <div className="ro-subpanel rounded-lg p-3 space-y-1.5 text-[11px]">
                     <div className="font-bold text-[#f4f7ff] flex items-center gap-1.5">
@@ -1778,16 +1889,37 @@ export const CustomizeOverlay: React.FC<CustomizeOverlayProps> = ({
             >
               {towerSetupMode ? <Layers className="w-4 h-4" /> : <Dices className="w-4 h-4" />}
               {towerSetupMode
-                ? `Iniciar Andar 1 da Torre (${blueDrafts.length} Herói${blueDrafts.length !== 1 ? 's' : ''})`
+                ? `Posicionar Andar 1 (${blueDrafts.length} Herói${blueDrafts.length !== 1 ? 's' : ''})`
                 : isRunMode && runState
-                  ? 'Iniciar Combate do Ato 1'
+                  ? 'Posicionar & Iniciar Ato 1'
                   : isAutoCombat
-                    ? 'Iniciar Exibição na Arena'
-                    : 'Entrar na Arena e Combater'}
+                    ? 'Posicionar & Iniciar Exibição'
+                    : 'Posicionar & Iniciar Combate'}
             </button>
           </div>
         </div>
       </div>
+
+      {editingDoctrineHero && (
+        <DoctrineEditorModal
+          hero={editingDoctrineHero}
+          allies={drafts.filter((d) => d.team === editingDoctrineHero.team)}
+          onSave={(doctrine) => {
+            onUpdateDraft(editingDoctrineHero.draftId, (d) => ({
+              ...d,
+              doctrine,
+            }));
+            setEditingDoctrineDraftId(null);
+          }}
+          onSaveForHero={(draftId, doctrine) => {
+            onUpdateDraft(draftId, (d) => ({
+              ...d,
+              doctrine,
+            }));
+          }}
+          onClose={() => setEditingDoctrineDraftId(null)}
+        />
+      )}
     </div>
   );
 };

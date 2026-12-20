@@ -160,6 +160,76 @@ export function unitChebyshevDistance(
   return Math.max(dx, dz);
 }
 
+/**
+ * Distância híbrida canônica:
+ * - Corpo a corpo (alcance <= 1): aceita todas as 8 direções ao redor, incluindo diagonais (Chebyshev).
+ * - À distância (alcance > 1): mantém distância de Manhattan.
+ */
+export function isTargetWithinAttackRange(
+  a: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  b: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  range: number,
+): boolean {
+  if (range <= 1) {
+    return unitChebyshevDistance(a, b) <= Math.max(0, range);
+  }
+  return unitGridDistance(a, b) <= range;
+}
+
+export function isCoordWithinAttackRange(
+  a: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
+  tx: number,
+  tz: number,
+  range: number,
+): boolean {
+  if (range <= 1) {
+    return unitChebyshevDistance(a, { x: tx, z: tz, footprintSize: 1 }) <= Math.max(0, range);
+  }
+  return unitToTileDistance(a, { x: tx, z: tz }) <= range;
+}
+
+/**
+ * Encontra a casa livre mais próxima para Ressuscitar um herói abatido
+ * (tenta a casa original; se ocupada por outra unidade, busca nas adjacentes).
+ */
+export function findNearestFreeTileForRevive(
+  grid: TileData[][],
+  units: CombatUnit[],
+  reviveTarget: CombatUnit,
+): GridCoord {
+  const height = grid.length;
+  const width = grid[0]?.length ?? 0;
+  const start: GridCoord = { x: reviveTarget.x, z: reviveTarget.z };
+  const isFree = (x: number, z: number): boolean => {
+    if (x < 0 || z < 0 || x >= width || z >= height) return false;
+    const tile = grid[z]?.[x];
+    if (!tile || !isTilePassableForUnit(tile, reviveTarget)) return false;
+    return !isTileOccupiedByUnit(x, z, units, reviveTarget.id);
+  };
+  if (isFree(start.x, start.z)) return start;
+
+  for (let radius = 1; radius <= Math.max(width, height); radius++) {
+    const candidates: GridCoord[] = [];
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+        const nx = start.x + dx;
+        const nz = start.z + dz;
+        if (isFree(nx, nz)) candidates.push({ x: nx, z: nz });
+      }
+    }
+    if (candidates.length > 0) {
+      candidates.sort(
+        (a, b) =>
+          Math.abs(a.x - start.x) + Math.abs(a.z - start.z) -
+          (Math.abs(b.x - start.x) + Math.abs(b.z - start.z)),
+      );
+      return candidates[0];
+    }
+  }
+  return start;
+}
+
 export function getSurroundingRingCoordsForUnit(
   unit: { x: number; z: number; footprintSize?: 1 | 2 | 3 },
   mapWidth: number,
@@ -186,6 +256,20 @@ export function isTileOccupiedByUnit(
 ): CombatUnit | undefined {
   return units.find(
     (u) => u.alive && u.id !== ignoreUnitId && unitOccupiesTile(u, x, z),
+  );
+}
+
+/**
+ * Seção 2.4 & 4.3 — Corpo no grid: bloqueia ocupação (parada), nunca passagem (trânsito).
+ */
+export function isTileOccupiedByCorpse(
+  x: number,
+  z: number,
+  units: CombatUnit[],
+  ignoreUnitId?: string,
+): CombatUnit | undefined {
+  return units.find(
+    (u) => !u.alive && Boolean(u.hasCorpse) && u.id !== ignoreUnitId && unitOccupiesTile(u, x, z),
   );
 }
 
@@ -234,6 +318,7 @@ export function canFootprintFitAt(
           return false;
         }
       }
+      // Heróis abatidos ficam invisíveis e totalmente atravessáveis/ocupáveis (inclusive para parada).
     }
   }
   return true;

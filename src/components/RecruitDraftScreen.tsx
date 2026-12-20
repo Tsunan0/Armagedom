@@ -174,6 +174,7 @@ export const RecruitDraftScreen: React.FC<RecruitDraftScreenProps> = ({
                 undefined,
                 cand.draft.skills,
                 cand.draft.allocatedAttributes,
+                cand.draft.level ?? 1,
               );
               const attrs = derived.attributes;
 

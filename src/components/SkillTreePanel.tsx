@@ -9,6 +9,10 @@ import {
   Sparkles,
   Swords,
 } from 'lucide-react';
+import {
+  computeCanonicalAttributeCap,
+  computeQuadraticTierBonus,
+} from '../game/canonicalCombat';
 import { computeDerivedUnitStats } from '../game/classes';
 import { sanitizeLoadoutForCombatant } from '../game/equipment';
 import { PROFESSION_DEFINITIONS, resolveProfessionId } from '../game/professions';
@@ -58,12 +62,14 @@ const ATTRIBUTE_META: Array<{
   label: string;
   hint: string;
   accent: string;
+  hasQuadraticTier?: boolean;
 }> = [
-  { key: 'FOR', label: 'FOR', hint: 'Dano Corpo a Corpo · PA Máx (3 FOR)', accent: 'text-rose-300' },
-  { key: 'AGI', label: 'AGI', hint: 'Esquiva · Iniciativa · Rec PA (5 AGI)', accent: 'text-emerald-300' },
-  { key: 'VIG', label: 'VIG', hint: 'PV Máx (+8) · Resistência Física', accent: 'text-amber-300' },
-  { key: 'DEX', label: 'DEX', hint: 'Acerto · Dano à Distância · -1t Rec (5 DEX)', accent: 'text-sky-300' },
-  { key: 'INT', label: 'INT', hint: 'PM Máx (+4) · Poder Arcano', accent: 'text-violet-300' },
+  { key: 'FOR', label: 'FOR', hint: 'ATQ + patamar 10 em 10 · Mochila (4+FOR)', accent: 'text-rose-300', hasQuadraticTier: true },
+  { key: 'AGI', label: 'AGI', hint: 'ASPD (piso 0,30s) · Esquiva · Mov', accent: 'text-emerald-300' },
+  { key: 'VIG', label: 'VIG', hint: 'PV · DEF (÷2) · Poção · Resist. Status', accent: 'text-amber-300' },
+  { key: 'INT', label: 'INT', hint: 'MATQ + patamar 10 em 10 · PM · DEFM · Cura', accent: 'text-violet-300', hasQuadraticTier: true },
+  { key: 'DEX', label: 'DEX', hint: 'Precisão · Conjuração (÷60) · ATQ/MATQ (÷5)', accent: 'text-sky-300' },
+  { key: 'SOR', label: 'SOR', hint: 'Crítico · Esq. Perf. (÷10) · Proc · ATQ (÷3)', accent: 'text-yellow-300' },
 ];
 
 export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
@@ -100,8 +106,11 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
     metaBonus,
     draft.skills,
     draft.allocatedAttributes,
+    heroLevel,
   );
+  const attributeCap = derived.attributeCap ?? computeCanonicalAttributeCap(heroLevel);
   const dexCdReduction = computeDexCooldownReduction(derived.attributes.DEX);
+  const baseAttrsForCap = draft.baseAttributesOverride ?? profDef.baseAttributes;
 
   const tiers: Array<{ tier: 1 | 2 | 3; list: SkillTreeNode[] }> = (
     [1, 2, 3] as const
@@ -248,14 +257,14 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
 
       {/* Primary Attributes Allocation Section */}
       {onInvestAttribute && (
-        <div className="ro-subpanel rounded-xl p-3.5 space-y-2.5">
+        <div className="ro-subpanel rounded-xl p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#294470] pb-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h4 className="font-display text-xs font-bold uppercase tracking-wider text-emerald-300">
-                Atributos Primários
+                Atributos Primários (Teto {attributeCap} = 10 + Nv)
               </h4>
               <span className="font-mono text-[11px] text-[#9bb6de] tabular-nums">
-                · PV {derived.maxHp} · PM {derived.maxPm} · Esq {derived.baseFlee} · Ini {derived.initMod >= 0 ? `+${derived.initMod}` : derived.initMod}
+                · PV {derived.maxHp} · PM {derived.maxPm} · Esq {derived.baseFlee} · Prec {derived.accuracy}
               </span>
             </div>
             <span
@@ -269,18 +278,25 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             {ATTRIBUTE_META.map((item) => {
               const totalVal = derived.attributes[item.key];
               const allocatedVal = Math.max(0, draft.allocatedAttributes?.[item.key] ?? 0);
-              const canBump = availableAttrPoints > 0;
+              const investedTotal = (baseAttrsForCap[item.key] ?? 0) + allocatedVal;
+              const atCap = investedTotal >= attributeCap;
+              const canBump = availableAttrPoints > 0 && !atCap;
+              const tierBonus = item.hasQuadraticTier ? computeQuadraticTierBonus(totalVal) : 0;
+              const nextStepTarget = (Math.floor(totalVal / 10) + 1) * 10;
+              const missingForNext = Math.max(0, nextStepTarget - totalVal);
               return (
                 <div
                   key={item.key}
                   className={`flex flex-col justify-between rounded-lg border px-2.5 py-2 transition ${
                     canBump
                       ? 'border-emerald-400/55 bg-[#122b33]'
-                      : 'border-[#2c4673] bg-[#0e1a30]'
+                      : atCap
+                        ? 'border-amber-400/45 bg-[#201b12]'
+                        : 'border-[#2c4673] bg-[#0e1a30]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -289,8 +305,9 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                     </span>
                     <div className="flex items-baseline gap-1 font-mono tabular-nums">
                       <span className="text-sm font-bold text-[#fff5d6]">{totalVal}</span>
+                      <span className="text-[9px] text-[#89a5c7]">/{attributeCap}</span>
                       {allocatedVal > 0 && (
-                        <span className="text-[10px] font-semibold text-emerald-300">
+                        <span className="text-[9px] font-semibold text-emerald-300">
                           (+{allocatedVal})
                         </span>
                       )}
@@ -299,14 +316,26 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                   <p className="mt-1 text-[10px] leading-tight text-[#8fadcf]">
                     {item.hint}
                   </p>
+                  {item.hasQuadraticTier && (
+                    <div className="mt-1 flex items-center justify-between rounded bg-[#0a1426] px-1.5 py-0.5 font-mono text-[9px] tabular-nums">
+                      <span className="text-[#f4cc6c]">Patamar +{tierBonus}</span>
+                      <span
+                        className={missingForNext === 1 ? 'font-bold text-amber-300' : 'text-[#89a5c7]'}
+                      >
+                        {missingForNext === 1 ? 'falta 1 pt!' : `+${missingForNext}→${nextStepTarget}`}
+                      </span>
+                    </div>
+                  )}
                   <button
                     type="button"
                     disabled={!canBump}
                     onClick={() => onInvestAttribute(item.key)}
                     title={
-                      canBump
-                        ? `Investir +1 ponto em ${item.label}`
-                        : 'Sem pontos de atributo disponíveis'
+                      atCap
+                        ? `Teto individual atingido (${attributeCap} = 10 + Nível ${heroLevel})`
+                        : canBump
+                          ? `Investir +1 ponto em ${item.label}`
+                          : 'Sem pontos de atributo disponíveis'
                     }
                     className={`mt-2 flex w-full items-center justify-center gap-1 rounded border py-1 font-mono text-[11px] font-bold transition ${
                       canBump
@@ -314,12 +343,90 @@ export const SkillTreePanel: React.FC<SkillTreePanelProps> = ({
                         : 'border-[#2b446e] bg-[#13223d] text-[#6d89b3] opacity-55 cursor-not-allowed'
                     }`}
                   >
-                    <Plus className="w-3 h-3" />
-                    +1 {item.label}
+                    {atCap ? (
+                      <>Teto {attributeCap}</>
+                    ) : (
+                      <>
+                        <Plus className="w-3 h-3" />
+                        +1 {item.label}
+                      </>
+                    )}
                   </button>
                 </div>
               );
             })}
+          </div>
+
+          {/* Section 6.5 Derived Stats Summary */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-1.5 border-t border-[#26406d] pt-2.5 text-[10px] font-mono tabular-nums">
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">ATQ / MATQ</div>
+              <div className="font-bold text-[#f4cc6c]">{derived.atk} / {derived.matk}</div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">DEF / DEFM</div>
+              <div className="font-bold text-[#e2e8f0]">{derived.def} / {derived.defm}</div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">Intervalo (ASPD)</div>
+              <div className="font-bold text-emerald-300">{derived.attackIntervalSec.toFixed(2)}s</div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">Crítico base</div>
+              <div className="font-bold text-amber-300">
+                {derived.baseCritChancePct ?? 0}%{' '}
+                <span className="text-[8px] font-normal text-[#8fadcf]">
+                  {(derived.baseCritChancePct ?? 0) < 5 ? 'indep.' : 'saco'}
+                </span>
+              </div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">Esq. Perfeita</div>
+              <div className="font-bold text-cyan-300">
+                {derived.perfectDodge}%{' '}
+                <span className="text-[8px] font-normal text-[#8fadcf]">
+                  {derived.perfectDodge < 5 ? 'indep.' : 'saco'}
+                </span>
+              </div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">Red. Conjuração</div>
+              <div className="font-bold text-sky-300">−{derived.castReductionPct ?? 0}%</div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">Cura Hab. (INT)</div>
+              <div className="font-bold text-emerald-300">×{(derived.healSkillMult ?? 1).toFixed(2)}</div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">Cura Poção (VIG)</div>
+              <div className="font-bold text-emerald-300">×{(derived.potionHealMult ?? 1).toFixed(2)}</div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">Resist. Status</div>
+              <div className="font-bold text-violet-300">
+                {derived.statusResistFromVig ?? 0}%{' '}
+                <span className="text-[8px] font-normal text-[#8fadcf]">
+                  {(derived.statusResistFromVig ?? 0) < 5 ? 'indep.' : 'saco'}
+                </span>
+              </div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">Chance de Proc</div>
+              <div className="font-bold text-yellow-300">
+                {derived.procChancePct ?? 5}%{' '}
+                <span className="text-[8px] font-normal text-[#8fadcf]">
+                  {(derived.procChancePct ?? 5) < 5 ? 'indep.' : 'saco'}
+                </span>
+              </div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">Slots Mochila</div>
+              <div className="font-bold text-[#e2e8f0]">{derived.backpackCapacity ?? 4 + derived.attributes.FOR}</div>
+            </div>
+            <div className="rounded border border-[#253c66] bg-[#0b1526] px-2 py-1">
+              <div className="text-[#7c97c0]">RD Fís / Mág</div>
+              <div className="font-bold text-[#f4cc6c]">{derived.physicalRd} / {derived.magicRd}</div>
+            </div>
           </div>
         </div>
       )}

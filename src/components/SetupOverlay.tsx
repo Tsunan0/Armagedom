@@ -13,6 +13,7 @@ import {
   Feather,
   FileSpreadsheet,
   Flame,
+  FlaskConical,
   ImagePlus,
   Layers,
   Mountain,
@@ -29,10 +30,17 @@ import {
   X,
 } from 'lucide-react';
 import { ArsenalSheetsModal } from './ArsenalSheetsModal';
+import { HeadlessBalanceLabModal } from './HeadlessBalanceLabModal';
+import { ExportCatalogKind } from '../game/arsenalExport';
 import { MissingSpritesTab } from './MissingSpritesTab';
 import { SoundsTab } from './SoundsTab';
 import { SkillIconTile, UnitAvatarFrame } from './SpriteVisuals';
 import { BOSS_RD_MULTIPLIER } from '../game/combatEngine';
+import {
+  getArchetypeFleeTrait,
+  getEnemyArchetypeIdForSpecies,
+  getEnemyArchetypeMeta,
+} from '../game/enemyArchetypes';
 import { ELEMENT_META, WEATHER_META } from '../game/elements';
 import { ARENA_DENSITY_META, ARENA_DENSITY_ORDER } from '../game/mapGenerator';
 import {
@@ -200,7 +208,8 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
   const [missingSpriteJumpQuery, setMissingSpriteJumpQuery] = useState<string>('');
   const [inspectArena, setInspectArena] = useState(false);
   const [showAutoPrompt, setShowAutoPrompt] = useState(false);
-  const [showArsenalModal, setShowArsenalModal] = useState(false);
+  const [sheetsModalCatalog, setSheetsModalCatalog] = useState<ExportCatalogKind | null>(null);
+  const [showBalanceLab, setShowBalanceLab] = useState(false);
 
   const {
     stats: spriteStats,
@@ -385,12 +394,39 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
             </button>
 
             <button
-              onClick={() => setShowArsenalModal(true)}
-              title="Abrir Catálogo do Arsenal e exportar para Google Sheets"
+              onClick={() => setSheetsModalCatalog('arsenal')}
+              title="Abrir Catálogo do Arsenal e exportar para Google Sheets, CSV ou JSON"
               className="flex items-center gap-1.5 rounded-lg border border-emerald-400/55 bg-emerald-950/45 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/55 transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
               Arsenal
+            </button>
+
+            <button
+              onClick={() => setShowBalanceLab(true)}
+              title="Abrir Laboratório Headless de Balanceamento 20 Hz (Atos 0 e 1)"
+              className="flex items-center gap-1.5 rounded-lg border border-[#f4cc6c]/55 bg-[#2a2414]/80 px-2.5 py-1.5 text-xs font-semibold text-[#fde8a8] hover:bg-[#3d331a] transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FlaskConical className="w-3.5 h-3.5 text-[#f4cc6c]" />
+              Balanceamento
+            </button>
+
+            <button
+              onClick={() => setSheetsModalCatalog('classes')}
+              title="Abrir Catálogo de Classes e Habilidades e exportar para Google Sheets, CSV ou JSON"
+              className="flex items-center gap-1.5 rounded-lg border border-emerald-400/55 bg-emerald-950/45 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/55 transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
+              Classes
+            </button>
+
+            <button
+              onClick={() => setSheetsModalCatalog('monsters')}
+              title="Abrir Bestiário de Monstros e exportar para Google Sheets, CSV ou JSON"
+              className="flex items-center gap-1.5 rounded-lg border border-emerald-400/55 bg-emerald-950/45 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/55 transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
+              Monstros
             </button>
 
             <button
@@ -925,12 +961,24 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
         {tab === 'proficiencies' && (
           <div className="p-5 space-y-5 max-h-[78vh] overflow-y-auto tactical-scroll">
             <div className="space-y-2.5">
-              <h2 className="font-display text-sm font-bold tracking-wider uppercase text-[#f4cc6c]">
-                Profissões da 1ª Classe &amp; Árvores de Habilidades
-              </h2>
-              <p className="text-xs text-[#b7cde8]">
-                Todo combatente inicia no Nv 1 com 1 Ponto de Habilidade e ganha +1 ponto por nível para distribuir livremente respeitando os pré-requisitos da profissão.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-sm font-bold tracking-wider uppercase text-[#f4cc6c]">
+                    Profissões da 1ª Classe &amp; Árvores de Habilidades
+                  </h2>
+                  <p className="text-xs text-[#b7cde8] mt-0.5">
+                    Todo combatente inicia no Nv 1 com 1 Ponto de Habilidade e ganha +1 ponto por nível para distribuir livremente respeitando os pré-requisitos da profissão.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSheetsModalCatalog('classes')}
+                  className="flex items-center gap-1.5 rounded-lg border border-emerald-400/55 bg-emerald-950/50 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/60 transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
+                  Exportar Classes &amp; Habilidades
+                </button>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {PROFESSION_ORDER.map((pid) => {
                   const prof = PROFESSION_DEFINITIONS[pid];
@@ -1020,7 +1068,26 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
         )}
 
         {tab === 'bestiary' && (
-          <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[78vh] overflow-y-auto tactical-scroll">
+          <div className="p-5 space-y-4 max-h-[78vh] overflow-y-auto tactical-scroll">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-sm font-bold tracking-wider uppercase text-[#f4cc6c]">
+                  Bestiário de Midgard &amp; Famílias de Monstros
+                </h2>
+                <p className="text-xs text-[#b7cde8] mt-0.5">
+                  Consulte atributos, resistências, passivas e habilidades de todas as criaturas ou exporte a tabela completa.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSheetsModalCatalog('monsters')}
+                className="flex items-center gap-1.5 rounded-lg border border-emerald-400/55 bg-emerald-950/50 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/60 transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
+                Exportar Monstros
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {MONSTER_FAMILY_ORDER.map((fid) => {
               const fam = MONSTER_FAMILIES[fid];
               return (
@@ -1113,6 +1180,31 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                                 : sub.magicRd}{' '}
                               · DC {sub.attackDc} · ESQ +{sub.baseFlee} · Desloc {sub.speed}
                             </div>
+                            {(() => {
+                              const archId = getEnemyArchetypeIdForSpecies(subId, sub);
+                              const archMeta = getEnemyArchetypeMeta(archId);
+                              const rawTrait = archMeta.fleeTrait ?? 0;
+                              if (rawTrait === 0) return null;
+                              const effTrait = getArchetypeFleeTrait(archId, Boolean(sub.isBoss));
+                              const isIgnoredBossPenalty = Boolean(sub.isBoss) && rawTrait < 0;
+                              return (
+                                <div className="text-[10px] font-mono tabular-nums">
+                                  <span
+                                    className={`inline-block rounded border px-1.5 py-0.5 ${
+                                      effTrait > 0
+                                        ? 'border-cyan-400/45 bg-cyan-950/40 text-cyan-200'
+                                        : isIgnoredBossPenalty
+                                          ? 'border-amber-400/45 bg-amber-950/40 text-amber-200'
+                                          : 'border-rose-400/45 bg-rose-950/40 text-rose-200'
+                                    }`}
+                                  >
+                                    {isIgnoredBossPenalty
+                                      ? `Esq. Arquétipo: 0 (${archMeta.name} ${rawTrait} ignorado em chefe)`
+                                      : `Esq. Arquétipo: ${effTrait > 0 ? `+${effTrait}` : `−${Math.abs(effTrait)}`} ${archMeta.name}`}
+                                  </span>
+                                </div>
+                              );
+                            })()}
                             {sub.passives && sub.passives.length > 0 && (
                               <div className="text-[10px] text-emerald-300">
                                 <span className="font-semibold">Passivas:</span>{' '}
@@ -1137,6 +1229,7 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
                 </div>
               );
             })}
+            </div>
           </div>
         )}
 
@@ -1240,8 +1333,16 @@ export const SetupOverlay: React.FC<SetupOverlayProps> = ({
         </div>
       )}
 
-      {showArsenalModal && (
-        <ArsenalSheetsModal onClose={() => setShowArsenalModal(false)} />
+      {sheetsModalCatalog && (
+        <ArsenalSheetsModal
+          key={sheetsModalCatalog}
+          initialCatalog={sheetsModalCatalog}
+          onClose={() => setSheetsModalCatalog(null)}
+        />
+      )}
+
+      {showBalanceLab && (
+        <HeadlessBalanceLabModal onClose={() => setShowBalanceLab(false)} />
       )}
     </div>
   );

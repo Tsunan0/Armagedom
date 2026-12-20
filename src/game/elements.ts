@@ -24,74 +24,75 @@ export const ELEMENT_META: Record<
 };
 
 /**
- * Exact 7-Element Multiplier Matrix from Spec v2 Section 7.3:
- * Cycle: Fogo -> Terra -> Vento -> Água -> Fogo (150% forward, 75% reverse, 50% same).
- * Sagrado <-> Sombrio (150% mutual, 50% same).
- * Neutro: 100% against all, and all deal 100% against Neutro.
+ * Matriz Canônica dos 7 Elementos (Bíblia de Modificação — Seção 3.5):
+ * Apenas 3 patamares: 1.5, 1.0 e 0.75.
+ * Ciclo: Fogo -> Terra -> Vento -> Água -> Fogo (1.5 avanço, 0.75 reverso, 1.0 mesmo elemento).
+ * Sagrado <-> Sombrio (1.5 mútuo, 1.0 mesmo elemento).
+ * Neutro -> Sombrio = 0.75; demais pares com Neutro = 1.0.
  */
 const ELEMENT_MATRIX: Record<ElementType, Record<ElementType, number>> = {
+  Neutro: {
+    Neutro: 1.0,
+    Fogo: 1.0,
+    Água: 1.0,
+    Vento: 1.0,
+    Terra: 1.0,
+    Sagrado: 1.0,
+    Sombrio: 0.75,
+  },
   Fogo: {
-    Fogo: 0.5,
+    Neutro: 1.0,
+    Fogo: 1.0,
     Água: 0.75,
     Vento: 1.0,
     Terra: 1.5,
     Sagrado: 1.0,
     Sombrio: 1.0,
-    Neutro: 1.0,
   },
   Água: {
+    Neutro: 1.0,
     Fogo: 1.5,
-    Água: 0.5,
+    Água: 1.0,
     Vento: 0.75,
     Terra: 1.0,
     Sagrado: 1.0,
     Sombrio: 1.0,
-    Neutro: 1.0,
   },
   Vento: {
+    Neutro: 1.0,
     Fogo: 1.0,
     Água: 1.5,
-    Vento: 0.5,
+    Vento: 1.0,
     Terra: 0.75,
     Sagrado: 1.0,
     Sombrio: 1.0,
-    Neutro: 1.0,
   },
   Terra: {
+    Neutro: 1.0,
     Fogo: 0.75,
     Água: 1.0,
     Vento: 1.5,
-    Terra: 0.5,
+    Terra: 1.0,
     Sagrado: 1.0,
     Sombrio: 1.0,
-    Neutro: 1.0,
   },
   Sagrado: {
+    Neutro: 1.0,
     Fogo: 1.0,
     Água: 1.0,
     Vento: 1.0,
     Terra: 1.0,
-    Sagrado: 0.5,
+    Sagrado: 1.0,
     Sombrio: 1.5,
-    Neutro: 1.0,
   },
   Sombrio: {
+    Neutro: 1.0,
     Fogo: 1.0,
     Água: 1.0,
     Vento: 1.0,
     Terra: 1.0,
     Sagrado: 1.5,
-    Sombrio: 0.5,
-    Neutro: 1.0,
-  },
-  Neutro: {
-    Fogo: 1.0,
-    Água: 1.0,
-    Vento: 1.0,
-    Terra: 1.0,
-    Sagrado: 1.0,
     Sombrio: 1.0,
-    Neutro: 1.0,
   },
 };
 

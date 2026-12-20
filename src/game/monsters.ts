@@ -8425,9 +8425,7 @@ export function getUnitSkills(
   inRunMode = false,
 ): SkillDefinition[] {
   if (draftOrUnit?.isEscortNpc) {
-    return UNIVERSAL_MANEUVERS.filter(
-      (m) => m.id === 'maneuver_sprint' || m.id === 'maneuver_stand_up',
-    );
+    return [];
   }
   if (isMonsterArchetype(unitClass)) {
     const subId = monsterSubclass ?? getDefaultSubclassForFamily(unitClass);

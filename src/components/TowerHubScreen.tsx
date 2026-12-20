@@ -802,6 +802,7 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
                       undefined,
                       hero.skills,
                       hero.allocatedAttributes,
+                      hero.level ?? 1,
                     );
                     const curHp = hero.startingHp ?? derived.maxHp;
                     const hpPct = Math.max(0, Math.min(100, Math.round((curHp / derived.maxHp) * 100)));
@@ -1118,6 +1119,7 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
                   undefined,
                   hero.skills,
                   hero.allocatedAttributes,
+                  hero.level ?? 1,
                 );
                 const curHp = hero.startingHp ?? derived.maxHp;
                 const curPm = hero.startingPm ?? derived.maxPm;
@@ -2033,6 +2035,7 @@ export const TowerHubScreen: React.FC<TowerHubScreenProps> = ({
                         undefined,
                         h.skills,
                         h.allocatedAttributes,
+                        h.level ?? 1,
                       );
                       const curHp = h.startingHp ?? derived.maxHp;
                       const curPm = h.startingPm ?? derived.maxPm;
