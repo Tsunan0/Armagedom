@@ -1,0 +1,88 @@
+name: Sprite Bridge (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "O que deseja executar?"
+        required: true
+        type: choice
+        options:
+          - audit_only
+          - apply_incoming
+      pr_title:
+        description: "Título do Pull Request (quando aplicar novos sprites)"
+        required: false
+        default: "chore(sprites): atualiza sprites via Sprite Bridge"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sprite-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Auditar sprites existentes
+        id: audit
+        shell: bash
+        run: |
+          mkdir -p public/sprites
+          find public/sprites -type f \( -name "*.png" -o -name "*.webp" \) | sort > current_sprites.txt
+          echo "### Sprites encontrados em \`public/sprites/\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ -s current_sprites.txt ]; then
+            sed 's/^/- `/; s/$/`/' current_sprites.txt >> $GITHUB_STEP_SUMMARY
+          else
+            echo "- Nenhum arquivo encontrado ainda." >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Mover sprites de incoming_sprites/ e atualizar manifest.json
+        if: ${{ inputs.mode == 'apply_incoming' }}
+        shell: bash
+        run: |
+          if [ -d "incoming_sprites" ] && [ -n "$(find incoming_sprites -type f \( -name '*.png' -o -name '*.webp' \))" ]; then
+            cp -r incoming_sprites/* public/sprites/
+            rm -rf incoming_sprites/*
+            node -e '
+              const fs = require("fs");
+              const path = require("path");
+              const root = "public/sprites";
+              const files = [];
+              function walk(dir) {
+                for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                  const full = path.join(dir, entry.name);
+                  if (entry.isDirectory()) walk(full);
+                  else if (/\.(png|webp)$/i.test(entry.name)) {
+                    files.push(path.relative(root, full).replace(/\\/g, "/"));
+                  }
+                }
+              }
+              walk(root);
+              files.sort();
+              const manifestPath = path.join(root, "manifest.json");
+              const current = fs.existsSync(manifestPath)
+                ? JSON.parse(fs.readFileSync(manifestPath, "utf8"))
+                : {};
+              current.files = files;
+              fs.writeFileSync(manifestPath, JSON.stringify(current, null, 2) + "\n");
+            '
+          else
+            echo "Nenhum arquivo PNG/WebP encontrado em incoming_sprites/."
+          fi
+
+      - name: Abrir Pull Request
+        if: ${{ inputs.mode == 'apply_incoming' }}
+        uses: peter-evans/create-pull-request@v6
+        with:
+          commit-message: "chore(sprites): aplica pacote de incoming_sprites"
+          title: ${{ inputs.pr_title }}
+          body: |
+            PR gerado automaticamente pelo **Sprite Bridge (Manual)**.
+            - Arquivos movidos de `incoming_sprites/` para `public/sprites/`
+            - `public/sprites/manifest.json` atualizado com a lista de arquivos para carregamento instantâneo[cite: 3].
+          branch: chore/sprite-bridge-update
+          delete-branch: true
