@@ -1,4 +1,6 @@
 {
   "description": "Coloque seus arquivos PNG/WebP nas subpastas de public/sprites/ seguindo o caminho listado na aba 'Sprites em falta'. Opcionalmente liste os caminhos relativos abaixo para carregamento instantaneo ou clique em 'Reescanear Pasta Publica' dentro do jogo.",
-  "files": []
+  "files": [
+    "heroes/swordsman_male.png"
+  ]
 }
