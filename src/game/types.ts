@@ -568,7 +568,7 @@ export type DoctrineTriggerFamily =
   | 'economic'
   | 'fallback';
 
-export type DoctrineActionFamily = 'combat' | 'movement' | 'tag';
+export type DoctrineActionFamily = 'combat' | 'movement' | 'objective' | 'tag';
 
 export type DoctrineComparator =
   | 'eq'
@@ -622,6 +622,7 @@ export interface CombatUnitTagEntry {
   tagId: DoctrineManualTagId;
   scope: DoctrineTagScope;
   ownerUnitId: string;
+  ownerTeam?: Team;
   appliedAtSec: number;
 }
 
@@ -646,6 +647,7 @@ export type DoctrineActionStateFilter =
 
 export type DoctrineStatusFilter =
   | 'any'
+  | 'any_buff'
   | 'stunned'
   | 'blind'
   | 'bleed'
@@ -653,7 +655,20 @@ export type DoctrineStatusFilter =
   | 'frozen'
   | 'petrified'
   | 'silenced'
-  | 'asleep';
+  | 'asleep'
+  | 'vigor'
+  | 'blessing'
+  | 'agi_up'
+  | 'magic_shield'
+  | 'concentrate'
+  | 'warcry'
+  | 'hidden'
+  | 'assumptio'
+  | 'temp_imbue'
+  | 'block'
+  | 'reflect'
+  | 'dodge'
+  | 'assisted';
 
 export type DoctrineStanceIndex = 0 | 1 | 2 | 3;
 
@@ -692,9 +707,16 @@ export type DoctrineConditionId =
   | 'distance_to_target_gt'
   | 'path_blocked'
   | 'destructible_within'
-  // Família Objetivo (2)
+  // Família Objetivo (9)
   | 'objective_active'
   | 'protected_hp_below'
+  | 'mode_npc'
+  | 'mode_package'
+  | 'mode_target'
+  | 'self_carrying_package'
+  | 'ally_carrying_package'
+  | 'package_on_ground'
+  | 'defense_crate_active'
   // Família Econômico (2)
   | 'pm_below_next_cost'
   | 'has_consumable'
@@ -761,6 +783,7 @@ export type DoctrineActionId =
   | 'retreat_n_tiles'
   | 'kite_retreat'
   | 'escort_ally'
+  | 'keep_distance_from_ally'
   | 'pursue_objective'
   | 'protect_target'
   | 'seek_cover'
@@ -769,6 +792,10 @@ export type DoctrineActionId =
   | 'group_up'
   | 'disperse'
   | 'wait'
+  // Família Objetivos & Pacotes (3)
+  | 'fetch_package'
+  | 'deliver_package'
+  | 'protect_package'
   // Família Tags (3) — Seção 6.6.6 (ação livre sem custo nem recarga)
   | 'apply_tag_enemy'
   | 'apply_tag_ally'
@@ -837,6 +864,12 @@ export interface DoctrineRule {
   secondaryCondition?: DoctrineConditionClause;
   action: DoctrineActionId;
   targetPriority: DoctrineTargetPriority;
+  /** Aliado específico selecionado para esta regra (null/undefined = Automático; 'self' = Si mesmo) */
+  targetAllyDraftId?: string | null;
+  /** Para habilidades de alvo duplo (ex.: Curar, Bênção), define se mira Aliados ou Inimigos */
+  targetSide?: 'ally' | 'enemy';
+  /** Distância desejada em caselas para ações de acompanhamento/posicionamento relativo (ex.: manter distância X) */
+  actionDistance?: number;
   /** Seção 6.6.6 — Configuração da ação de aplicar Tag em combate */
   actionTagId?: DoctrineManualTagId;
   actionTagScope?: DoctrineTagScope;
@@ -1077,6 +1110,8 @@ export interface SkillExecutionOptions {
   inRunMode?: boolean;
   runGold?: number;
   availablePotions?: number;
+  /** Ignora checagem de alcance/LoS ao concluir conjuração já iniciada sobre alvo travado. */
+  ignoreRangeCheck?: boolean;
 }
 
 export interface SkillDefinition {
@@ -1714,6 +1749,8 @@ export interface UnitRealtimeCastingState {
   skillName: string;
   targetX: number;
   targetZ: number;
+  /** Unidade travada no início da conjuração (acompanha posição ao vivo e não perde alcance). */
+  targetUnitId?: string | null;
   chosenElement?: ElementType;
   remainingSec: number;
   totalSec: number;

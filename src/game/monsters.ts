@@ -4528,7 +4528,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     familyId: 'adicionados',
     name: 'Argos',
     roleBadge: 'Nv 25 · Inseto · Aranha Predadora',
-    element: 'Sombrio',
+    element: 'Neutro',
     bestiaryLevel: 25,
     monsterRace: 'Inseto',
     aiProfile: 'aggressive',
@@ -4545,7 +4545,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
     isRanged: false,
     range: 1,
     passives: [
-      'Raça: Inseto · Sombrio · Desl. 5 · RD 8/4 · Esquiva 7',
+      'Raça: Inseto · Neutro · Desl. 5 · RD 8/4 · Esquiva 7',
       'IA: Agressivo · Imobiliza alvos à distância com Prisão de Teia e envenena no corpo a corpo.',
     ],
     skills: [

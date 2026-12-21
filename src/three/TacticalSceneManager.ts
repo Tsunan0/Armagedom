@@ -3276,7 +3276,7 @@ export class TacticalSceneManager {
             : projStyle === 'dart'
               ? 0.72
               : projStyle === 'arrow'
-                ? 0.8
+                ? 0.4
                 : 0.96;
         const arcHeight =
           projStyle === 'bullet' || projStyle === 'arrow'

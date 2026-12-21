@@ -815,14 +815,14 @@ export default function App() {
           const hasHitReaction = impactVisuals.some(
             (v) => v.type === 'hit_reaction' && v.isHit !== false,
           );
-          // Projectile contacts at 450ms (bullet), 720ms (dart), 800ms (arrow), or 960ms (magic); melee is 0ms
+          // Projectile contacts at 450ms (bullet), 720ms (dart), 400ms (arrow), or 960ms (magic); melee is 0ms
           const flightMs = projVisual
             ? projVisual.style === 'bullet'
               ? 450
               : projVisual.style === 'dart'
                 ? 720
                 : projVisual.style === 'arrow'
-                  ? 800
+                  ? 400
                   : 960
             : 0;
           const prevDeadCount = gameStateRef.current.units.filter((u) => !u.alive).length;

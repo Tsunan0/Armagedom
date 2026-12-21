@@ -9,6 +9,7 @@ import {
   Shield,
   Sparkles,
   Swords,
+  Tag,
   Wrench,
   X,
 } from 'lucide-react';
@@ -16,7 +17,13 @@ import {
   computeCanonicalAccuracy,
   computeCanonicalPerfectDodgePct,
 } from '../game/canonicalCombat';
-import { formatDoctrineRuleSummary, resolveDoctrineForUnit } from '../game/doctrine';
+import {
+  DOCTRINE_MANUAL_TAGS,
+  DOCTRINE_TAG_LABELS,
+  formatDoctrineRuleSummary,
+  getUnitAutoTags,
+  resolveDoctrineForUnit,
+} from '../game/doctrine';
 import {
   getArchetypeFleeTrait,
   getEnemyArchetypeIdForSpecies,
@@ -116,6 +123,8 @@ export const RealtimeUnitInspector: React.FC<RealtimeUnitInspectorProps> = ({
   );
   const skillNameMap = new Map(skills.map((s) => [s.id, s.name]));
   const statuses = collectActiveStatuses(unit);
+  const manualCombatTags = unit.rt?.combatTags ?? [];
+  const autoCombatTags = !isCorpse ? getUnitAutoTags(unit) : [];
   const doctrine = !unit.isMonster ? resolveDoctrineForUnit(unit) : null;
   const activeStanceIdx = unit.rt?.activeStanceIndex ?? doctrine?.initialStanceIndex ?? 0;
   const activeStance = doctrine?.stances?.[activeStanceIdx] ?? null;
@@ -543,6 +552,46 @@ export const RealtimeUnitInspector: React.FC<RealtimeUnitInspectorProps> = ({
                   }`}
                 >
                   {st.label}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Combat Tags (Seção 6.6.6 — Manuais + Automáticas) */}
+        {!isCorpse && (manualCombatTags.length > 0 || autoCombatTags.length > 0) && (
+          <div>
+            <div className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#9fb8de]">
+              <Tag className="h-3 w-3 text-[#f4cc6c]" /> Tags de Combate
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {manualCombatTags.map((entry, idx) => {
+                const tagMeta = DOCTRINE_MANUAL_TAGS.find((t) => t.id === entry.tagId);
+                return (
+                  <span
+                    key={`${entry.tagId}_${entry.ownerUnitId}_${entry.scope}_${idx}`}
+                    title={
+                      entry.scope === 'private'
+                        ? 'Tag privada (visível apenas para quem marcou)'
+                        : 'Tag de time (compartilhada pela equipe)'
+                    }
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                      tagMeta?.colorClass ?? 'border-amber-400/60 bg-amber-950/60 text-amber-200'
+                    }`}
+                  >
+                    {tagMeta?.label ?? DOCTRINE_TAG_LABELS[entry.tagId] ?? entry.tagId}{' '}
+                    <span className="opacity-75 font-mono text-[9px]">
+                      ({entry.scope === 'private' ? 'P' : 'T'})
+                    </span>
+                  </span>
+                );
+              })}
+              {autoCombatTags.map((autoId) => (
+                <span
+                  key={autoId}
+                  className="rounded border border-[#2d4875] bg-[#101c33] px-1.5 py-0.5 text-[9px] font-medium text-[#9fb8de]"
+                >
+                  {DOCTRINE_TAG_LABELS[autoId] ?? autoId}
                 </span>
               ))}
             </div>

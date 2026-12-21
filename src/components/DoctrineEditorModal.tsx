@@ -120,7 +120,7 @@ const TRIGGER_FAMILY_ORDER: DoctrineTriggerFamily[] = [
   'fallback',
 ];
 
-const ACTION_FAMILY_ORDER: DoctrineActionFamily[] = ['combat', 'movement', 'tag'];
+const ACTION_FAMILY_ORDER: DoctrineActionFamily[] = ['combat', 'movement', 'objective', 'tag'];
 
 function normalizeProfileForSave(
   profile: DoctrineProfile,
@@ -279,6 +279,14 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
     return (id: string) => map.get(id);
   }, [activeSkills]);
 
+  const allyNameLookup = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const h of squadHeroes) {
+      map.set(h.draftId, h.label);
+    }
+    return (id: string) => map.get(id);
+  }, [squadHeroes]);
+
   const derivedStats = useMemo(
     () =>
       computeDerivedUnitStats(
@@ -339,6 +347,7 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
     const grouped: Record<DoctrineActionFamily, typeof CANONICAL_ACTIONS> = {
       combat: [],
       movement: [],
+      objective: [],
       tag: [],
     };
     for (const act of CANONICAL_ACTIONS) {
@@ -539,10 +548,17 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
             }
             className="rounded border border-[#2d4875] bg-[#09111f] px-1.5 py-1 text-[11px] text-[#f4f7ff] focus:border-sky-400 focus:outline-none"
           >
-            {DOCTRINE_STATUS_FILTER_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
+            {(['Geral', 'Debuff', 'Buff'] as const).map((groupName) => (
+              <optgroup
+                key={groupName}
+                label={groupName === 'Geral' ? 'Geral' : groupName === 'Debuff' ? 'Debuffs / Condições Negativas' : 'Buffs / Efeitos Positivos'}
+              >
+                {DOCTRINE_STATUS_FILTER_OPTIONS.filter((opt) => opt.group === groupName).map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         )}
@@ -1408,16 +1424,43 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                 </div>
               ) : (
                 activeStance.rules.map((rule, idx) => {
-                  const condMeta = DOCTRINE_CONDITION_MAP[rule.condition];
                   const actMeta = DOCTRINE_ACTION_MAP[rule.action];
-                  const summary = formatDoctrineRuleSummary(rule, skillNameLookup);
+                  const selectedSkill =
+                    rule.action === 'use_specific_skill' && rule.skillId
+                      ? activeSkills.find((s) => s.id === rule.skillId)
+                      : undefined;
+                  const isDualTargetSkill = selectedSkill?.targetType === 'enemy_or_ally';
+                  const isSkillSelfOnly =
+                    selectedSkill?.targetType === 'self' || selectedSkill?.targetType === 'area_3x3_self';
+                  const isSkillAllyOnly =
+                    selectedSkill?.targetType === 'ally' ||
+                    selectedSkill?.targetType === 'self_or_ally' ||
+                    selectedSkill?.targetType === 'area_3x3_ally';
+                  const isSkillSupportDefaultAlly = Boolean(
+                    selectedSkill &&
+                      (selectedSkill.healBase ||
+                        selectedSkill.blessingStatBonus ||
+                        selectedSkill.agiUpBonus ||
+                        selectedSkill.cleanseNegativeCount),
+                  );
+                  const effectiveTargetSide: 'ally' | 'enemy' = isDualTargetSkill
+                    ? (rule.targetSide ?? (isSkillSupportDefaultAlly ? 'ally' : 'enemy'))
+                    : isSkillAllyOnly || actMeta?.targetsAlly
+                      ? 'ally'
+                      : 'enemy';
+                  const hideTargetSelectors = Boolean(actMeta?.noTargetNeeded) || isSkillSelfOnly;
+                  const ruleTargetsAlly = effectiveTargetSide === 'ally' && !hideTargetSelectors;
+                  const allowSelfInAllyPicker =
+                    rule.action !== 'escort_ally' && rule.action !== 'keep_distance_from_ally';
+
+                  const summary = formatDoctrineRuleSummary(rule, skillNameLookup, allyNameLookup);
                   const isOverridden = diffReport.overriddenRuleIdsByStance[activeStanceIdx].has(
                     rule.id,
                   );
                   const ruleIssue = diagnostics.issues.find(
                     (iss) => iss.stanceIndex === activeStanceIdx && iss.ruleId === rule.id,
                   );
-                  const targetOptions = actMeta?.targetsAlly
+                  const targetOptions = ruleTargetsAlly
                     ? CANONICAL_ALLY_TARGETS
                     : CANONICAL_ENEMY_TARGETS;
 
@@ -1590,9 +1633,9 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                           </div>
                         )}
 
-                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end pt-1 border-t border-[#1b2e4f]">
-                          {/* ENTÃO (Ação agrupada em Combate / Movimento / Tag) */}
-                          <div className={actMeta?.needsSkillId || actMeta?.hasActionTagConfig ? 'md:col-span-4' : 'md:col-span-6'}>
+                        <div className="flex flex-wrap items-end gap-2 pt-1 border-t border-[#1b2e4f]">
+                          {/* ENTÃO (Ação agrupada em Combate / Movimento / Objetivos / Tag) */}
+                          <div className="flex-1 min-w-[175px]">
                             <label className="block text-[10px] font-bold uppercase tracking-wider text-[#f4cc6c] mb-0.5">
                               Então (Ação)
                             </label>
@@ -1604,14 +1647,38 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                                 updateRule(rule.id, (r) => {
                                   let nextTarget = r.targetPriority;
                                   if (nextMeta?.targetsAlly && !CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
-                                    nextTarget = nextAct === 'use_potion' ? 'self' : 'lowest_hp_ally';
-                                  } else if (!nextMeta?.targetsAlly && CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
+                                    nextTarget =
+                                      nextAct === 'use_potion'
+                                        ? 'self'
+                                        : nextAct === 'escort_ally' || nextAct === 'keep_distance_from_ally'
+                                          ? 'escort_target'
+                                          : 'lowest_hp_ally';
+                                  } else if (
+                                    !nextMeta?.targetsAlly &&
+                                    nextAct !== 'use_specific_skill' &&
+                                    CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)
+                                  ) {
                                     nextTarget = 'nearest';
                                   }
+                                  const keepAllyChoice =
+                                    Boolean(nextMeta?.targetsAlly) || nextAct === 'use_specific_skill';
+                                  const nextAllyId =
+                                    keepAllyChoice &&
+                                    !(
+                                      (nextAct === 'escort_ally' || nextAct === 'keep_distance_from_ally') &&
+                                      r.targetAllyDraftId === 'self'
+                                    )
+                                      ? r.targetAllyDraftId
+                                      : undefined;
                                   return {
                                     ...r,
                                     action: nextAct,
                                     targetPriority: nextTarget,
+                                    targetAllyDraftId: nextAllyId,
+                                    targetSide: nextAct === 'use_specific_skill' ? r.targetSide : undefined,
+                                    actionDistance: nextMeta?.hasActionDistance
+                                      ? (r.actionDistance ?? nextMeta.defaultActionDistance ?? 2)
+                                      : undefined,
                                     actionTagId: nextMeta?.hasActionTagConfig ? (r.actionTagId ?? 'focus') : undefined,
                                     actionTagScope: nextMeta?.hasActionTagConfig ? (r.actionTagScope ?? 'team') : undefined,
                                     actionTagExclusive: nextMeta?.hasActionTagConfig ? r.actionTagExclusive : undefined,
@@ -1637,18 +1704,58 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
 
                           {/* Skill Específica quando action === use_specific_skill */}
                           {actMeta?.needsSkillId && (
-                            <div className="md:col-span-4">
+                            <div className="flex-1 min-w-[160px]">
                               <label className="block text-[10px] font-bold uppercase tracking-wider text-[#f4cc6c] mb-0.5">
                                 Habilidade
                               </label>
                               <select
                                 value={rule.skillId ?? ''}
-                                onChange={(e) =>
-                                  updateRule(rule.id, (r) => ({
-                                    ...r,
-                                    skillId: e.target.value || undefined,
-                                  }))
-                                }
+                                onChange={(e) => {
+                                  const nextSkillId = e.target.value || undefined;
+                                  const nextSk = nextSkillId
+                                    ? activeSkills.find((s) => s.id === nextSkillId)
+                                    : undefined;
+                                  updateRule(rule.id, (r) => {
+                                    let nextSide: 'ally' | 'enemy' | undefined = undefined;
+                                    let nextTarget = r.targetPriority;
+                                    let nextAllyId = r.targetAllyDraftId;
+                                    if (nextSk?.targetType === 'enemy_or_ally') {
+                                      const supportDefault = Boolean(
+                                        nextSk.healBase ||
+                                          nextSk.blessingStatBonus ||
+                                          nextSk.agiUpBonus ||
+                                          nextSk.cleanseNegativeCount,
+                                      );
+                                      nextSide = supportDefault ? 'ally' : 'enemy';
+                                      if (nextSide === 'ally' && !CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
+                                        nextTarget = 'lowest_hp_ally';
+                                      } else if (nextSide === 'enemy' && CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
+                                        nextTarget = 'nearest';
+                                        nextAllyId = undefined;
+                                      }
+                                    } else if (
+                                      nextSk?.targetType === 'ally' ||
+                                      nextSk?.targetType === 'self_or_ally' ||
+                                      nextSk?.targetType === 'area_3x3_ally'
+                                    ) {
+                                      if (!CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
+                                        nextTarget = 'lowest_hp_ally';
+                                      }
+                                    } else {
+                                      nextAllyId = undefined;
+                                      if (CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
+                                        nextTarget = 'nearest';
+                                      }
+                                    }
+                                    return {
+                                      ...r,
+                                      skillId: nextSkillId,
+                                      targetSide: nextSide,
+                                      targetPriority: nextTarget,
+                                      targetAllyDraftId: nextAllyId,
+                                    };
+                                  });
+                                }}
                                 className="w-full rounded border border-[#2d4875] bg-[#09111f] px-2 py-1 text-xs text-[#f4f7ff] focus:border-[#f4cc6c] focus:outline-none"
                               >
                                 <option value="">Melhor automática</option>
@@ -1661,10 +1768,65 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                             </div>
                           )}
 
+                          {/* Lado do Alvo (Aliados vs Inimigos) para habilidades de alvo duplo como Curar e Bênção */}
+                          {isDualTargetSkill && (
+                            <div className="min-w-[125px]">
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-sky-300 mb-0.5">
+                                Mirar em
+                              </label>
+                              <select
+                                value={effectiveTargetSide}
+                                onChange={(e) => {
+                                  const nextSide = e.target.value as 'ally' | 'enemy';
+                                  updateRule(rule.id, (r) => ({
+                                    ...r,
+                                    targetSide: nextSide,
+                                    targetAllyDraftId: nextSide === 'enemy' ? undefined : r.targetAllyDraftId,
+                                    targetPriority:
+                                      nextSide === 'ally'
+                                        ? CANONICAL_ALLY_TARGETS.some((t) => t.id === r.targetPriority)
+                                          ? r.targetPriority
+                                          : 'lowest_hp_ally'
+                                        : CANONICAL_ENEMY_TARGETS.some((t) => t.id === r.targetPriority)
+                                          ? r.targetPriority
+                                          : 'nearest',
+                                  }));
+                                }}
+                                className="w-full rounded border border-sky-500/50 bg-[#09111f] px-2 py-1 text-xs text-sky-200 focus:border-sky-400 focus:outline-none"
+                              >
+                                <option value="ally">Aliados / Time</option>
+                                <option value="enemy">Inimigos</option>
+                              </select>
+                            </div>
+                          )}
+
+                          {/* Distância X (caselas) para Seguir aliado / Manter distância X do aliado */}
+                          {actMeta?.hasActionDistance && (
+                            <div className="w-[96px]">
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-cyan-300 mb-0.5">
+                                Dist. (cas.)
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={8}
+                                value={rule.actionDistance ?? actMeta.defaultActionDistance ?? 2}
+                                onChange={(e) => {
+                                  const parsed = Math.max(1, Math.min(8, Number(e.target.value) || 1));
+                                  updateRule(rule.id, (r) => ({
+                                    ...r,
+                                    actionDistance: parsed,
+                                  }));
+                                }}
+                                className="w-full rounded border border-cyan-500/50 bg-[#09111f] px-2 py-1 text-xs font-mono text-cyan-200 focus:border-cyan-400 focus:outline-none"
+                              />
+                            </div>
+                          )}
+
                           {/* Configuração de Tag para apply_tag_* */}
                           {actMeta?.hasActionTagConfig && (
-                            <div className="md:col-span-5 flex flex-wrap items-end gap-1.5">
-                              <div className="flex-1 min-w-[100px]">
+                            <div className="flex flex-wrap items-end gap-1.5">
+                              <div className="min-w-[100px]">
                                 <label className="block text-[10px] font-bold uppercase tracking-wider text-amber-300 mb-0.5">
                                   Tag
                                 </label>
@@ -1723,19 +1885,40 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                             </div>
                           )}
 
-                          {/* ALVO (seletores canônicos inimigos ou aliados) */}
-                          {!actMeta?.noTargetNeeded && (
-                            <div
-                              className={
-                                actMeta?.needsSkillId
-                                  ? 'md:col-span-4'
-                                  : actMeta?.hasActionTagConfig
-                                    ? 'md:col-span-3'
-                                    : 'md:col-span-6'
-                              }
-                            >
+                          {/* Seletor de Aliado Específico (com opção Automático) quando a regra mira aliados */}
+                          {ruleTargetsAlly && (
+                            <div className="flex-1 min-w-[155px]">
                               <label className="block text-[10px] font-bold uppercase tracking-wider text-emerald-300 mb-0.5">
-                                Seletor de Alvo
+                                Aliado
+                              </label>
+                              <select
+                                value={rule.targetAllyDraftId ?? ''}
+                                onChange={(e) =>
+                                  updateRule(rule.id, (r) => ({
+                                    ...r,
+                                    targetAllyDraftId: e.target.value || undefined,
+                                  }))
+                                }
+                                className="w-full rounded border border-emerald-500/45 bg-[#09111f] px-2 py-1 text-xs text-emerald-100 focus:border-emerald-400 focus:outline-none"
+                              >
+                                <option value="">Automático</option>
+                                {allowSelfInAllyPicker && (
+                                  <option value="self">Si mesmo ({activeHero.label})</option>
+                                )}
+                                {otherAllies.map((ally) => (
+                                  <option key={ally.draftId} value={ally.draftId}>
+                                    {ally.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+
+                          {/* SELETOR DE ALVO (Inimigos ou Critério Automático de Aliado) */}
+                          {!hideTargetSelectors && (!ruleTargetsAlly || !rule.targetAllyDraftId) && (
+                            <div className="flex-1 min-w-[160px]">
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-emerald-300 mb-0.5">
+                                {ruleTargetsAlly ? 'Critério Automático' : 'Seletor de Alvo'}
                               </label>
                               <select
                                 value={rule.targetPriority}

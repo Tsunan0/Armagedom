@@ -60,6 +60,8 @@ export interface DoctrineOptionMeta<T extends string> {
   hasActionStateFilter?: boolean;
   hasPointCoord?: boolean;
   hasActionTagConfig?: boolean;
+  hasActionDistance?: boolean;
+  defaultActionDistance?: number;
   targetsAlly?: boolean;
   noTargetNeeded?: boolean;
   canonical?: boolean;
@@ -484,7 +486,7 @@ export function evaluateNumericComparator(
 
 export function getUnitAutoTags(unit: CombatUnit): DoctrineAutoTagId[] {
   const tags: DoctrineAutoTagId[] = [];
-  const race = String(unit.monsterRace ?? unit.race ?? '').toLowerCase();
+  const race = String(unit.monsterRace ?? '').toLowerCase();
   if (race.includes('morto') || race.includes('undead')) tags.push('auto_race_undead');
   else if (race.includes('brut') || race.includes('fera') || race.includes('beast')) tags.push('auto_race_brute');
   else if (race.includes('dem')) tags.push('auto_race_demon');
@@ -525,20 +527,42 @@ export function unitHasVisibleTag(
   return entries.some(
     (entry) =>
       entry.tagId === tagId &&
-      (entry.scope === 'team' ? true : entry.ownerUnitId === viewer.id),
+      (entry.scope === 'team'
+        ? !entry.ownerTeam || entry.ownerTeam === viewer.team
+        : entry.ownerUnitId === viewer.id),
   );
 }
 
-export const DOCTRINE_STATUS_FILTER_OPTIONS: Array<{ id: DoctrineStatusFilter; label: string }> = [
-  { id: 'any', label: 'Qualquer condição' },
-  { id: 'stunned', label: 'Atordoado' },
-  { id: 'blind', label: 'Cegueira' },
-  { id: 'bleed', label: 'Sangramento' },
-  { id: 'poison', label: 'Veneno' },
-  { id: 'frozen', label: 'Congelado' },
-  { id: 'petrified', label: 'Petrificado' },
-  { id: 'silenced', label: 'Silenciado' },
-  { id: 'asleep', label: 'Sono' },
+export const DOCTRINE_STATUS_FILTER_OPTIONS: Array<{
+  id: DoctrineStatusFilter;
+  label: string;
+  group: 'Geral' | 'Debuff' | 'Buff';
+}> = [
+  { id: 'any', label: 'Qualquer debuff', group: 'Geral' },
+  { id: 'any_buff', label: 'Qualquer buff', group: 'Geral' },
+  // Debuffs
+  { id: 'stunned', label: 'Atordoado', group: 'Debuff' },
+  { id: 'blind', label: 'Cegueira', group: 'Debuff' },
+  { id: 'bleed', label: 'Sangramento', group: 'Debuff' },
+  { id: 'poison', label: 'Veneno', group: 'Debuff' },
+  { id: 'frozen', label: 'Congelado', group: 'Debuff' },
+  { id: 'petrified', label: 'Petrificado', group: 'Debuff' },
+  { id: 'silenced', label: 'Silenciado', group: 'Debuff' },
+  { id: 'asleep', label: 'Sono', group: 'Debuff' },
+  // Buffs
+  { id: 'vigor', label: 'Buff: Vigor', group: 'Buff' },
+  { id: 'blessing', label: 'Buff: Bênção', group: 'Buff' },
+  { id: 'agi_up', label: 'Buff: Aumentar Agilidade', group: 'Buff' },
+  { id: 'magic_shield', label: 'Buff: Escudo Mágico', group: 'Buff' },
+  { id: 'concentrate', label: 'Buff: Concentração', group: 'Buff' },
+  { id: 'warcry', label: 'Buff: Grito de Guerra', group: 'Buff' },
+  { id: 'hidden', label: 'Buff: Esconderijo', group: 'Buff' },
+  { id: 'assumptio', label: 'Buff: Assumptio', group: 'Buff' },
+  { id: 'temp_imbue', label: 'Buff: Encanto Elemental', group: 'Buff' },
+  { id: 'block', label: 'Buff: Bloqueio / Barreira', group: 'Buff' },
+  { id: 'reflect', label: 'Buff: Reflexão', group: 'Buff' },
+  { id: 'dodge', label: 'Buff: Postura de Esquiva', group: 'Buff' },
+  { id: 'assisted', label: 'Buff: Assistência / Cobertura', group: 'Buff' },
 ];
 
 export const DOCTRINE_CONDITIONS: DoctrineOptionMeta<DoctrineConditionId>[] = [
@@ -577,9 +601,9 @@ export const DOCTRINE_CONDITIONS: DoctrineOptionMeta<DoctrineConditionId>[] = [
     id: 'self_has_condition',
     family: 'self',
     canonical: true,
-    label: 'Estou sob condição',
-    shortLabel: 'Sob condição',
-    description: 'Atordoado, Cegueira, Sangramento, Veneno, Congelado, Petrificado, Silenciado ou Sono.',
+    label: 'Estou sob condição ou buff',
+    shortLabel: 'Sob condição/buff',
+    description: 'Verifica debuffs (Atordoado, Veneno, etc.) ou buffs ativos (Bênção, Vigor, Aumentar Agilidade, etc.).',
     hasStatusFilter: true,
   },
   {
@@ -644,9 +668,9 @@ export const DOCTRINE_CONDITIONS: DoctrineOptionMeta<DoctrineConditionId>[] = [
     id: 'ally_has_condition',
     family: 'ally',
     canonical: true,
-    label: 'Aliado sob condição X',
-    shortLabel: 'Aliado condição',
-    description: 'Qualquer aliado vivo afetado pela condição escolhida.',
+    label: 'Aliado sob condição/buff X',
+    shortLabel: 'Aliado condição/buff',
+    description: 'Qualquer aliado vivo afetado pelo debuff ou buff escolhido.',
     hasStatusFilter: true,
   },
   {
@@ -841,7 +865,7 @@ export const DOCTRINE_CONDITIONS: DoctrineOptionMeta<DoctrineConditionId>[] = [
     defaultThreshold: 3,
   },
 
-  // Família Objetivo (2)
+  // Família Objetivo (5)
   {
     id: 'objective_active',
     family: 'objective',
@@ -849,6 +873,62 @@ export const DOCTRINE_CONDITIONS: DoctrineOptionMeta<DoctrineConditionId>[] = [
     label: 'Objetivo ativo (escolta/extração/defesa/sabotagem)',
     shortLabel: 'Objetivo ativo',
     description: 'Ativa quando a sala possui objetivo operacional ativo.',
+  },
+  {
+    id: 'mode_npc',
+    family: 'objective',
+    canonical: true,
+    label: 'NPC ativo (Resgate ou Escolta)',
+    shortLabel: 'NPC (Resgate/Escolta)',
+    description: 'Ativa em salas de Resgate ou Escolta enquanto houver NPC aliado para libertar ou escoltar.',
+  },
+  {
+    id: 'mode_package',
+    family: 'objective',
+    canonical: true,
+    label: 'PACOTE ativo (Carga ou Caixa de Proteção)',
+    shortLabel: 'PACOTE (Carga/Caixa)',
+    description: 'Ativa em salas de Extração (cargas a coletar/entregar) ou Defesa (caixas de proteção intactas).',
+  },
+  {
+    id: 'package_on_ground',
+    family: 'objective',
+    canonical: true,
+    label: 'Há PACOTE no chão (para buscar)',
+    shortLabel: 'Pacote no chão',
+    description: 'Verdadeiro enquanto houver pacote/carga ainda não coletado no chão da sala.',
+  },
+  {
+    id: 'self_carrying_package',
+    family: 'objective',
+    canonical: true,
+    label: 'Estou carregando PACOTE',
+    shortLabel: 'Carregando pacote',
+    description: 'Verdadeiro quando este personagem está carregando um pacote/carga de extração.',
+  },
+  {
+    id: 'ally_carrying_package',
+    family: 'objective',
+    canonical: true,
+    label: 'Aliado carregando PACOTE',
+    shortLabel: 'Aliado c/ pacote',
+    description: 'Verdadeiro quando algum outro aliado vivo está carregando um pacote/carga.',
+  },
+  {
+    id: 'defense_crate_active',
+    family: 'objective',
+    canonical: true,
+    label: 'Há Caixa de Proteção ativa',
+    shortLabel: 'Caixa de proteção',
+    description: 'Verdadeiro em contratos de Defesa enquanto houver ao menos uma caixa intacta.',
+  },
+  {
+    id: 'mode_target',
+    family: 'objective',
+    canonical: true,
+    label: 'Alvo ativo (Pupas, Ovos ou Sabotagem)',
+    shortLabel: 'Alvo (Pupas/Ovos)',
+    description: 'Ativa quando há Pupas, Ovos de Besouro ou alvos de sabotagem ativos na sala.',
   },
   {
     id: 'protected_hp_below',
@@ -1339,6 +1419,7 @@ export const DOCTRINE_CONDITIONS: DoctrineOptionMeta<DoctrineConditionId>[] = [
 export const DOCTRINE_ACTION_FAMILY_LABELS: Record<DoctrineActionFamily, string> = {
   combat: 'Combate',
   movement: 'Movimento',
+  objective: 'Objetivos & Pacotes',
   tag: 'Tags (Grátis)',
 };
 
@@ -1462,8 +1543,21 @@ export const DOCTRINE_ACTIONS: DoctrineOptionMeta<DoctrineActionId>[] = [
     canonical: true,
     label: 'Seguir aliado ou NPC',
     shortLabel: 'Seguir aliado',
-    description: 'Mantém adjacência ao aliado ou NPC sem mergulhar em corpo a corpo.',
+    description: 'Acompanha o aliado (ou NPC) escolhido mantendo distância máxima de X caselas.',
     targetsAlly: true,
+    hasActionDistance: true,
+    defaultActionDistance: 2,
+  },
+  {
+    id: 'keep_distance_from_ally',
+    family: 'movement',
+    canonical: true,
+    label: 'Manter distância X do aliado',
+    shortLabel: 'Manter distância',
+    description: 'Ajusta a posição para permanecer a X caselas do aliado escolhido (aproxima se longe, recua se perto).',
+    targetsAlly: true,
+    hasActionDistance: true,
+    defaultActionDistance: 3,
   },
   {
     id: 'pursue_objective',
@@ -1534,6 +1628,35 @@ export const DOCTRINE_ACTIONS: DoctrineOptionMeta<DoctrineActionId>[] = [
     label: 'Esperar (0,5 s)',
     shortLabel: 'Esperar',
     description: 'Fica imóvel mantendo a postura por 0,5 s.',
+    noTargetNeeded: true,
+  },
+
+  // Objetivos & Pacotes (3)
+  {
+    id: 'fetch_package',
+    family: 'objective',
+    canonical: true,
+    label: 'Buscar pacote (coletar carga)',
+    shortLabel: 'Buscar pacote',
+    description: 'Desloca-se até o pacote/carga no chão mais próximo para coletá-lo.',
+    noTargetNeeded: true,
+  },
+  {
+    id: 'deliver_package',
+    family: 'objective',
+    canonical: true,
+    label: 'Levar pacote até a base (Zona Segura)',
+    shortLabel: 'Levar pacote p/ base',
+    description: 'Se estiver carregando um pacote, desloca-se diretamente até a Zona Segura/base para entregá-lo.',
+    noTargetNeeded: true,
+  },
+  {
+    id: 'protect_package',
+    family: 'objective',
+    canonical: true,
+    label: 'Proteger pacote (caixa ou portador)',
+    shortLabel: 'Proteger pacote',
+    description: 'Protege o aliado que carrega pacote ou a Caixa de Proteção intacta, interceptando inimigos próximos.',
     noTargetNeeded: true,
   },
 
@@ -1666,9 +1789,9 @@ export const DOCTRINE_TARGETS: DoctrineOptionMeta<DoctrineTargetPriority>[] = [
   {
     id: 'object_carrier',
     canonical: true,
-    label: 'Portador do objeto',
-    shortLabel: 'Portador obj.',
-    description: 'Quem carrega ou guarda alvo de sabotagem/extração.',
+    label: 'Portador / Alvo de objetivo (Pupas, Ovos, Sabotagem)',
+    shortLabel: 'Alvo objetivo',
+    description: 'Prioriza Pupas, Ovos de Besouro, alvos de sabotagem, fugitivos ou portadores de carga.',
   },
   {
     id: 'marked_target',
@@ -1705,9 +1828,9 @@ export const DOCTRINE_TARGETS: DoctrineOptionMeta<DoctrineTargetPriority>[] = [
     id: 'escort_target',
     canonical: true,
     targetsAlly: true,
-    label: 'Aliado declarado / NPC',
-    shortLabel: 'Aliado/NPC',
-    description: 'O aliado escolhido na Doutrina ou NPC escoltado.',
+    label: 'Aliado declarado / NPC / Portador de Pacote',
+    shortLabel: 'Aliado/NPC/Portador',
+    description: 'O aliado escolhido na Doutrina, NPC escoltado ou aliado carregando pacote.',
   },
   {
     id: 'self',
@@ -2295,6 +2418,9 @@ function ruleSignature(r: DoctrineRule): string {
     r.secondaryCondition ? `AND(${clauseSignature(r.secondaryCondition)})` : '',
     r.action,
     r.targetPriority,
+    r.targetAllyDraftId ?? '',
+    r.targetSide ?? '',
+    r.actionDistance ?? '',
     r.actionTagId ?? '',
     r.actionTagScope ?? '',
     r.actionTagExclusive ? 'X' : '',
@@ -2470,6 +2596,7 @@ export function formatDoctrineConditionLabel(
 export function formatDoctrineRuleSummary(
   rule: DoctrineRule,
   skillNameLookup?: (skillId: string) => string | undefined,
+  allyNameLookup?: (draftId: string) => string | undefined,
 ): string {
   const act = DOCTRINE_ACTION_MAP[rule.action];
   const tgt = DOCTRINE_TARGET_MAP[rule.targetPriority];
@@ -2483,6 +2610,11 @@ export function formatDoctrineRuleSummary(
     actText = skillNameLookup?.(rule.skillId) ?? rule.skillId;
   } else if (rule.action === 'use_specific_skill') {
     actText = 'Melhor habilidade';
+  } else if (rule.action === 'keep_distance_from_ally') {
+    actText = `Manter dist. ${rule.actionDistance ?? 3} cas.`;
+  } else if (rule.action === 'escort_ally') {
+    const d = rule.actionDistance ?? 2;
+    actText = `Seguir (≤ ${d} cas.)`;
   } else if (
     rule.action === 'apply_tag_enemy' ||
     rule.action === 'apply_tag_ally' ||
@@ -2494,7 +2626,25 @@ export function formatDoctrineRuleSummary(
     actText = `${actText} [${tagLbl} · ${scopeLbl}${exclLbl}]`;
   }
 
-  const tgtText = act?.noTargetNeeded ? '' : ` em ${tgt?.shortLabel ?? rule.targetPriority}`;
+  let tgtText = '';
+  if (!act?.noTargetNeeded) {
+    const resolvedAlly = rule.targetAllyDraftId
+      ? rule.targetAllyDraftId === 'self'
+        ? 'Si mesmo'
+        : (allyNameLookup?.(rule.targetAllyDraftId) ?? 'Aliado escolhido')
+      : null;
+    const baseTgtLabel = resolvedAlly ?? tgt?.shortLabel ?? rule.targetPriority;
+    const sideSuffix =
+      rule.action === 'use_specific_skill' && rule.targetSide
+        ? rule.targetSide === 'enemy'
+          ? ' (Inimigo)'
+          : resolvedAlly
+            ? ''
+            : ' (Aliado)'
+        : '';
+    const prep = rule.action === 'keep_distance_from_ally' ? ' de ' : ' em ';
+    tgtText = `${prep}${baseTgtLabel}${sideSuffix}`;
+  }
   return `SE ${condText}, ENTÃO ${actText}${tgtText}`;
 }
 

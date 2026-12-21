@@ -3982,7 +3982,7 @@ export function getSkillPreview(
 
   // 1. Tile Barrier (Escudo Sagrado / Angelus)
   if (skill.targetType === 'tile_barrier') {
-    if (!isCoordWithinAttackRange(attacker, tx, tz, effectiveRange)) {
+    if (!options?.ignoreRangeCheck && !isCoordWithinAttackRange(attacker, tx, tz, effectiveRange)) {
       return invalid(`Fora do alcance (${dist}/${effectiveRange})`);
     }
     const tile = state.grid[tz]?.[tx];
@@ -4251,7 +4251,7 @@ export function getSkillPreview(
     };
   }
 
-  if (!isCoordWithinAttackRange(attacker, tx, tz, effectiveRange)) {
+  if (!options?.ignoreRangeCheck && !isCoordWithinAttackRange(attacker, tx, tz, effectiveRange)) {
     return invalid(`Fora do alcance (${dist}/${effectiveRange} caselas)`);
   }
 
@@ -4606,7 +4606,7 @@ export function getSkillPreview(
       tx,
       tz,
     );
-    if (!los.hasLoS) return invalid('Linha de Visão bloqueada');
+    if (!options?.ignoreRangeCheck && !los.hasLoS) return invalid('Linha de Visão bloqueada');
 
     const aoeTiles =
       skill.targetType === 'area_3x3'
@@ -4775,7 +4775,7 @@ export function getSkillPreview(
       if (skill.blessingUndeadDcPenalty) {
         if (!isUndeadOrShadow) return invalid('Bênção ofensiva funciona apenas em Mortos-Vivos/Sombrios');
         const los = evaluateLineOfSightAndCover(state.grid, state.mapSize, state.units, attacker.x, attacker.z, tx, tz);
-        if (!los.hasLoS) return invalid('Sem Linha de Visão');
+        if (!options?.ignoreRangeCheck && !los.hasLoS) return invalid('Sem Linha de Visão');
         return {
           valid: true,
           targetUnit,
@@ -4802,7 +4802,7 @@ export function getSkillPreview(
         return invalid('Limite: apenas 1 ataque básico ou habilidade de dano por turno');
       }
       const los = evaluateLineOfSightAndCover(state.grid, state.mapSize, state.units, attacker.x, attacker.z, tx, tz);
-      if (!los.hasLoS) return invalid('Sem Linha de Visão');
+      if (!options?.ignoreRangeCheck && !los.hasLoS) return invalid('Sem Linha de Visão');
       const calc = computeAttackVsUnitNumbers(
         state,
         attacker,
@@ -4841,8 +4841,10 @@ export function getSkillPreview(
     }
 
     if (targetUnit.id !== attacker.id) {
+      if (isUnitUntargetable(targetUnit)) return invalid('Alvo inalvejável');
+      if (targetUnit.status.hiddenTurns > 0) return invalid('Alvo invisível');
       const los = evaluateLineOfSightAndCover(state.grid, state.mapSize, state.units, attacker.x, attacker.z, tx, tz);
-      if (!los.hasLoS) return invalid('Sem Linha de Visão');
+      if (!options?.ignoreRangeCheck && !los.hasLoS) return invalid('Sem Linha de Visão');
     }
 
     if (skill.isAssistManeuver) {
@@ -5099,7 +5101,7 @@ export function getSkillPreview(
       (!skill.damageKind && skill.appliesStatus === 'slowed'))
   ) {
     const los = evaluateLineOfSightAndCover(state.grid, state.mapSize, state.units, attacker.x, attacker.z, tx, tz);
-    if (!los.hasLoS) return invalid('Sem Linha de Visão');
+    if (!options?.ignoreRangeCheck && !los.hasLoS) return invalid('Sem Linha de Visão');
     const txt = skill.provokeRdPenalty
       ? `Provocar (-${skill.provokeRdPenalty} RD Fís · ${skill.statusTurns ?? 2}t)`
       : skill.fleeDebuffAmount
@@ -5233,7 +5235,7 @@ export function getSkillPreview(
     tz,
     Boolean(skill.parabolicIgnoreObstacles),
   );
-  if (!los.hasLoS) {
+  if (!options?.ignoreRangeCheck && !los.hasLoS) {
     return invalid('Cobertura Total: Linha de Visão bloqueada');
   }
 

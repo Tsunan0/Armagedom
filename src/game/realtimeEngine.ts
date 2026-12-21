@@ -609,14 +609,35 @@ function findRetreatStepAwayFrom(
   return best;
 }
 
+function isUnitBusyActing(unit: CombatUnit): boolean {
+  const rt = unit.rt;
+  if (!rt) return false;
+  return Boolean(
+    rt.casting ||
+    rt.consuming ||
+    rt.globalActionLockSec > 0.01 ||
+    (rt.waitLockSec ?? 0) > 0.01 ||
+    (rt.rescueChannelSec ?? 0) > 0.01,
+  );
+}
+
 function startUnitFluidStep(
   unit: CombatUnit,
   nx: number,
   nz: number,
   reservedSet: Set<string>,
-): void {
+): boolean {
   const rt = unit.rt;
-  if (!rt) return;
+  if (!rt || !unit.alive) return false;
+  // Andar só é possível quando a unidade está livre (não conjurando, agindo, consumindo ou já em movimento)
+  if (
+    rt.isMoving ||
+    isUnitBusyActing(unit) ||
+    isUnitImmobile(unit) ||
+    isUnitIncapacitated(unit)
+  ) {
+    return false;
+  }
   const speedTilesPerSec = computeUnitTilesPerSec(unit);
   rt.isMoving = true;
   rt.moveFromX = unit.x;
@@ -635,6 +656,7 @@ function startUnitFluidStep(
       reservedSet.add(`${nx + dx},${nz + dz}`);
     }
   }
+  return true;
 }
 
 function isEnemyEngagedForHeroes(enemy: CombatUnit, state: GameState): boolean {
@@ -686,6 +708,52 @@ function unitHasConditionFilter(unit: CombatUnit, filter?: DoctrineStatusFilter)
       return (s.silencedTurns ?? 0) > 0;
     case 'asleep':
       return (s.asleepTurns ?? 0) > 0;
+    case 'vigor':
+      return s.vigorTurns > 0;
+    case 'blessing':
+      return s.blessingTurns > 0;
+    case 'agi_up':
+      return s.agiUpTurns > 0;
+    case 'magic_shield':
+      return s.magicShieldTurns > 0;
+    case 'concentrate':
+      return s.concentrateTurns > 0;
+    case 'warcry':
+      return s.warcryTurns > 0;
+    case 'hidden':
+      return s.hiddenTurns > 0;
+    case 'assumptio':
+      return (s.assumptioTurns ?? 0) > 0;
+    case 'temp_imbue':
+      return s.tempImbueTurns > 0;
+    case 'block':
+      return (s.blockRdTurns ?? 0) > 0 || (s.wardBarrierTurns ?? 0) > 0;
+    case 'reflect':
+      return (s.meleeReflectTurns ?? 0) > 0;
+    case 'dodge':
+      return s.dodgingTurns > 0;
+    case 'assisted':
+      return s.assistedFleeTurns > 0 || s.assistedDcBonus > 0;
+    case 'any_buff':
+      return (
+        s.vigorTurns > 0 ||
+        s.blessingTurns > 0 ||
+        s.agiUpTurns > 0 ||
+        s.magicShieldTurns > 0 ||
+        s.concentrateTurns > 0 ||
+        s.warcryTurns > 0 ||
+        s.hiddenTurns > 0 ||
+        (s.assumptioTurns ?? 0) > 0 ||
+        s.tempImbueTurns > 0 ||
+        (s.blockRdTurns ?? 0) > 0 ||
+        (s.wardBarrierTurns ?? 0) > 0 ||
+        (s.meleeReflectTurns ?? 0) > 0 ||
+        s.dodgingTurns > 0 ||
+        s.assistedFleeTurns > 0 ||
+        s.assistedDcBonus > 0 ||
+        s.coinFlipTurns > 0 ||
+        s.unyieldingTurns > 0
+      );
     case 'any':
     default:
       return (
@@ -815,13 +883,21 @@ function pickEnemyByPriority(
         return da - db;
       }
       case 'object_carrier': {
+        const isObjTarget = (u: CombatUnit) =>
+          Boolean(
+            u.isSabotageTarget ||
+              u.monsterSubclass === 'pupa' ||
+              u.monsterSubclass === 'ovo_besouro_ladrao',
+          );
         const scoreA =
           (a.rt?.isHuntTarget ? 120 : 0) +
-          (a.isSabotageTarget ? 100 : 0) +
+          (a.isSabotageTarget ? 110 : 0) +
+          (isObjTarget(a) ? 90 : 0) +
           (a.cargoCarriedCount ?? 0) * 50;
         const scoreB =
           (b.rt?.isHuntTarget ? 120 : 0) +
-          (b.isSabotageTarget ? 100 : 0) +
+          (b.isSabotageTarget ? 110 : 0) +
+          (isObjTarget(b) ? 90 : 0) +
           (b.cargoCarriedCount ?? 0) * 50;
         if (scoreA !== scoreB) return scoreB - scoreA;
         return da - db;
@@ -900,9 +976,17 @@ function pickAllyByPriority(
   priority: DoctrineTargetPriority,
   targetAllyDraftId?: string | null,
   conditionFilter?: DoctrineStatusFilter,
+  explicitRuleAllyId?: string | null,
 ): CombatUnit {
-  if (priority === 'self') return actor;
   const living = allies.filter((a) => a.alive && !a.npcEscaped);
+  if (explicitRuleAllyId === 'self') return actor;
+  if (explicitRuleAllyId) {
+    const explicitMatch = living.find(
+      (a) => a.draftId === explicitRuleAllyId || a.id === explicitRuleAllyId,
+    );
+    if (explicitMatch) return explicitMatch;
+  }
+  if (priority === 'self') return actor;
   if (living.length === 0) return actor;
 
   if (priority === 'ally_under_condition') {
@@ -917,6 +1001,8 @@ function pickAllyByPriority(
     if (designated) return designated;
     const escortNpc = living.find((a) => a.isEscortNpc && a.npcRescued !== false);
     if (escortNpc) return escortNpc;
+    const packageCarrier = living.find((a) => (a.cargoCarriedCount ?? 0) > 0);
+    if (packageCarrier) return packageCarrier;
     const fragile = [...living]
       .filter((a) => a.id !== actor.id)
       .sort((a, b) => a.maxHp - b.maxHp)[0];
@@ -1006,20 +1092,29 @@ function tryExecuteRealtimeSkill(
   if (!actor || !actor.rt) {
     return { executed: false, state, visuals: [], sounds: [] };
   }
-  if (!skipCastCheck && (actor.rt.casting || actor.rt.consuming)) {
+  // Não permite agir nem iniciar conjuração enquanto estiver se movendo, conjurando ou consumindo
+  if (!skipCastCheck && (actor.rt.isMoving || actor.rt.casting || actor.rt.consuming)) {
     return { executed: false, state, visuals: [], sounds: [] };
   }
-  if (actor.rt.globalActionLockSec > 0.01) {
+  if (!skipCastCheck && actor.rt.globalActionLockSec > 0.01) {
     return { executed: false, state, visuals: [], sounds: [] };
   }
-  if (skill.isBasicAttack && actor.rt.attackCooldownSec > 0.01) {
+  if (!skipCastCheck && skill.isBasicAttack && actor.rt.attackCooldownSec > 0.01) {
     return { executed: false, state, visuals: [], sounds: [] };
   }
-  if (!skill.isBasicAttack && !isSkillOffRealtimeCooldown(actor, skill)) {
+  if (!skipCastCheck && !skill.isBasicAttack && !isSkillOffRealtimeCooldown(actor, skill)) {
     return { executed: false, state, visuals: [], sounds: [] };
   }
-  const damaging = isDamagingSkill(skill);
-  if (damaging && actor.rt.damagingSkillLockSec > 0.01) {
+  const targetAtCoord = state.units.find(
+    (u) => u.alive && getUnitOccupiedTiles(u).some((c) => c.x === tx && c.z === tz),
+  );
+  const isFriendlySupportTarget = Boolean(
+    targetAtCoord &&
+      targetAtCoord.team === actor.team &&
+      (skill.healBase || skill.blessingStatBonus || skill.cleanseNegativeCount || skill.agiUpBonus),
+  );
+  const damaging = !isFriendlySupportTarget && isDamagingSkill(skill);
+  if (!skipCastCheck && damaging && actor.rt.damagingSkillLockSec > 0.01) {
     return { executed: false, state, visuals: [], sounds: [] };
   }
   if (!canUnitPaySkillCost(actor, skill, options)) {
@@ -1050,6 +1145,16 @@ function tryExecuteRealtimeSkill(
   ) {
     const castSec = computeCanonicalCastTimeSec(skill.paCost, actor.attributes.DEX);
     if (castSec > 0.05) {
+      const isUnitTargetedSkill =
+        skill.targetType === 'ally' ||
+        skill.targetType === 'self_or_ally' ||
+        skill.targetType === 'enemy_or_ally' ||
+        skill.targetType === 'enemy' ||
+        skill.targetType === 'enemy_or_barrel' ||
+        skill.targetType === 'cleave_2';
+      const lockedTargetUnitId = isUnitTargetedSkill
+        ? (preview.targetUnit?.id ?? targetAtCoord?.id ?? null)
+        : null;
       const nextUnits = state.units.map((u) => {
         if (u.id !== actorId || !u.rt) return u;
         return {
@@ -1057,11 +1162,21 @@ function tryExecuteRealtimeSkill(
           facing: tx !== u.x || tz !== u.z ? Math.atan2(tx - u.x, tz - u.z) : u.facing,
           rt: {
             ...u.rt,
+            isMoving: false,
+            reservedTile: null,
+            moveFromX: u.x,
+            moveFromZ: u.z,
+            moveToX: u.x,
+            moveToZ: u.z,
+            moveProgress: 0,
+            worldX: u.x,
+            worldZ: u.z,
             casting: {
               skillId: skill.id,
               skillName: skill.name,
               targetX: tx,
               targetZ: tz,
+              targetUnitId: lockedTargetUnitId,
               chosenElement: execOpts.chosenElement,
               remainingSec: castSec,
               totalSec: castSec,
@@ -1140,6 +1255,17 @@ function tryExecuteRealtimeSkill(
     }
 
     if (u.id === actorId) {
+      // Garantir que agir interrompe/bloqueia movimento simultâneo
+      rt.isMoving = false;
+      rt.reservedTile = null;
+      rt.moveFromX = u.x;
+      rt.moveFromZ = u.z;
+      rt.moveToX = u.x;
+      rt.moveToZ = u.z;
+      rt.moveProgress = 0;
+      rt.worldX = u.x;
+      rt.worldZ = u.z;
+
       const interval = computeUnitAttackIntervalSec(u);
       rt.attackIntervalSec = interval;
       const effCdRounds = getEffectiveSkillCooldown(u, skill);
@@ -1148,14 +1274,14 @@ function tryExecuteRealtimeSkill(
       }
       if (skill.isBasicAttack) {
         rt.attackCooldownSec = interval;
-        rt.globalActionLockSec = Math.min(0.18, interval * 0.5);
+        rt.globalActionLockSec = Math.min(0.28, interval * 0.48);
       } else if (damaging) {
         // Damaging skills cannot overlap with basic attack in the same beat
         rt.damagingSkillLockSec = Math.max(1.1, interval * 0.85);
         rt.attackCooldownSec = Math.max(rt.attackCooldownSec, Math.min(interval, 0.95));
-        rt.globalActionLockSec = 0.32;
+        rt.globalActionLockSec = 0.34;
       } else {
-        rt.globalActionLockSec = 0.28;
+        rt.globalActionLockSec = 0.3;
       }
       if (damaging) {
         rt.lastAttackAtSec = elapsedNow;
@@ -1374,12 +1500,14 @@ function getUnitCompareMetricValue(
 function estimateMinActiveBuffDurationSec(unit: CombatUnit): number {
   const s = unit.status;
   const activeTurns = [
+    s.vigorTurns,
+    s.blessingTurns,
     s.agiUpTurns,
-    s.guardTurns,
-    s.focusTurns,
-    s.blessTurns,
-    s.tauntTurns,
-    s.evasionTurns,
+    s.magicShieldTurns,
+    s.concentrateTurns,
+    s.warcryTurns,
+    s.hiddenTurns,
+    s.assumptioTurns ?? 0,
     s.tempImbueTurns ?? 0,
   ].filter((t) => t > 0);
   if (activeTurns.length === 0) return 0;
@@ -1816,15 +1944,96 @@ function evaluateSingleDoctrineClause(
         }
         return { matched: false, failReason: 'sem objetivo especial ativo' };
       }
+      case 'mode_npc': {
+        const activeNpcs = state.units.filter((u) => u.alive && u.isEscortNpc && !u.npcEscaped);
+        return {
+          matched: activeNpcs.length > 0,
+          failReason: 'sem NPC de resgate ou escolta ativo',
+        };
+      }
+      case 'mode_package': {
+        const cr = state.contractRuntime;
+        const hasOpenCargo = (cr?.cargoNodes ?? []).some((n) => !n.collected && !n.destroyed);
+        const hasCarriedCargo = state.units.some(
+          (u) => u.alive && u.team === actor.team && (u.cargoCarriedCount ?? 0) > 0,
+        );
+        const hasIntactCrates = (cr?.defenseCrates ?? []).some((c) => !c.destroyed);
+        return {
+          matched: hasOpenCargo || hasCarriedCargo || hasIntactCrates,
+          failReason: 'sem pacote (carga ou caixa de proteção) ativo',
+        };
+      }
+      case 'package_on_ground': {
+        const openCargo = (state.contractRuntime?.cargoNodes ?? []).filter(
+          (n) => !n.collected && !n.destroyed,
+        );
+        return {
+          matched: openCargo.length > 0,
+          failReason: 'nenhum pacote disponível no chão',
+        };
+      }
+      case 'self_carrying_package': {
+        const count = actor.cargoCarriedCount ?? 0;
+        return {
+          matched: count > 0,
+          failReason: 'não estou carregando pacote',
+        };
+      }
+      case 'ally_carrying_package': {
+        const carriers = allies.filter(
+          (a) => a.alive && a.id !== actor.id && !a.npcEscaped && (a.cargoCarriedCount ?? 0) > 0,
+        );
+        return {
+          matched: carriers.length > 0,
+          failReason: 'nenhum aliado carregando pacote',
+        };
+      }
+      case 'defense_crate_active': {
+        const crates = (state.contractRuntime?.defenseCrates ?? []).filter((c) => !c.destroyed);
+        return {
+          matched: crates.length > 0,
+          failReason: 'nenhuma caixa de proteção intacta na sala',
+        };
+      }
+      case 'mode_target': {
+        const cr = state.contractRuntime;
+        const hasTargetUnit = state.units.some(
+          (u) =>
+            u.alive &&
+            u.team !== actor.team &&
+            !isUnitUntargetable(u) &&
+            (Boolean(u.isSabotageTarget) ||
+              u.monsterSubclass === 'pupa' ||
+              u.monsterSubclass === 'ovo_besouro_ladrao'),
+        );
+        const hasSabotageTile = (cr?.sabotageTargets ?? []).some((t) => !t.destroyed);
+        return {
+          matched: hasTargetUnit || hasSabotageTile,
+          failReason: 'sem alvo (pupas, ovos ou sabotagem) ativo',
+        };
+      }
       case 'protected_hp_below': {
         const thr = clause.threshold ?? 60;
         const npc = state.units.find((u) => u.alive && u.isEscortNpc && !u.npcEscaped);
-        if (!npc) return { matched: false, failReason: 'sem NPC protegido na sala' };
-        const pct = (npc.hp / Math.max(1, npc.maxHp)) * 100;
-        const ok = clause.comparator
-          ? evalNumericWithClause(pct, clause, thr, 'lt')
-          : evalHysteresisBelowPct(rt, `${clause.id}_${clauseTagSuffix}_prot_hp`, pct, thr);
-        return { matched: ok, failReason: `protegido em ${Math.round(pct)}% PV` };
+        if (npc) {
+          const pct = (npc.hp / Math.max(1, npc.maxHp)) * 100;
+          const ok = clause.comparator
+            ? evalNumericWithClause(pct, clause, thr, 'lt')
+            : evalHysteresisBelowPct(rt, `${clause.id}_${clauseTagSuffix}_prot_hp`, pct, thr);
+          return { matched: ok, failReason: `NPC protegido em ${Math.round(pct)}% PV` };
+        }
+        const crates = (state.contractRuntime?.defenseCrates ?? []).filter((c) => !c.destroyed);
+        if (crates.length > 0) {
+          const minPct = crates.reduce(
+            (mn, c) => Math.min(mn, (c.hp / Math.max(1, c.maxHp)) * 100),
+            100,
+          );
+          const ok = clause.comparator
+            ? evalNumericWithClause(minPct, clause, thr, 'lt')
+            : evalHysteresisBelowPct(rt, `${clause.id}_${clauseTagSuffix}_prot_hp`, minPct, thr);
+          return { matched: ok, failReason: `caixa protegida em ${Math.round(minPct)}% PV` };
+        }
+        return { matched: false, failReason: 'sem NPC ou caixa protegida na sala' };
       }
 
       // --- Família Econômico ---
@@ -2091,7 +2300,7 @@ function evaluateSingleDoctrineClause(
         const allCandidates = [...preferredEnemies, ...allies];
         const res = evalQuantified(
           allCandidates,
-          (u) => unitHasVisibleTag(u, tagId, actor.id, actor.team),
+          (u) => unitHasVisibleTag(u, actor, tagId),
           clause,
           1,
         );
@@ -2102,7 +2311,7 @@ function evaluateSingleDoctrineClause(
         const tagId = clause.tagId ?? 'focus';
         const allCandidates = [...preferredEnemies, ...allies];
         const count = allCandidates.filter((u) =>
-          unitHasVisibleTag(u, tagId, actor.id, actor.team),
+          unitHasVisibleTag(u, actor, tagId),
         ).length;
         const ok = evalNumericWithClause(count, clause, 1, 'gte');
         const label = DOCTRINE_TAG_LABELS[tagId] ?? tagId;
@@ -2141,7 +2350,7 @@ function evaluateSingleDoctrineClause(
 }
 
 function evaluateDoctrineTrigger(
-  trigger: DoctrineConditionClause & { id: string },
+  trigger: DoctrineConditionClause & { id: string; secondaryCondition?: DoctrineConditionClause },
   actor: CombatUnit,
   stance: DoctrineStance,
   state: GameState,
@@ -2264,10 +2473,8 @@ function runHeroObjectiveAction(
     }
   }
 
-  if (!cr) return { acted: false, state, visuals: [], sounds: [] };
-
   // Extraction: deliver carried cargo or move toward nearest uncollected cargo
-  if (cr.kind === 'extraction') {
+  if (cr?.kind === 'extraction') {
     if ((hero.cargoCarriedCount ?? 0) > 0 && cr.safeZoneTiles.length > 0) {
       if (!isUnitImmobile(hero)) {
         const step = findNextFluidStepToward(state.grid, state.units, hero, cr.safeZoneTiles, reservedSet);
@@ -2297,7 +2504,7 @@ function runHeroObjectiveAction(
   }
 
   // Rescue: move toward captive and hold adjacent for 0.5 s liberation (Seção 5.4)
-  if (cr.kind === 'rescue') {
+  if (cr?.kind === 'rescue') {
     const captive = state.units.find((u) => u.alive && u.isEscortNpc && !u.npcRescued);
     if (captive) {
       if (canLiberateAdjacentRescueCaptive(state, hero.id)) {
@@ -2325,16 +2532,96 @@ function runHeroObjectiveAction(
     }
   }
 
-  // Sabotage: once all 3 targets are destroyed, retreat to the safe edge (Seção 5.4)
-  if (cr.kind === 'sabotage') {
+  // Escort or post-rescue NPC: escort/follow and intercept nearby threats
+  if (cr && (cr.kind === 'escort' || cr.kind === 'rescue')) {
+    const escortNpc = state.units.find(
+      (u) => u.alive && u.isEscortNpc && !u.npcEscaped && u.npcRescued !== false,
+    );
+    if (escortNpc) {
+      const threats = state.units
+        .filter((u) => u.alive && u.team !== hero.team && !isUnitUntargetable(u) && u.status.hiddenTurns === 0)
+        .sort((a, b) => unitGridDistance(escortNpc, a) - unitGridDistance(escortNpc, b));
+      const nearestThreat = threats[0];
+      const basicSkill = getUnitBasicAttackSkill(hero);
+      if (nearestThreat && basicSkill && isTargetWithinAttackRange(hero, nearestThreat, getEffectiveSkillRange(hero, basicSkill))) {
+        const closest = getClosestFootprintTile(nearestThreat, hero);
+        const res = tryExecuteRealtimeSkill(state, hero.id, basicSkill, closest.x, closest.z, options);
+        if (res.executed) {
+          if (hero.rt) hero.rt.lastActionLabel = `Escoltar: atacando ${nearestThreat.name}`;
+          return { acted: true, state: res.state, visuals: res.visuals, sounds: res.sounds };
+        }
+      }
+      if (unitGridDistance(hero, escortNpc) > 2 && !isUnitImmobile(hero)) {
+        const step = findNextFluidStepToward(
+          state.grid,
+          state.units,
+          hero,
+          [{ x: escortNpc.x, z: escortNpc.z }],
+          reservedSet,
+        );
+        if (step && startUnitFluidStep(hero, step.x, step.z, reservedSet)) {
+          if (hero.rt) hero.rt.lastActionLabel = `Escoltando ${escortNpc.name}`;
+          return { acted: true, state, visuals: [], sounds: [] };
+        }
+      }
+    }
+  }
+
+  // Defense: protect intact crates & intercept enemies approaching them
+  if (cr?.kind === 'defense' && cr.defenseCrates && cr.defenseCrates.length > 0) {
+    const intactCrates = cr.defenseCrates.filter((c) => !c.destroyed);
+    if (intactCrates.length > 0) {
+      const priorityCrate = [...intactCrates].sort(
+        (a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp),
+      )[0];
+      const threats = state.units
+        .filter((u) => u.alive && u.team !== hero.team && !isUnitUntargetable(u) && u.status.hiddenTurns === 0)
+        .sort((a, b) => gridDistance(priorityCrate, a) - gridDistance(priorityCrate, b));
+      const nearestThreat = threats[0];
+      const basicSkill = getUnitBasicAttackSkill(hero);
+      if (nearestThreat && basicSkill) {
+        const effR = getEffectiveSkillRange(hero, basicSkill);
+        if (isTargetWithinAttackRange(hero, nearestThreat, effR)) {
+          const closest = getClosestFootprintTile(nearestThreat, hero);
+          const res = tryExecuteRealtimeSkill(state, hero.id, basicSkill, closest.x, closest.z, options);
+          if (res.executed) {
+            if (hero.rt) hero.rt.lastActionLabel = `Defendendo Caixa vs ${nearestThreat.name}`;
+            return { acted: true, state: res.state, visuals: res.visuals, sounds: res.sounds };
+          }
+        } else if (gridDistance(priorityCrate, nearestThreat) <= 5 && !isUnitImmobile(hero)) {
+          const goal = getClosestFootprintTile(nearestThreat, hero);
+          const step = findNextFluidStepToward(state.grid, state.units, hero, [goal], reservedSet);
+          if (step && startUnitFluidStep(hero, step.x, step.z, reservedSet)) {
+            if (hero.rt) hero.rt.lastActionLabel = `Interceptando p/ Caixa`;
+            return { acted: true, state, visuals: [], sounds: [] };
+          }
+        }
+      }
+      if (gridDistance(hero, priorityCrate) > 2 && !isUnitImmobile(hero)) {
+        const step = findNextFluidStepToward(
+          state.grid,
+          state.units,
+          hero,
+          [{ x: priorityCrate.x, z: priorityCrate.z }],
+          reservedSet,
+        );
+        if (step && startUnitFluidStep(hero, step.x, step.z, reservedSet)) {
+          if (hero.rt) hero.rt.lastActionLabel = 'Protegendo Caixa';
+          return { acted: true, state, visuals: [], sounds: [] };
+        }
+      }
+    }
+  }
+
+  // Sabotage: once all targets are destroyed, retreat to the safe edge (Seção 5.4)
+  if (cr?.kind === 'sabotage') {
     const aliveUnitTargets = state.units.filter((u) => u.alive && u.isSabotageTarget);
     const tileTargets = (cr.sabotageTargets ?? []).filter((t) => !t.destroyed);
     if (aliveUnitTargets.length === 0 && tileTargets.length === 0 && cr.safeZoneTiles.length > 0) {
       const insideSafe = cr.safeZoneTiles.some((t) => t.x === hero.x && t.z === hero.z);
       if (!insideSafe && !isUnitImmobile(hero)) {
         const step = findNextFluidStepToward(state.grid, state.units, hero, cr.safeZoneTiles, reservedSet);
-        if (step) {
-          startUnitFluidStep(hero, step.x, step.z, reservedSet);
+        if (step && startUnitFluidStep(hero, step.x, step.z, reservedSet)) {
           if (hero.rt) {
             hero.rt.lastActionLabel = 'Recuando (Sabotagem)';
             hero.rt.intentKind = 'move';
@@ -2346,8 +2633,51 @@ function runHeroObjectiveAction(
     }
   }
 
-  // Sabotage: attack or move toward active sabotage targets
-  if (cr.kind === 'sabotage') {
+  // Sabotage unit targets (Pupas/Ovos de sabotagem) ou Pupas/Ovos em qualquer sala
+  const priorityUnitTargets = state.units
+    .filter(
+      (u) =>
+        u.alive &&
+        u.team !== hero.team &&
+        !isUnitUntargetable(u) &&
+        (Boolean(u.isSabotageTarget) ||
+          u.monsterSubclass === 'pupa' ||
+          u.monsterSubclass === 'ovo_besouro_ladrao'),
+    )
+    .sort((a, b) => {
+      const sabDiff = (b.isSabotageTarget ? 1 : 0) - (a.isSabotageTarget ? 1 : 0);
+      if (sabDiff !== 0) return sabDiff;
+      return unitGridDistance(hero, a) - unitGridDistance(hero, b);
+    });
+  if (priorityUnitTargets.length > 0) {
+    const tgt = priorityUnitTargets[0];
+    const basicSkill = getUnitBasicAttackSkill(hero);
+    const effR = basicSkill ? getEffectiveSkillRange(hero, basicSkill) : Math.max(1, hero.weaponRange);
+    if (basicSkill && isTargetWithinAttackRange(hero, tgt, effR)) {
+      const closest = getClosestFootprintTile(tgt, hero);
+      const res = tryExecuteRealtimeSkill(state, hero.id, basicSkill, closest.x, closest.z, options);
+      if (res.executed) {
+        if (hero.rt) hero.rt.lastActionLabel = `Atacando Alvo: ${tgt.name}`;
+        return {
+          acted: true,
+          state: res.state,
+          visuals: res.visuals,
+          sounds: res.sounds,
+          contractChanged: Boolean(tgt.isSabotageTarget),
+        };
+      }
+    } else if (!isUnitImmobile(hero)) {
+      const goal = getClosestFootprintTile(tgt, hero);
+      const step = findNextFluidStepToward(state.grid, state.units, hero, [goal], reservedSet);
+      if (step && startUnitFluidStep(hero, step.x, step.z, reservedSet)) {
+        if (hero.rt) hero.rt.lastActionLabel = `Avançando p/ ${tgt.name}`;
+        return { acted: true, state, visuals: [], sounds: [] };
+      }
+    }
+  }
+
+  // Sabotage: attack or move toward active tile sabotage targets
+  if (cr?.kind === 'sabotage') {
     const targets = (cr.sabotageTargets ?? []).filter((t) => !t.destroyed);
     if (targets.length > 0) {
       const nearest = [...targets].sort((a, b) => gridDistance(hero, a) - gridDistance(hero, b))[0];
@@ -2372,8 +2702,7 @@ function runHeroObjectiveAction(
           [{ x: nearest.x, z: nearest.z }],
           reservedSet,
         );
-        if (step) {
-          startUnitFluidStep(hero, step.x, step.z, reservedSet);
+        if (step && startUnitFluidStep(hero, step.x, step.z, reservedSet)) {
           if (hero.rt) hero.rt.lastActionLabel = 'Sabotando Alvo';
           return { acted: true, state, visuals: [], sounds: [] };
         }
@@ -2740,10 +3069,9 @@ function evaluateHeroDoctrine(
   };
 
   const tryMoveTowardCoord = (goals: GridCoord[], label?: string): boolean => {
-    if (isUnitImmobile(hero) || goals.length === 0) return false;
+    if (isUnitBusyActing(hero) || isUnitImmobile(hero) || goals.length === 0) return false;
     const step = findNextFluidStepToward(curState.grid, curState.units, hero, goals, reservedSet);
-    if (step) {
-      startUnitFluidStep(hero, step.x, step.z, reservedSet);
+    if (step && startUnitFluidStep(hero, step.x, step.z, reservedSet)) {
       if (label && hero.rt) hero.rt.lastActionLabel = label;
       return true;
     }
@@ -2853,6 +3181,7 @@ function evaluateHeroDoctrine(
           rule.targetPriority,
           doctrine.targetAllyDraftId,
           rule.conditionFilter,
+          rule.targetAllyDraftId,
         );
         if (targetAlly.hp >= targetAlly.maxHp) break;
         if (gridDistance(hero, targetAlly) <= 1) {
@@ -2881,6 +3210,7 @@ function evaluateHeroDoctrine(
           rule.targetPriority,
           doctrine.targetAllyDraftId,
           rule.conditionFilter,
+          rule.targetAllyDraftId,
         );
         const emergencyHeal = targetAlly.hp / Math.max(1, targetAlly.maxHp) < 0.35;
         const healSkills = activeClassSkills.filter(
@@ -2910,6 +3240,11 @@ function evaluateHeroDoctrine(
               true,
             );
             return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
+          }
+          // Se falhou por linha de visão bloqueada, tenta aproximar-se do aliado
+          if (targetAlly.id !== hero.id && tryMoveTowardUnit(targetAlly, 1)) {
+            curState = finalizeRuleExecution(curState, `Reposicionando p/ curar ${targetAlly.name}`);
+            return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
           }
         } else if (tryMoveTowardUnit(targetAlly, Math.max(1, effRange))) {
           curState = finalizeRuleExecution(curState, `Aproximando p/ curar ${targetAlly.name}`);
@@ -2957,7 +3292,12 @@ function evaluateHeroDoctrine(
         const candidateSkills = rule.skillId
           ? allSkills.filter((s) => s.id === rule.skillId)
           : activeClassSkills
-              .filter((s) => isDamagingSkill(s))
+              .filter(
+                (s) =>
+                  isDamagingSkill(s) &&
+                  (rule.targetSide === 'enemy' ||
+                    (!s.healBase && !s.blessingStatBonus && !s.agiUpBonus && !s.cleanseNegativeCount)),
+              )
               .sort((a, b) => (b.pmCost + (b.skillPowerBonus ?? 0)) - (a.pmCost + (a.skillPowerBonus ?? 0)));
         const sk = candidateSkills.find(
           (s) =>
@@ -2969,20 +3309,62 @@ function evaluateHeroDoctrine(
           skippedNotes.push(`regra ${i + 1} bloqueada: habilidade em recarga ou abaixo do piso de PM`);
           break;
         }
+        const isAllyPriority =
+          rule.targetPriority === 'lowest_hp_ally' ||
+          rule.targetPriority === 'ally_under_condition' ||
+          rule.targetPriority === 'escort_target' ||
+          rule.targetPriority === 'self';
+        const isAllySupportSkill = Boolean(
+          sk.healBase || sk.blessingStatBonus || sk.agiUpBonus || sk.cleanseNegativeCount,
+        );
+        const treatAsAllyTarget =
+          sk.targetType === 'ally' ||
+          sk.targetType === 'self_or_ally' ||
+          sk.targetType === 'area_3x3_ally' ||
+          (sk.targetType === 'enemy_or_ally' &&
+            (rule.targetSide === 'ally' ||
+              (rule.targetSide !== 'enemy' &&
+                (isAllyPriority || Boolean(rule.targetAllyDraftId) || isAllySupportSkill))));
+
         if (sk.targetType === 'self' || sk.targetType === 'area_3x3_self') {
           const r = tryExecuteRealtimeSkill(curState, hero.id, sk, hero.x, hero.z, options);
           if (r.executed) {
             const nextSt = finalizeRuleExecution(r.state, `${sk.name} · ${sk.pmCost} PM`, undefined, true);
             return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
           }
-        } else if (sk.targetType === 'ally' || sk.targetType === 'self_or_ally' || sk.targetType === 'area_3x3_ally') {
-          const ally = pickAllyByPriority(hero, allies, rule.targetPriority, doctrine.targetAllyDraftId, rule.conditionFilter);
+        } else if (treatAsAllyTarget) {
+          const buffFilteredAllies =
+            !rule.targetAllyDraftId && (sk.blessingStatBonus || sk.agiUpBonus)
+              ? allies.filter((a) => {
+                  if (!a.alive || a.npcEscaped) return false;
+                  if (sk.blessingStatBonus && a.status.blessingTurns > 0) return false;
+                  if (sk.agiUpBonus && a.status.agiUpTurns > 0) return false;
+                  return true;
+                })
+              : allies;
+          if (!rule.targetAllyDraftId && (sk.blessingStatBonus || sk.agiUpBonus) && buffFilteredAllies.length === 0) {
+            break;
+          }
+          const ally = pickAllyByPriority(
+            hero,
+            buffFilteredAllies.length > 0 ? buffFilteredAllies : allies,
+            rule.targetPriority,
+            doctrine.targetAllyDraftId,
+            rule.conditionFilter,
+            rule.targetAllyDraftId,
+          );
+          if (sk.blessingStatBonus && ally.status.blessingTurns > 0) break;
+          if (sk.agiUpBonus && ally.status.agiUpTurns > 0) break;
           const effR = getEffectiveSkillRange(hero, sk);
           if (unitGridDistance(hero, ally) <= effR) {
             const r = tryExecuteRealtimeSkill(curState, hero.id, sk, ally.x, ally.z, options);
             if (r.executed) {
               const nextSt = finalizeRuleExecution(r.state, `${sk.name} em ${ally.name} · ${sk.pmCost} PM`, undefined, true);
               return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
+            }
+            if (ally.id !== hero.id && tryMoveTowardUnit(ally, 1)) {
+              curState = finalizeRuleExecution(curState, `Reposicionando p/ ${sk.name} em ${ally.name}`);
+              return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
             }
           } else if (tryMoveTowardUnit(ally, Math.max(1, effR))) {
             curState = finalizeRuleExecution(curState, `Aproximando p/ ${sk.name} em ${ally.name}`);
@@ -3161,6 +3543,14 @@ function evaluateHeroDoctrine(
           if (sk.appliesHiddenTurns && hero.status.hiddenTurns > 0) continue;
           if (sk.imbueElementTurns && hero.status.tempImbueTurns > 0) continue;
 
+          const isAllyBuffTarget =
+            sk.targetType === 'ally' ||
+            sk.targetType === 'self_or_ally' ||
+            sk.targetType === 'area_3x3_ally' ||
+            (sk.targetType === 'enemy_or_ally' &&
+              rule.targetSide !== 'enemy' &&
+              Boolean(sk.blessingStatBonus || sk.agiUpBonus || sk.healBase || sk.cleanseNegativeCount));
+
           if (sk.targetType === 'self' || sk.targetType === 'area_3x3_self') {
             const elem = pickBestElementForSkill(sk, preferredEnemies[0] ?? null);
             const r = tryExecuteRealtimeSkill(curState, hero.id, sk, hero.x, hero.z, options, elem);
@@ -3168,18 +3558,38 @@ function evaluateHeroDoctrine(
               const nextSt = finalizeRuleExecution(r.state, `${sk.name} · ${sk.pmCost} PM`, undefined, true);
               return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
             }
-          } else if (sk.targetType === 'ally' || sk.targetType === 'self_or_ally' || sk.targetType === 'area_3x3_ally') {
-            const ally = pickAllyByPriority(hero, allies, rule.targetPriority, doctrine.targetAllyDraftId);
+          } else if (isAllyBuffTarget) {
+            const eligibleAllies = rule.targetAllyDraftId
+              ? allies
+              : allies.filter((a) => {
+                  if (!a.alive || a.npcEscaped) return false;
+                  if (sk.blessingStatBonus && a.status.blessingTurns > 0) return false;
+                  if (sk.agiUpBonus && a.status.agiUpTurns > 0) return false;
+                  return true;
+                });
+            if (!rule.targetAllyDraftId && eligibleAllies.length === 0) continue;
+            const ally = pickAllyByPriority(
+              hero,
+              eligibleAllies.length > 0 ? eligibleAllies : allies,
+              rule.targetPriority,
+              doctrine.targetAllyDraftId,
+              rule.conditionFilter,
+              rule.targetAllyDraftId,
+            );
             if (sk.blessingStatBonus && ally.status.blessingTurns > 0) continue;
             if (sk.agiUpBonus && ally.status.agiUpTurns > 0) continue;
-            if (unitGridDistance(hero, ally) <= getEffectiveSkillRange(hero, sk)) {
+            const effR = getEffectiveSkillRange(hero, sk);
+            if (unitGridDistance(hero, ally) <= effR) {
               const r = tryExecuteRealtimeSkill(curState, hero.id, sk, ally.x, ally.z, options);
               if (r.executed) {
                 const nextSt = finalizeRuleExecution(r.state, `${sk.name} em ${ally.name} · ${sk.pmCost} PM`, undefined, true);
                 return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
               }
+            } else if (ally.id !== hero.id && tryMoveTowardUnit(ally, Math.max(1, effR))) {
+              curState = finalizeRuleExecution(curState, `Aproximando p/ ${sk.name} em ${ally.name}`);
+              return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
             }
-          } else if (preferredEnemies.length > 0) {
+          } else if (preferredEnemies.length > 0 && (sk.targetType !== 'enemy_or_ally' || rule.targetSide === 'enemy')) {
             const { enemy, commitmentNote } = resolveEnemyTargetWithCommitment(
               rule.targetPriority,
               rule.breaksCommitment,
@@ -3360,9 +3770,221 @@ function evaluateHeroDoctrine(
         break;
       }
 
+      case 'fetch_package': {
+        const openNodes = (curState.contractRuntime?.cargoNodes ?? []).filter(
+          (n) => !n.collected && !n.destroyed,
+        );
+        if (openNodes.length === 0) {
+          skippedNotes.push(`regra ${i + 1} bloqueada: nenhum pacote no chão`);
+          break;
+        }
+        const sortedNodes = [...openNodes].sort(
+          (a, b) => gridDistance(hero, a) - gridDistance(hero, b),
+        );
+        const nearestNode = sortedNodes[0];
+        if (tryMoveTowardCoord([{ x: nearestNode.x, z: nearestNode.z }], `Buscando ${nearestNode.label}`)) {
+          hero.rt.intentKind = 'move';
+          hero.rt.intentTargetCoord = { x: nearestNode.x, z: nearestNode.z };
+          curState = finalizeRuleExecution(curState, `Buscar pacote (${nearestNode.label})`);
+          return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+        }
+        break;
+      }
+
+      case 'deliver_package': {
+        if ((hero.cargoCarriedCount ?? 0) <= 0) {
+          skippedNotes.push(`regra ${i + 1} bloqueada: não está carregando pacote`);
+          break;
+        }
+        const safeTiles = curState.contractRuntime?.safeZoneTiles ?? [];
+        if (safeTiles.length === 0) {
+          skippedNotes.push(`regra ${i + 1} bloqueada: sem base/zona segura`);
+          break;
+        }
+        if (tryMoveTowardCoord(safeTiles, 'Levando Pacote p/ Base')) {
+          hero.rt.intentKind = 'move';
+          hero.rt.intentTargetCoord = safeTiles[0];
+          curState = finalizeRuleExecution(curState, 'Levar pacote até a base');
+          return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+        }
+        break;
+      }
+
+      case 'protect_package': {
+        // 1) Se algum aliado está carregando pacote, escolta e intercepta ameaças perto do portador
+        const carrier = allies.find(
+          (a) => a.alive && a.id !== hero.id && !a.npcEscaped && (a.cargoCarriedCount ?? 0) > 0,
+        );
+        if (carrier) {
+          const threatNearCarrier = [...preferredEnemies].sort(
+            (a, b) => unitGridDistance(carrier, a) - unitGridDistance(carrier, b),
+          )[0];
+          if (threatNearCarrier && basicSkill) {
+            const effR = getEffectiveSkillRange(hero, basicSkill);
+            if (isTargetWithinAttackRange(hero, threatNearCarrier, effR)) {
+              const closest = getClosestFootprintTile(threatNearCarrier, hero);
+              const r = tryExecuteRealtimeSkill(curState, hero.id, basicSkill, closest.x, closest.z, options);
+              if (r.executed) {
+                const nextSt = finalizeRuleExecution(r.state, `Protegendo portador ${carrier.name} vs ${threatNearCarrier.name}`);
+                return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
+              }
+            } else if (unitGridDistance(carrier, threatNearCarrier) <= 4 && tryMoveTowardUnit(threatNearCarrier, effR)) {
+              hero.rt.lastActionLabel = `Interceptando p/ ${carrier.name}`;
+              curState = finalizeRuleExecution(curState, `Interceptando ${threatNearCarrier.name} perto do portador`);
+              return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+            }
+          }
+          if (unitGridDistance(hero, carrier) > 2 && tryMoveTowardUnit(carrier, 2)) {
+            hero.rt.lastActionLabel = `Protegendo Portador (${carrier.name})`;
+            curState = finalizeRuleExecution(curState, `Escoltando portador ${carrier.name}`);
+            return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+          }
+          break;
+        }
+
+        // 2) Se há Caixa de Proteção intacta (Defesa), posiciona-se perto e intercepta ameaças
+        const crates = (curState.contractRuntime?.defenseCrates ?? []).filter((c) => !c.destroyed);
+        if (crates.length > 0) {
+          const priorityCrate = [...crates].sort(
+            (a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp),
+          )[0];
+          const threatNearCrate = [...preferredEnemies].sort(
+            (a, b) => gridDistance(priorityCrate, a) - gridDistance(priorityCrate, b),
+          )[0];
+          if (threatNearCrate && basicSkill) {
+            const effR = getEffectiveSkillRange(hero, basicSkill);
+            if (isTargetWithinAttackRange(hero, threatNearCrate, effR)) {
+              const closest = getClosestFootprintTile(threatNearCrate, hero);
+              const r = tryExecuteRealtimeSkill(curState, hero.id, basicSkill, closest.x, closest.z, options);
+              if (r.executed) {
+                const nextSt = finalizeRuleExecution(r.state, `Protegendo Caixa vs ${threatNearCrate.name}`);
+                return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
+              }
+            } else if (gridDistance(priorityCrate, threatNearCrate) <= 5 && tryMoveTowardUnit(threatNearCrate, effR)) {
+              hero.rt.lastActionLabel = `Interceptando ${threatNearCrate.name}`;
+              curState = finalizeRuleExecution(curState, `Interceptando ${threatNearCrate.name} perto da Caixa`);
+              return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+            }
+          }
+          if (gridDistance(hero, priorityCrate) > 2 && tryMoveTowardCoord([{ x: priorityCrate.x, z: priorityCrate.z }], 'Protegendo Caixa')) {
+            curState = finalizeRuleExecution(curState, 'Posicionando junto à Caixa de Proteção');
+            return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+          }
+          break;
+        }
+
+        // 3) Fallback: se há pacote no chão, guarda o pacote mais próximo
+        const groundNodes = (curState.contractRuntime?.cargoNodes ?? []).filter(
+          (n) => !n.collected && !n.destroyed,
+        );
+        if (groundNodes.length > 0) {
+          const nearestNode = [...groundNodes].sort(
+            (a, b) => gridDistance(hero, a) - gridDistance(hero, b),
+          )[0];
+          const threatNearNode = [...preferredEnemies].sort(
+            (a, b) => gridDistance(nearestNode, a) - gridDistance(nearestNode, b),
+          )[0];
+          if (threatNearNode && basicSkill) {
+            const effR = getEffectiveSkillRange(hero, basicSkill);
+            if (isTargetWithinAttackRange(hero, threatNearNode, effR)) {
+              const closest = getClosestFootprintTile(threatNearNode, hero);
+              const r = tryExecuteRealtimeSkill(curState, hero.id, basicSkill, closest.x, closest.z, options);
+              if (r.executed) {
+                const nextSt = finalizeRuleExecution(r.state, `Guardando Pacote vs ${threatNearNode.name}`);
+                return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
+              }
+            } else if (gridDistance(nearestNode, threatNearNode) <= 4 && tryMoveTowardUnit(threatNearNode, effR)) {
+              hero.rt.lastActionLabel = `Guardando Pacote`;
+              curState = finalizeRuleExecution(curState, `Interceptando ${threatNearNode.name} perto do Pacote`);
+              return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+            }
+          }
+          if (gridDistance(hero, nearestNode) > 2 && tryMoveTowardCoord([{ x: nearestNode.x, z: nearestNode.z }], 'Guardando Pacote')) {
+            curState = finalizeRuleExecution(curState, 'Guardando Pacote no chão');
+            return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+          }
+        }
+        break;
+      }
+
+      case 'keep_distance_from_ally': {
+        const otherLivingAllies = allies.filter((a) => a.id !== hero.id && a.alive && !a.npcEscaped);
+        const ally = pickAllyByPriority(
+          hero,
+          otherLivingAllies.length > 0 ? otherLivingAllies : allies,
+          rule.targetPriority,
+          doctrine.targetAllyDraftId,
+          rule.conditionFilter,
+          rule.targetAllyDraftId,
+        );
+        if (!ally || ally.id === hero.id || isUnitImmobile(hero)) break;
+        const desiredDist = Math.max(1, Math.min(8, rule.actionDistance ?? 3));
+        const currentDist = unitGridDistance(hero, ally);
+        if (currentDist > desiredDist) {
+          if (tryMoveTowardUnit(ally, desiredDist)) {
+            hero.rt.lastActionLabel = `Mantendo dist. ${desiredDist} de ${ally.name}`;
+            curState = finalizeRuleExecution(curState, `Aproximando p/ dist. ${desiredDist} de ${ally.name}`);
+            return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+          }
+        } else if (currentDist < desiredDist) {
+          const step = findRetreatStepAwayFrom(curState.grid, hero, [ally], reservedSet);
+          if (step && gridDistance(step, ally) > currentDist) {
+            startUnitFluidStep(hero, step.x, step.z, reservedSet);
+            hero.rt.lastActionLabel = `Mantendo dist. ${desiredDist} de ${ally.name}`;
+            curState = finalizeRuleExecution(curState, `Afastando p/ dist. ${desiredDist} de ${ally.name}`);
+            return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+          }
+        }
+        // Já está à distância X — permite que regras seguintes executem (ex.: curar, buffar, atacar)
+        break;
+      }
+
       case 'protect_target':
       case 'escort_ally': {
-        const ally = pickAllyByPriority(hero, allies, rule.targetPriority, doctrine.targetAllyDraftId);
+        // Se for sala de Defesa com caixas intactas e não houver NPC escoltado nem aliado fixo escolhido, protege a caixa prioritária
+        const defenseCrates = (curState.contractRuntime?.defenseCrates ?? []).filter((c) => !c.destroyed);
+        const hasActiveEscortNpc = allies.some((a) => a.alive && a.isEscortNpc && !a.npcEscaped);
+        if (rule.action === 'protect_target' && !rule.targetAllyDraftId && !hasActiveEscortNpc && defenseCrates.length > 0) {
+          const priorityCrate = [...defenseCrates].sort(
+            (a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp),
+          )[0];
+          const threatNearCrate = [...preferredEnemies].sort(
+            (a, b) => gridDistance(priorityCrate, a) - gridDistance(priorityCrate, b),
+          )[0];
+          if (threatNearCrate && basicSkill) {
+            const effR = getEffectiveSkillRange(hero, basicSkill);
+            if (isTargetWithinAttackRange(hero, threatNearCrate, effR)) {
+              const closest = getClosestFootprintTile(threatNearCrate, hero);
+              const r = tryExecuteRealtimeSkill(curState, hero.id, basicSkill, closest.x, closest.z, options);
+              if (r.executed) {
+                const nextSt = finalizeRuleExecution(r.state, `Protegendo Caixa vs ${threatNearCrate.name}`);
+                return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
+              }
+            } else if (gridDistance(priorityCrate, threatNearCrate) <= 4 && tryMoveTowardUnit(threatNearCrate, effR)) {
+              hero.rt.lastActionLabel = `Interceptando ${threatNearCrate.name}`;
+              curState = finalizeRuleExecution(curState, `Interceptando ${threatNearCrate.name} perto da Caixa`);
+              return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+            }
+          }
+          if (gridDistance(hero, priorityCrate) > 2 && tryMoveTowardCoord([{ x: priorityCrate.x, z: priorityCrate.z }], 'Protegendo Caixa')) {
+            curState = finalizeRuleExecution(curState, 'Posicionando junto à Caixa de Proteção');
+            return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+          }
+          break;
+        }
+
+        const otherLivingAllies = allies.filter((a) => a.id !== hero.id && a.alive && !a.npcEscaped);
+        const allyPool =
+          rule.action === 'escort_ally' && otherLivingAllies.length > 0 ? otherLivingAllies : allies;
+        const ally = pickAllyByPriority(
+          hero,
+          allyPool,
+          rule.targetPriority,
+          doctrine.targetAllyDraftId,
+          rule.conditionFilter,
+          rule.targetAllyDraftId,
+        );
+        const desiredFollowDist = Math.max(1, Math.min(8, rule.actionDistance ?? 2));
         const threatNearAlly = [...preferredEnemies].sort(
           (a, b) => unitGridDistance(ally, a) - unitGridDistance(ally, b),
         )[0];
@@ -3377,10 +3999,10 @@ function evaluateHeroDoctrine(
             }
           }
         }
-        if (ally.id !== hero.id && unitGridDistance(hero, ally) > 2) {
-          if (tryMoveTowardUnit(ally, 2)) {
+        if (ally.id !== hero.id && unitGridDistance(hero, ally) > desiredFollowDist) {
+          if (tryMoveTowardUnit(ally, desiredFollowDist)) {
             hero.rt.lastActionLabel = `Seguindo ${ally.name}`;
-            curState = finalizeRuleExecution(curState, `Seguindo ${ally.name}`);
+            curState = finalizeRuleExecution(curState, `Seguindo ${ally.name} (≤ ${desiredFollowDist} cas.)`);
             return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
           }
         }
@@ -3475,6 +4097,7 @@ function evaluateHeroDoctrine(
                   rule.targetPriority,
                   doctrine.targetAllyDraftId,
                   rule.conditionFilter,
+                  rule.targetAllyDraftId,
                 )
               : resolveEnemyTargetWithCommitment(rule.targetPriority, rule.breaksCommitment).enemy;
         if (!targetUnit) break;
@@ -4563,6 +5186,7 @@ export function stepRealtimeSimulation(
     skillId: string;
     targetX: number;
     targetZ: number;
+    targetUnitId?: string | null;
     chosenElement?: ElementType;
   }> = [];
   const completedConsumables: Array<{
@@ -4622,16 +5246,44 @@ export function stepRealtimeSimulation(
       if (isUnitIncapacitated(u) || (u.status.silencedTurns ?? 0) > 0) {
         rt.casting = null;
       } else {
-        rt.casting.remainingSec = Math.max(0, rt.casting.remainingSec - RT_TICK_DT);
-        if (rt.casting.remainingSec <= 0.001) {
-          completedCasts.push({
-            unitId: u.id,
-            skillId: rt.casting.skillId,
-            targetX: rt.casting.targetX,
-            targetZ: rt.casting.targetZ,
-            chosenElement: rt.casting.chosenElement,
-          });
+        // Uma vez iniciada a conjuração em um alvo, acompanha a posição ao vivo e não perde alcance;
+        // o único modo de perder o alvo é se morrer (exceto ressurreição) ou ficar invisível / inalvejável.
+        let lostTarget = false;
+        if (rt.casting.targetUnitId) {
+          const tgt = state.units.find((x) => x.id === rt.casting!.targetUnitId);
+          if (
+            !tgt ||
+            !tgt.alive ||
+            isUnitUntargetable(tgt) ||
+            (tgt.id !== u.id && tgt.status.hiddenTurns > 0)
+          ) {
+            lostTarget = true;
+          } else {
+            const liveCoord = getClosestFootprintTile(tgt, u);
+            rt.casting.targetX = liveCoord.x;
+            rt.casting.targetZ = liveCoord.z;
+            if (liveCoord.x !== u.x || liveCoord.z !== u.z) {
+              u.facing = Math.atan2(liveCoord.x - u.x, liveCoord.z - u.z);
+            }
+          }
+        }
+        if (lostTarget) {
           rt.casting = null;
+          rt.lastCastInterruptedAtSec = nextElapsedSec;
+          rt.decisionTimerSec = 0;
+        } else {
+          rt.casting.remainingSec = Math.max(0, rt.casting.remainingSec - RT_TICK_DT);
+          if (rt.casting.remainingSec <= 0.001) {
+            completedCasts.push({
+              unitId: u.id,
+              skillId: rt.casting.skillId,
+              targetX: rt.casting.targetX,
+              targetZ: rt.casting.targetZ,
+              targetUnitId: rt.casting.targetUnitId ?? null,
+              chosenElement: rt.casting.chosenElement,
+            });
+            rt.casting = null;
+          }
         }
       }
     }
@@ -4655,7 +5307,7 @@ export function stepRealtimeSimulation(
     }
 
     if (rt.isMoving) {
-      if (isUnitIncapacitated(u) || isUnitImmobile(u) || rt.casting || rt.consuming) {
+      if (isUnitIncapacitated(u) || isUnitImmobile(u) || isUnitBusyActing(u)) {
         rt.isMoving = false;
         rt.reservedTile = null;
         rt.worldX = u.x;
@@ -4688,13 +5340,29 @@ export function stepRealtimeSimulation(
       (s) => s.id === cast.skillId,
     );
     if (!sk) continue;
+    let execTx = cast.targetX;
+    let execTz = cast.targetZ;
+    if (cast.targetUnitId) {
+      const tgt = state.units.find((u) => u.id === cast.targetUnitId);
+      if (
+        !tgt ||
+        !tgt.alive ||
+        isUnitUntargetable(tgt) ||
+        (tgt.id !== caster.id && tgt.status.hiddenTurns > 0)
+      ) {
+        continue;
+      }
+      const liveCoord = getClosestFootprintTile(tgt, caster);
+      execTx = liveCoord.x;
+      execTz = liveCoord.z;
+    }
     const exec = tryExecuteRealtimeSkill(
       state,
       cast.unitId,
       sk,
-      cast.targetX,
-      cast.targetZ,
-      options,
+      execTx,
+      execTz,
+      { ...options, ignoreRangeCheck: true },
       cast.chosenElement,
       true,
     );
@@ -4897,12 +5565,11 @@ export function stepRealtimeSimulation(
     if (state.phase !== 'combat') break;
     const unit = state.units.find((u) => u.id === unitId && u.alive);
     if (!unit || !unit.rt) continue;
-    // Seção 1.6 regra 7: durante conjuração, uso de consumível ou espera (0,5s), não reavalia Doutrina
+    // Seção 1.6 regra 7 + exclusão mútua andar/agir:
+    // durante movimento, conjuração, uso de consumível, trava de ação ou espera, não age nem anda
     if (
       unit.rt.isMoving ||
-      unit.rt.casting ||
-      unit.rt.consuming ||
-      (unit.rt.waitLockSec ?? 0) > 0.001 ||
+      isUnitBusyActing(unit) ||
       unit.rt.decisionTimerSec > 0.001
     ) {
       continue;
