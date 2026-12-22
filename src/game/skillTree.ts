@@ -43,7 +43,7 @@ export function getTotalSkillPointsForLevel(level: number): number {
 }
 
 export function getTotalAttributePointsForLevel(level: number): number {
-  return Math.max(0, Math.floor(level) - 1);
+  return Math.max(0, (Math.floor(level) - 1) *2);
 }
 
 export function getSpentSkillPoints(skills?: HeroSkillMap): number {
@@ -95,7 +95,7 @@ export function addHeroXpToDraft(
     prevLevel,
     newLevel,
     skillPointsGained: levelsGained,
-    attributePointsGained: levelsGained,
+    attributePointsGained: levelsGained*2,
   };
 }
 
