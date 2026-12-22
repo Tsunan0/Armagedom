@@ -1,0 +1,1 @@
+public/sprites/heroes/swordsman_male.png
