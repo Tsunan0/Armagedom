@@ -4285,6 +4285,9 @@ export function resolveRoadEventChoice(
   };
 
   if (choice.kind === 'recruit_hero') {
+    const rewardLevel = reserveSquad.length > 0
+    ? Math.max(1, Math.min(...reserveSquad.map((hero) => hero.level ?? 1)))
+    : 1;
     if (reserveSquad.length < 6) {
       const rolled = rollRandomAct1Hero(
         meta,
@@ -4316,9 +4319,10 @@ export function resolveRoadEventChoice(
       );
       const recruited: UnitCustomizationDraft = {
         ...rolled,
-        level: 1,
-        xp: 0,
-        skillPoints: 1,
+        level: rewardLevel,
+        xp: HERO_XP_THRESHOLDS[rewardLevel] ?? 0,
+        skillPoints: getTotalSkillPointsForLevel(rewardLevel),
+        allocatedAttributes: {},
         backpack: [],
         startingHp: Math.max(1, Math.round(derived.maxHp * 0.6)),
         loadout: {
