@@ -6519,6 +6519,72 @@ function resolveSingleTargetAttack(
     return false;
   }
 
+  // Monstros passivos/territoriais (e guardas) ficam imediatamente agressivos ao serem atacados de QUALQUER distância
+  if (targetEnemy.isMonster && targetEnemy.team !== attacker.team) {
+    if (!targetEnemy.territorialEngaged) {
+      targetEnemy.territorialEngaged = true;
+      if (targetEnemy.rt) {
+        targetEnemy.rt.decisionTimerSec = 0;
+        targetEnemy.rt.ambushRevealed = true;
+      }
+      visuals.push({
+        id: nextId('vfx'),
+        type: 'floating_text',
+        to: { x: targetEnemy.x, z: targetEnemy.z },
+        color: '#ef4444',
+        text: 'HOSTIL!',
+        subtext: 'Provocado por ataque',
+      });
+      logs.push({
+        id: nextId('log'),
+        timestamp: formatTimeNow(),
+        round,
+        actorId: targetEnemy.id,
+        actorName: targetEnemy.name,
+        actorTeam: targetEnemy.team,
+        actorClass: targetEnemy.unitClass,
+        category: 'system',
+        title: `${targetEnemy.name} ficou agressivo após ser atacado por ${attacker.name}!`,
+        summary: 'Monstro passivo/territorial despertou imediatamente ao sofrer ataque (sem limite de distância).',
+      });
+    }
+    // Assistente & Troca de Alvo (ex.: Besouro-Ladrão Dourado): desperta se qualquer aliado for atacado
+    for (const allyUnit of units) {
+      if (!allyUnit.alive || allyUnit.team !== targetEnemy.team || !allyUnit.isMonster) {
+        continue;
+      }
+      if (allyUnit.switchTargetOnProximityOrAssist && allyUnit.id !== targetEnemy.id) {
+        allyUnit.lastAllyAttackerId = attacker.id;
+      }
+      if (allyUnit.assistWakeOnAllyAttacked && !allyUnit.territorialEngaged) {
+        allyUnit.territorialEngaged = true;
+        if (allyUnit.rt) {
+          allyUnit.rt.decisionTimerSec = 0;
+        }
+        visuals.push({
+          id: nextId('vfx'),
+          type: 'floating_text',
+          to: { x: allyUnit.x, z: allyUnit.z },
+          color: '#fbbf24',
+          text: 'ASSISTENTE!',
+          subtext: `${targetEnemy.name} atacado`,
+        });
+        logs.push({
+          id: nextId('log'),
+          timestamp: formatTimeNow(),
+          round,
+          actorId: allyUnit.id,
+          actorName: allyUnit.name,
+          actorTeam: allyUnit.team,
+          actorClass: allyUnit.unitClass,
+          category: 'system',
+          title: `${allyUnit.name} despertou para defender ${targetEnemy.name}!`,
+          summary: `Comportamento Assistente ativado após ${attacker.name} atacar um aliado.`,
+        });
+      }
+    }
+  }
+
   // Escudo Sagrado / Angelus: blocks 100% of ranged attacks crossing or targeting barrier tile
   const effRange = getEffectiveSkillRange(attacker, skill);
   if (
@@ -6606,45 +6672,6 @@ function resolveSingleTargetAttack(
     logs,
     stats,
   };
-
-  // Territorial monsters wake up and engage as soon as they are targeted
-  if (targetEnemy.aiProfile === 'territorial') {
-    targetEnemy.territorialEngaged = true;
-  }
-  // Assistente & Troca de Alvo (ex.: Besouro-Ladrão Dourado): desperta se qualquer aliado for atacado e marca o agressor
-  if (targetEnemy.isMonster && targetEnemy.team !== attacker.team) {
-    for (const allyUnit of units) {
-      if (!allyUnit.alive || allyUnit.team !== targetEnemy.team || !allyUnit.isMonster) {
-        continue;
-      }
-      if (allyUnit.switchTargetOnProximityOrAssist && allyUnit.id !== targetEnemy.id) {
-        allyUnit.lastAllyAttackerId = attacker.id;
-      }
-      if (allyUnit.assistWakeOnAllyAttacked && !allyUnit.territorialEngaged) {
-        allyUnit.territorialEngaged = true;
-        visuals.push({
-          id: nextId('vfx'),
-          type: 'floating_text',
-          to: { x: allyUnit.x, z: allyUnit.z },
-          color: '#fbbf24',
-          text: 'ASSISTENTE!',
-          subtext: `${targetEnemy.name} atacado`,
-        });
-        logs.push({
-          id: nextId('log'),
-          timestamp: formatTimeNow(),
-          round,
-          actorId: allyUnit.id,
-          actorName: allyUnit.name,
-          actorTeam: allyUnit.team,
-          actorClass: allyUnit.unitClass,
-          category: 'system',
-          title: `${allyUnit.name} despertou para defender ${targetEnemy.name}!`,
-          summary: `Comportamento Assistente ativado após ${attacker.name} atacar um aliado.`,
-        });
-      }
-    }
-  }
 
   const calc = computeAttackVsUnitNumbers(tempState, attacker, targetEnemy, skill, coverLevel, chosenElement);
   // Consume Ajudar (+2 DC) & Furtividade Emboscada (+4 DC / +25% dano) on attack attempt
@@ -12000,9 +12027,66 @@ function finalizeState(
   rngStateOverride?: DeterministicRngState,
 ): ActionResolution {
   // Sincroniza estado de Corpo no Grid (Seção 2.4) para qualquer unidade abatida ou ressuscitada
+  // e garante que monstros passivos/territoriais fiquem agressivos ao sofrerem qualquer dano ou debuff (de qualquer distância)
   for (const u of units) {
     if (u.alive) {
       u.hasCorpse = false;
+      if (u.isMonster && !u.territorialEngaged) {
+        const prevU = prevState.units.find((p) => p.id === u.id);
+        if (prevU) {
+          const tookHpLoss = u.hp < prevU.hp;
+          const gotDebuffed =
+            u.status.poisonTurns > prevU.status.poisonTurns ||
+            u.status.bleedTurns > prevU.status.bleedTurns ||
+            u.status.burnTurns > prevU.status.burnTurns ||
+            u.status.stunnedTurns > prevU.status.stunnedTurns ||
+            u.status.paralyzedTurns > prevU.status.paralyzedTurns ||
+            u.status.petrifiedTurns > prevU.status.petrifiedTurns ||
+            u.status.blindTurns > prevU.status.blindTurns ||
+            (u.status.sandBlindTurns ?? 0) > (prevU.status.sandBlindTurns ?? 0) ||
+            u.status.rootedTurns > prevU.status.rootedTurns ||
+            u.status.slowedTurns > prevU.status.slowedTurns ||
+            u.status.fearedTurns > prevU.status.fearedTurns ||
+            (u.status.silencedTurns ?? 0) > (prevU.status.silencedTurns ?? 0) ||
+            (u.status.asleepTurns ?? 0) > (prevU.status.asleepTurns ?? 0) ||
+            u.status.tauntTurns > prevU.status.tauntTurns ||
+            u.status.markedTurns > prevU.status.markedTurns ||
+            u.status.disarmedTurns > prevU.status.disarmedTurns ||
+            u.status.statDebuffTurns > prevU.status.statDebuffTurns ||
+            u.status.blessingDebuffTurns > prevU.status.blessingDebuffTurns ||
+            u.status.agiDownTurns > prevU.status.agiDownTurns ||
+            u.status.viscousTurns > prevU.status.viscousTurns ||
+            u.status.shieldStrippedTurns > prevU.status.shieldStrippedTurns;
+          if (tookHpLoss || gotDebuffed) {
+            u.territorialEngaged = true;
+            if (u.rt) {
+              u.rt.decisionTimerSec = 0;
+              u.rt.ambushRevealed = true;
+              if (tookHpLoss) u.rt.tookFirstDamage = true;
+            }
+            visuals.push({
+              id: nextId('vfx'),
+              type: 'floating_text',
+              to: { x: u.x, z: u.z },
+              color: '#ef4444',
+              text: 'HOSTIL!',
+              subtext: 'Provocado por ataque',
+            });
+            for (const allyUnit of units) {
+              if (
+                allyUnit.alive &&
+                allyUnit.isMonster &&
+                allyUnit.team === u.team &&
+                allyUnit.assistWakeOnAllyAttacked &&
+                !allyUnit.territorialEngaged
+              ) {
+                allyUnit.territorialEngaged = true;
+                if (allyUnit.rt) allyUnit.rt.decisionTimerSec = 0;
+              }
+            }
+          }
+        }
+      }
     } else if (u.isMonster || u.team !== 'blue' || u.summonedByUnitId || u.isEscortNpc) {
       u.hasCorpse = false;
     } else if (u.hasCorpse === undefined) {
@@ -12530,6 +12614,7 @@ export function executeRealtimeStepMove(
     unit.rt.isMoving = false;
     unit.rt.moveProgress = 0;
     unit.rt.reservedTile = null;
+    unit.rt.passThroughWaypoints = undefined;
   }
 
   const steppedTile = grid[toZ]?.[toX];

@@ -151,6 +151,7 @@ export const CroppedSpriteCanvas: React.FC<{
   animState?: SpriteAnimState;
   dir8?: CameraDir8;
   animated?: boolean;
+  animSpeed?: number;
   pixelated?: boolean;
   canvasSize?: number;
   className?: string;
@@ -167,6 +168,7 @@ export const CroppedSpriteCanvas: React.FC<{
   animState = 'idle',
   dir8 = 'S',
   animated = false,
+  animSpeed = 1,
   pixelated = true,
   canvasSize = 160,
   className = 'w-full h-full',
@@ -185,7 +187,9 @@ export const CroppedSpriteCanvas: React.FC<{
     const bodyDrawable: CanvasImageSource | null =
       bodySheet.processedCanvas ?? getCachedLoadedImage(bodyUrl);
     if (!bodyDrawable) return;
-    const headImg = headUrl ? getCachedLoadedImage(headUrl) : null;
+    const headDrawable: CanvasImageSource | null = headSheet
+      ? (headSheet.processedCanvas ?? (headUrl ? getCachedLoadedImage(headUrl) : null))
+      : null;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -239,46 +243,85 @@ export const CroppedSpriteCanvas: React.FC<{
 
       // Composite Head/Hair layer anchored onto the body's collar/neck
       const headHasFallen = headSheet ? headSheet.deadFront[0] !== headSheet.previewFrame : false;
-      if (headSheet && headImg && bodyMode === 'body' && (!bf.isFallenPose || headHasFallen)) {
+      if (headSheet && headDrawable && bodyMode === 'body' && (!bf.isFallenPose || headHasFallen)) {
         const headPick = selectSpriteSheetFrame(headSheet, animState, dir, tSec);
         const hf = headPick.frame;
+        const bodyAnchors = bodySheet.anchors;
+        const headAnchors = headSheet.anchors;
+        const hasExplicitHeadMeta =
+          headSheet.metaSource === 'meta_json' ||
+          typeof headAnchors?.headScale === 'number' ||
+          typeof headAnchors?.skullTopRatio === 'number' ||
+          typeof headAnchors?.headOffsetX === 'number' ||
+          typeof headAnchors?.headOffsetY === 'number';
+        const hasMetaHeadContract =
+          hasExplicitHeadMeta ||
+          typeof bodyAnchors?.headScale === 'number' ||
+          bodySheet.metaSource === 'meta_json';
+
+        const metaHeadScale = headAnchors?.headScale ?? bodyAnchors?.headScale;
+        const metaHeadOffsetX = (headAnchors?.headOffsetX ?? 0) + (bodyAnchors?.headOffsetX ?? 0);
+        const metaHeadOffsetY = (headAnchors?.headOffsetY ?? 0) + (bodyAnchors?.headOffsetY ?? 0);
+        const skullTopRatio =
+          headAnchors?.skullTopRatio ?? bodyAnchors?.skullTopRatio ?? 0.44;
+        const skullTopAboveNeckFactor =
+          headAnchors?.skullTopAboveNeckFactor ??
+          bodyAnchors?.skullTopAboveNeckFactor ??
+          0.8;
+
         const headBaseH = Math.max(1, headSheet.baseHeightPx || hf.h);
         const bodyBaseH = Math.max(1, bodySheet.baseHeightPx);
         const rawRatio = headBaseH / bodyBaseH;
         const is2xHeadOnSmallerBody =
-          bodyBaseH <= 142 && headBaseH >= 52 && rawRatio > 0.46;
+          !hasMetaHeadContract &&
+          bodyBaseH <= 142 &&
+          headBaseH >= 52 &&
+          rawRatio > 0.46;
         const isMatchedPixelDensity =
           !is2xHeadOnSmallerBody && rawRatio >= 0.25 && rawRatio <= 0.76;
-        const headScale = isMatchedPixelDensity
-          ? scale * effectiveHeadOffset.scale
-          : is2xHeadOnSmallerBody
-            ? (standingH / 166) * effectiveHeadOffset.scale
-            : (standingH * 0.44 * effectiveHeadOffset.scale) / headBaseH;
+        const useExplicitContractScale =
+          hasExplicitHeadMeta || typeof metaHeadScale === 'number';
+        const effectiveMetaScale = metaHeadScale ?? 1;
+        const headScale = useExplicitContractScale
+          ? (standingH * skullTopRatio * effectiveMetaScale * effectiveHeadOffset.scale) / headBaseH
+          : isMatchedPixelDensity
+            ? scale * effectiveHeadOffset.scale
+            : is2xHeadOnSmallerBody
+              ? (standingH / 166) * effectiveHeadOffset.scale
+              : (standingH * skullTopRatio * effectiveHeadOffset.scale) / headBaseH;
         const hDrawW = hf.w * headScale;
         const hDrawH = hf.h * headScale;
 
         // Anchor relative to the skull top so long ponytails drape down the back without floating up
-        const skullH = Math.min(hDrawH, standingH * 0.44 * effectiveHeadOffset.scale);
+        const skullH = Math.min(
+          hDrawH,
+          standingH * skullTopRatio * effectiveMetaScale * effectiveHeadOffset.scale,
+        );
+        const signedMetaOffsetX =
+          headPick.flipX && headSheet.mirrorRightViaFlipX !== false
+            ? -metaHeadOffsetX
+            : metaHeadOffsetX;
+        const totalOffsetX = effectiveHeadOffset.x + signedMetaOffsetX;
+        const totalOffsetY = effectiveHeadOffset.y + metaHeadOffsetY;
         const neckXLocal = bodyPick.flipX ? 1 - bf.neckXNorm : bf.neckXNorm;
-        const anchorX =
-          drawX + neckXLocal * drawW + effectiveHeadOffset.x * standingH;
+        const anchorX = drawX + neckXLocal * drawW + totalOffsetX * standingH;
         const anchorY =
           drawY +
           (1 - bf.neckYFromBottomNorm) * drawH -
-          effectiveHeadOffset.y * standingH;
+          totalOffsetY * standingH;
 
         const hx = anchorX - hDrawW / 2;
         const hy = bf.isFallenPose
-          ? drawY + drawH * 0.16 - effectiveHeadOffset.y * standingH
-          : anchorY - skullH * 0.8;
+          ? drawY + drawH * 0.16 - totalOffsetY * standingH
+          : anchorY - skullH * skullTopAboveNeckFactor;
 
         ctx.save();
         if (headPick.flipX) {
           ctx.translate(hx + hDrawW / 2, 0);
           ctx.scale(-1, 1);
-          ctx.drawImage(headImg, hf.x, hf.y, hf.w, hf.h, -hDrawW / 2, hy, hDrawW, hDrawH);
+          ctx.drawImage(headDrawable, hf.x, hf.y, hf.w, hf.h, -hDrawW / 2, hy, hDrawW, hDrawH);
         } else {
-          ctx.drawImage(headImg, hf.x, hf.y, hf.w, hf.h, hx, hy, hDrawW, hDrawH);
+          ctx.drawImage(headDrawable, hf.x, hf.y, hf.w, hf.h, hx, hy, hDrawW, hDrawH);
         }
         ctx.restore();
       }
@@ -291,8 +334,9 @@ export const CroppedSpriteCanvas: React.FC<{
 
     let rafId = 0;
     const start = performance.now();
+    const safeSpeed = Math.max(0.05, animSpeed);
     const loop = (now: number) => {
-      drawAt((now - start) / 1000);
+      drawAt(((now - start) / 1000) * safeSpeed);
       rafId = requestAnimationFrame(loop);
     };
     rafId = requestAnimationFrame(loop);
@@ -309,6 +353,7 @@ export const CroppedSpriteCanvas: React.FC<{
     animState,
     dir8,
     animated,
+    animSpeed,
     pixelated,
   ]);
 

@@ -404,6 +404,40 @@ function isBuffOrControlSkill(skill: SkillDefinition): boolean {
   );
 }
 
+function unitHasSkillBuff(unit: CombatUnit, skill: SkillDefinition): boolean {
+  const s = unit.status;
+  if (skill.blessingStatBonus) return s.blessingTurns > 0;
+  if (skill.agiUpBonus) return s.agiUpTurns > 0;
+  if (skill.vigorRdBonus) return s.vigorTurns > 0;
+  if (skill.magicShieldRdBonus) return s.magicShieldTurns > 0;
+  if (skill.concentrateBonus) return s.concentrateTurns > 0;
+  if (skill.warcryForBonus) return s.warcryTurns > 0;
+  if (skill.coinFlipBuff) return s.coinFlipTurns > 0;
+  if (skill.appliesHiddenTurns) return s.hiddenTurns > 0;
+  if (skill.imbueElementTurns) return s.tempImbueTurns > 0;
+  if (skill.assumptioReductionPct) return (s.assumptioTurns ?? 0) > 0;
+  if (skill.blockRdBonus) return (s.blockRdTurns ?? 0) > 0 || (s.wardBarrierTurns ?? 0) > 0;
+  if (skill.reflectMeleePct) return (s.meleeReflectTurns ?? 0) > 0;
+  if (skill.appliesStatus === 'blessed') return s.blessedTurns > 0;
+  return false;
+}
+
+function isSkillPositiveAllyBuff(skill: SkillDefinition): boolean {
+  return Boolean(
+    skill.blessingStatBonus ||
+      skill.agiUpBonus ||
+      skill.assumptioReductionPct ||
+      skill.blockRdBonus ||
+      skill.reflectMeleePct ||
+      skill.magicShieldRdBonus ||
+      skill.vigorRdBonus ||
+      skill.warcryForBonus ||
+      skill.concentrateBonus ||
+      skill.imbueElementTurns ||
+      skill.appliesStatus === 'blessed',
+  );
+}
+
 function buildReservedTileSet(units: CombatUnit[], ignoreUnitId?: string): Set<string> {
   const set = new Set<string>();
   for (const u of units) {
@@ -428,6 +462,31 @@ function buildCorpseTileSet(_units: CombatUnit[], _ignoreUnitId?: string): Set<s
   return new Set<string>();
 }
 
+/**
+ * Verifica se o terreno permite ATRAVESSAR (ignora entidades vivas — atravessar entidades é sempre permitido).
+ */
+function canTraverseFootprintAt(
+  grid: TileData[][],
+  unit: CombatUnit,
+  ax: number,
+  az: number,
+): boolean {
+  const height = grid.length;
+  const width = grid[0]?.length ?? 0;
+  const fp = getUnitFootprintSize(unit);
+  if (ax < 0 || az < 0 || ax + fp > width || az + fp > height) return false;
+  for (let dz = 0; dz < fp; dz++) {
+    for (let dx = 0; dx < fp; dx++) {
+      const tile = grid[az + dz]?.[ax + dx];
+      if (!tile || !isTilePassableForUnit(tile, unit)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Verifica se a unidade pode PARAR na casela (terreno transitável E sem outra entidade viva/reservada).
+ */
 function canPlaceFootprintAt(
   grid: TileData[][],
   unit: CombatUnit,
@@ -461,6 +520,12 @@ const CARDINAL_DIRS: Array<[number, number]> = [
   [0, -1],
 ];
 
+/**
+ * Armazena a fila de waypoints ortogonais quando o próximo deslocamento atravessa uma ou mais
+ * entidades vivas até a primeira casela livre de parada.
+ */
+const pendingPassThroughByUnit = new Map<string, { destKey: string; waypoints: GridCoord[] }>();
+
 function findNextFluidStepToward(
   grid: TileData[][],
   units: CombatUnit[],
@@ -468,6 +533,7 @@ function findNextFluidStepToward(
   goalCoords: GridCoord[],
   reservedSet: Set<string>,
 ): GridCoord | null {
+  pendingPassThroughByUnit.delete(unit.id);
   if (goalCoords.length === 0) return null;
   const height = grid.length;
   const width = grid[0]?.length ?? 0;
@@ -478,61 +544,76 @@ function findNextFluidStepToward(
   const primaryGoal = goalCoords[0];
   const currentDist = Math.min(...goalCoords.map((g) => gridDistance(unit, g)));
 
-  // Fast BFS over up to 180 nodes — Seção 2.4 & 4.3:
-  // Caselas com corpo são TRANSITÁVEIS (cur.depth >= 0) mas NÃO OCUPÁVEIS como parada final.
+  // Dijkstra leve sobre o terreno transitável (atravessar entidades é SEMPRE permitido;
+  // parar exige casela livre). Passar por casela livre custa 10; atravessar entidade custa 13
+  // (assim a unidade desvia se houver rota livre igual, mas atravessa de imediato em gargalos).
   const startKey = `${unit.x},${unit.z}`;
-  const visited = new Set<string>([startKey]);
+  const bestCost = new Map<string, number>([[startKey, 0]]);
   const parent = new Map<string, string>();
-  const queue: Array<{ x: number; z: number; depth: number }> = [{ x: unit.x, z: unit.z, depth: 0 }];
+  const open: Array<{ x: number; z: number; cost: number; steps: number }> = [
+    { x: unit.x, z: unit.z, cost: 0, steps: 0 },
+  ];
 
   let foundKey: string | null = null;
   let bestFallbackKey: string | null = null;
   let bestFallbackScore = currentDist * 100;
 
-  let head = 0;
-  while (head < queue.length && head < 180) {
-    const cur = queue[head++];
-    if (cur.depth >= 18) continue;
+  let expanded = 0;
+  while (open.length > 0 && expanded < 480) {
+    // Pop lowest-cost node
+    let bestIdx = 0;
+    for (let i = 1; i < open.length; i++) {
+      if (open[i].cost < open[bestIdx].cost) bestIdx = i;
+    }
+    const cur = open.splice(bestIdx, 1)[0];
+    const curKey = `${cur.x},${cur.z}`;
+    if (cur.cost > (bestCost.get(curKey) ?? Infinity)) continue;
+    expanded++;
 
-    // Ordem fixa evita alternância de direção / zigue-zague quando uma unidade encontra obstáculos
+    if (cur.steps > 0) {
+      const canStopHere = canPlaceFootprintAt(grid, unit, cur.x, cur.z, reservedSet, corpseSet);
+      if (canStopHere) {
+        if (goalSet.has(curKey)) {
+          foundKey = curKey;
+          break;
+        }
+        const d = Math.min(...goalCoords.map((g) => gridDistance({ x: cur.x, z: cur.z }, g)));
+        const score = d * 100 + cur.cost * 0.35;
+        if (score < bestFallbackScore) {
+          bestFallbackScore = score;
+          bestFallbackKey = curKey;
+        }
+      }
+    }
+
+    if (cur.steps >= 36) continue;
+
     for (let i = 0; i < 4; i++) {
       const [dx, dz] = CARDINAL_DIRS[i];
       const nx = cur.x + dx;
       const nz = cur.z + dz;
       if (nx < 0 || nz < 0 || nx >= width || nz >= height) continue;
+      if (!canTraverseFootprintAt(grid, unit, nx, nz)) continue;
+
       const nKey = `${nx},${nz}`;
-      if (visited.has(nKey)) continue;
-
-      // Respeita unidades vivas/reservadas em toda profundidade para evitar rotas falsas e zigue-zague
-      const passable = canPlaceFootprintAt(grid, unit, nx, nz, reservedSet);
-      if (!passable) continue;
-
-      visited.add(nKey);
-      parent.set(nKey, `${cur.x},${cur.z}`);
-
-      const occupiableAsStop = !corpseSet.has(nKey);
-      if (goalSet.has(nKey) && occupiableAsStop) {
-        foundKey = nKey;
-        break;
+      const isFreeStop = canPlaceFootprintAt(grid, unit, nx, nz, reservedSet, corpseSet);
+      const fireExtra =
+        !unit.canFly && (grid[nz]?.[nx]?.fireTurns ?? 0) > 0 && (grid[unit.z]?.[unit.x]?.fireTurns ?? 0) === 0
+          ? 25
+          : 0;
+      const stepCost = (isFreeStop ? 10 : 13) + fireExtra;
+      const nextCost = cur.cost + stepCost;
+      if (nextCost < (bestCost.get(nKey) ?? Infinity)) {
+        bestCost.set(nKey, nextCost);
+        parent.set(nKey, curKey);
+        open.push({ x: nx, z: nz, cost: nextCost, steps: cur.steps + 1 });
       }
-
-      if (occupiableAsStop) {
-        const d = Math.min(...goalCoords.map((g) => gridDistance({ x: nx, z: nz }, g)));
-        const score = d * 100 + cur.depth * 3;
-        if (score < bestFallbackScore) {
-          bestFallbackScore = score;
-          bestFallbackKey = nKey;
-        }
-      }
-
-      queue.push({ x: nx, z: nz, depth: cur.depth + 1 });
     }
-    if (foundKey) break;
   }
 
-  let backtrack = foundKey ?? bestFallbackKey;
-  if (!backtrack) {
-    // Fallback greedy step minimizing distance to primaryGoal (preferring non-corpse stop tiles)
+  const targetKey = foundKey ?? bestFallbackKey;
+  if (!targetKey) {
+    // Fallback greedy step minimizing distance to primaryGoal (must be a free stop tile)
     let bestAdj: GridCoord | null = null;
     let bestDist = Infinity;
     for (const [dx, dz] of CARDINAL_DIRS) {
@@ -549,32 +630,60 @@ function findNextFluidStepToward(
     return null;
   }
 
-  let stepKey = backtrack;
-  while (parent.get(stepKey) && parent.get(stepKey) !== startKey) {
-    stepKey = parent.get(stepKey)!;
+  // Reconstruct full orthogonal path [p_1, p_2, ..., target]
+  const path: GridCoord[] = [];
+  let cursor: string | undefined = targetKey;
+  while (cursor && cursor !== startKey) {
+    const [px, pz] = cursor.split(',').map(Number);
+    if (Number.isNaN(px) || Number.isNaN(pz)) return null;
+    path.push({ x: px, z: pz });
+    cursor = parent.get(cursor);
   }
-  const [sx, sz] = stepKey.split(',').map(Number);
-  if (Number.isNaN(sx) || Number.isNaN(sz)) return null;
-  if (!canPlaceFootprintAt(grid, unit, sx, sz, reservedSet)) return null;
-  // Also make sure we don't step onto fire unnecessarily if avoidable
-  if (
-    !unit.canFly &&
-    (grid[sz]?.[sx]?.fireTurns ?? 0) > 0 &&
-    (grid[unit.z]?.[unit.x]?.fireTurns ?? 0) === 0
-  ) {
-    for (const [dx, dz] of CARDINAL_DIRS) {
-      const ax = unit.x + dx;
-      const az = unit.z + dz;
-      if (
-        canPlaceFootprintAt(grid, unit, ax, az, reservedSet) &&
-        (grid[az]?.[ax]?.fireTurns ?? 0) === 0 &&
-        gridDistance({ x: ax, z: az }, primaryGoal) <= currentDist
-      ) {
-        return { x: ax, z: az };
-      }
+  path.reverse();
+  if (path.length === 0) return null;
+
+  // Avança até a PRIMEIRA casela livre (não ocupada) ao longo do caminho:
+  // - Se path[0] está livre -> passo normal de 1 casela.
+  // - Se path[0] tem outra entidade -> atravessa-a fluidamente até a primeira casela livre path[m] (sem parar sobre a entidade!).
+  let stopIdx = -1;
+  for (let i = 0; i < path.length; i++) {
+    if (canPlaceFootprintAt(grid, unit, path[i].x, path[i].z, reservedSet, corpseSet)) {
+      stopIdx = i;
+      break;
     }
   }
-  return { x: sx, z: sz };
+  if (stopIdx < 0) return null;
+
+  const dest = path[stopIdx];
+  if (stopIdx === 0) {
+    // Evita pisar em fogo sem necessidade quando há passo livre adjacente equivalente
+    if (
+      !unit.canFly &&
+      (grid[dest.z]?.[dest.x]?.fireTurns ?? 0) > 0 &&
+      (grid[unit.z]?.[unit.x]?.fireTurns ?? 0) === 0
+    ) {
+      for (const [dx, dz] of CARDINAL_DIRS) {
+        const ax = unit.x + dx;
+        const az = unit.z + dz;
+        if (
+          canPlaceFootprintAt(grid, unit, ax, az, reservedSet, corpseSet) &&
+          (grid[az]?.[ax]?.fireTurns ?? 0) === 0 &&
+          gridDistance({ x: ax, z: az }, primaryGoal) <= currentDist
+        ) {
+          return { x: ax, z: az };
+        }
+      }
+    }
+    return dest;
+  }
+
+  // Travessia contínua através de entidade(s) ocupando path[0..stopIdx-1] até a casela livre `dest`
+  const waypoints = path.slice(0, stopIdx + 1);
+  pendingPassThroughByUnit.set(unit.id, {
+    destKey: `${dest.x},${dest.z}`,
+    waypoints,
+  });
+  return dest;
 }
 
 function findRetreatStepAwayFrom(
@@ -583,30 +692,92 @@ function findRetreatStepAwayFrom(
   threats: CombatUnit[],
   reservedSet: Set<string>,
 ): GridCoord | null {
+  pendingPassThroughByUnit.delete(unit.id);
   if (threats.length === 0) return null;
+  const height = grid.length;
+  const width = grid[0]?.length ?? 0;
+  const fp = getUnitFootprintSize(unit);
   const curMinDist = Math.min(...threats.map((t) => unitGridDistance(unit, t)));
-  let best: GridCoord | null = null;
-  let bestScore = curMinDist * 10;
 
+  // 1. Primeiro verifica caselas livres adjacentes (recuo de 1 passo)
+  let bestAdj: GridCoord | null = null;
+  let bestAdjScore = curMinDist * 10;
   for (const [dx, dz] of CARDINAL_DIRS) {
     const nx = unit.x + dx;
     const nz = unit.z + dz;
     if (!canPlaceFootprintAt(grid, unit, nx, nz, reservedSet)) continue;
     const minDist = Math.min(
-      ...threats.map((t) =>
-        unitGridDistance({ x: nx, z: nz, footprintSize: getUnitFootprintSize(unit) }, t),
-      ),
+      ...threats.map((t) => unitGridDistance({ x: nx, z: nz, footprintSize: fp }, t)),
     );
     const tile = grid[nz]?.[nx];
     const firePenalty = !unit.canFly && (tile?.fireTurns ?? 0) > 0 ? -40 : 0;
     const elevBonus = (tile?.elevation ?? 0) * 2;
     const score = minDist * 10 + elevBonus + firePenalty;
-    if (score > bestScore) {
-      bestScore = score;
-      best = { x: nx, z: nz };
+    if (score > bestAdjScore) {
+      bestAdjScore = score;
+      bestAdj = { x: nx, z: nz };
     }
   }
-  return best;
+  if (bestAdj) return bestAdj;
+
+  // 2. Se estiver encaixotado atrás de aliados/entidades, atravessa-os até a primeira casela livre de recuo (até 5 passos)
+  const startKey = `${unit.x},${unit.z}`;
+  const visited = new Set<string>([startKey]);
+  const parent = new Map<string, string>();
+  const queue: Array<{ x: number; z: number; depth: number }> = [{ x: unit.x, z: unit.z, depth: 0 }];
+  let bestKey: string | null = null;
+  let bestScore = curMinDist * 10;
+
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    if (cur.depth >= 5) continue;
+    for (const [dx, dz] of CARDINAL_DIRS) {
+      const nx = cur.x + dx;
+      const nz = cur.z + dz;
+      if (nx < 0 || nz < 0 || nx >= width || nz >= height) continue;
+      const nKey = `${nx},${nz}`;
+      if (visited.has(nKey)) continue;
+      if (!canTraverseFootprintAt(grid, unit, nx, nz)) continue;
+      visited.add(nKey);
+      parent.set(nKey, `${cur.x},${cur.z}`);
+
+      if (canPlaceFootprintAt(grid, unit, nx, nz, reservedSet)) {
+        const minDist = Math.min(
+          ...threats.map((t) => unitGridDistance({ x: nx, z: nz, footprintSize: fp }, t)),
+        );
+        const tile = grid[nz]?.[nx];
+        const firePenalty = !unit.canFly && (tile?.fireTurns ?? 0) > 0 ? -40 : 0;
+        const elevBonus = (tile?.elevation ?? 0) * 2;
+        const score = minDist * 10 + elevBonus + firePenalty - cur.depth * 2;
+        if (score > bestScore) {
+          bestScore = score;
+          bestKey = nKey;
+        }
+        continue; // Não precisa aprofundar após encontrar casela livre nessa direção
+      }
+      queue.push({ x: nx, z: nz, depth: cur.depth + 1 });
+    }
+  }
+
+  if (!bestKey) return null;
+  const path: GridCoord[] = [];
+  let cursor: string | undefined = bestKey;
+  while (cursor && cursor !== startKey) {
+    const [px, pz] = cursor.split(',').map(Number);
+    path.push({ x: px, z: pz });
+    cursor = parent.get(cursor);
+  }
+  path.reverse();
+  if (path.length === 0) return null;
+  const dest = path[path.length - 1];
+  if (path.length > 1) {
+    pendingPassThroughByUnit.set(unit.id, {
+      destKey: `${dest.x},${dest.z}`,
+      waypoints: path,
+    });
+  }
+  return dest;
 }
 
 function isUnitBusyActing(unit: CombatUnit): boolean {
@@ -636,19 +807,33 @@ function startUnitFluidStep(
     isUnitImmobile(unit) ||
     isUnitIncapacitated(unit)
   ) {
+    pendingPassThroughByUnit.delete(unit.id);
     return false;
   }
+
+  const destKey = `${nx},${nz}`;
+  const pending = pendingPassThroughByUnit.get(unit.id);
+  pendingPassThroughByUnit.delete(unit.id);
+
+  const waypoints: GridCoord[] =
+    pending && pending.destKey === destKey && pending.waypoints.length > 0
+      ? pending.waypoints
+      : [{ x: nx, z: nz }];
+  const firstHop = waypoints[0];
+  const remainingWaypoints = waypoints.slice(1);
+
   const speedTilesPerSec = computeUnitTilesPerSec(unit);
   rt.isMoving = true;
   rt.moveFromX = unit.x;
   rt.moveFromZ = unit.z;
-  rt.moveToX = nx;
-  rt.moveToZ = nz;
+  rt.moveToX = firstHop.x;
+  rt.moveToZ = firstHop.z;
   rt.moveProgress = 0;
   rt.moveStepDurationSec = Math.max(0.18, 1 / speedTilesPerSec);
   rt.reservedTile = { x: nx, z: nz };
+  rt.passThroughWaypoints = remainingWaypoints.length > 0 ? remainingWaypoints : undefined;
   rt.stuckTicks = 0;
-  unit.facing = Math.atan2(nx - unit.x, nz - unit.z);
+  unit.facing = Math.atan2(firstHop.x - unit.x, firstHop.z - unit.z);
 
   const fp = getUnitFootprintSize(unit);
   for (let dz = 0; dz < fp; dz++) {
@@ -1009,8 +1194,108 @@ function pickAllyByPriority(
     return fragile ?? actor;
   }
 
+  if (priority === 'ally_missing_buff') {
+    const sorted = [...living].sort((a, b) => {
+      const aSelf = a.id === actor.id ? 1 : 0;
+      const bSelf = b.id === actor.id ? 1 : 0;
+      if (aSelf !== bSelf) return aSelf - bSelf;
+      const da = unitGridDistance(actor, a);
+      const db = unitGridDistance(actor, b);
+      if (da !== db) return da - db;
+      return a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp);
+    });
+    return sorted[0];
+  }
+
   // lowest_hp_ally or default
   return [...living].sort((a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp))[0];
+}
+
+/**
+ * Seleciona candidatos aliados elegíveis que AINDA NÃO possuem o buff desta habilidade,
+ * ordenados para rotacionar de forma justa por todo o grupo (priorizando quem está no alcance
+ * e quem está há mais tempo sem o buff, sem travar no mesmo aliado).
+ */
+function pickUnbuffedAlliesInOrder(
+  actor: CombatUnit,
+  allies: CombatUnit[],
+  skill: SkillDefinition,
+  priority: DoctrineTargetPriority,
+  profileTargetAllyDraftId?: string | null,
+  conditionFilter?: DoctrineStatusFilter,
+  explicitRuleAllyId?: string | null,
+): CombatUnit[] {
+  const living = allies.filter((a) => {
+    if (!a.alive || a.npcEscaped) return false;
+    if (skill.targetType === 'ally' && a.id === actor.id) return false;
+    return true;
+  });
+  if (living.length === 0) return [];
+
+  // Regra travada explicitamente em 1 aliado específico (ou 'self')
+  if (explicitRuleAllyId === 'self') {
+    if (skill.targetType === 'ally') return [];
+    return unitHasSkillBuff(actor, skill) ? [] : [actor];
+  }
+  if (explicitRuleAllyId) {
+    const match = living.find(
+      (a) => a.draftId === explicitRuleAllyId || a.id === explicitRuleAllyId,
+    );
+    if (!match) return [];
+    return unitHasSkillBuff(match, skill) ? [] : [match];
+  }
+  if (priority === 'self') {
+    if (skill.targetType === 'ally') return [];
+    return unitHasSkillBuff(actor, skill) ? [] : [actor];
+  }
+
+  const unbuffed = living.filter((a) => !unitHasSkillBuff(a, skill));
+  if (unbuffed.length === 0) return [];
+
+  const effRange = getEffectiveSkillRange(actor, skill);
+  const lastBuffTime = (u: CombatUnit) => u.rt?.lastBuffedBySkillSec?.[skill.id] ?? -999;
+
+  return [...unbuffed].sort((a, b) => {
+    const inRangeA = unitGridDistance(actor, a) <= effRange ? 0 : 1;
+    const inRangeB = unitGridDistance(actor, b) <= effRange ? 0 : 1;
+    if (inRangeA !== inRangeB) return inRangeA - inRangeB;
+
+    if (priority === 'escort_target') {
+      const isEscort = (u: CombatUnit) =>
+        Boolean(
+          (profileTargetAllyDraftId &&
+            (u.draftId === profileTargetAllyDraftId || u.id === profileTargetAllyDraftId)) ||
+            (u.isEscortNpc && u.npcRescued !== false) ||
+            (u.cargoCarriedCount ?? 0) > 0,
+        );
+      const ea = isEscort(a) ? 0 : 1;
+      const eb = isEscort(b) ? 0 : 1;
+      if (ea !== eb) return ea - eb;
+    } else if (priority === 'ally_under_condition') {
+      const ca = unitHasConditionFilter(a, conditionFilter) ? 0 : 1;
+      const cb = unitHasConditionFilter(b, conditionFilter) ? 0 : 1;
+      if (ca !== cb) return ca - cb;
+    } else if (priority === 'lowest_hp_ally') {
+      const pa = a.hp / Math.max(1, a.maxHp);
+      const pb = b.hp / Math.max(1, b.maxHp);
+      if (Math.abs(pa - pb) > 0.05) return pa - pb;
+    } else {
+      // 'ally_missing_buff' (padrão de buffar geral): outros aliados antes de si, depois rotação justa
+      const selfA = a.id === actor.id ? 1 : 0;
+      const selfB = b.id === actor.id ? 1 : 0;
+      if (selfA !== selfB) return selfA - selfB;
+    }
+
+    // Rotação justa (round-robin): quem está há mais tempo sem receber este buff vem primeiro
+    const ta = lastBuffTime(a);
+    const tb = lastBuffTime(b);
+    if (Math.abs(ta - tb) > 0.05) return ta - tb;
+
+    const da = unitGridDistance(actor, a);
+    const db = unitGridDistance(actor, b);
+    if (da !== db) return da - db;
+    return a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp);
+  });
 }
 
 function pickBestElementForSkill(
@@ -1164,6 +1449,7 @@ function tryExecuteRealtimeSkill(
             ...u.rt,
             isMoving: false,
             reservedTile: null,
+            passThroughWaypoints: undefined,
             moveFromX: u.x,
             moveFromZ: u.z,
             moveToX: u.x,
@@ -1203,23 +1489,31 @@ function tryExecuteRealtimeSkill(
     return { executed: false, state, visuals: [], sounds: [] };
   }
 
+  const actorTeam = state.units.find((p) => p.id === actorId)?.team;
   const elapsedNow = state.rtElapsedSec ?? 0;
   const damagedTargetIds = new Set<string>();
+  const provokedEnemyIds = new Set<string>();
   let closestEnemyTargetId: string | undefined;
   let closestEnemyDist = Infinity;
-  if (damaging) {
-    for (const u of res.state.units) {
-      if (u.id === actorId) continue;
-      const prevUnit = state.units.find((p) => p.id === u.id);
-      if (prevUnit && u.hp < prevUnit.hp) {
-        damagedTargetIds.add(u.id);
+
+  // Qualquer ataque ou habilidade hostil contra um monstro passivo/territorial o torna agressivo de qualquer distância
+  if (targetAtCoord && actorTeam && targetAtCoord.team !== actorTeam && targetAtCoord.isMonster) {
+    provokedEnemyIds.add(targetAtCoord.id);
+  }
+  for (const u of res.state.units) {
+    if (u.id === actorId) continue;
+    const prevUnit = state.units.find((p) => p.id === u.id);
+    if (prevUnit && u.hp < prevUnit.hp) {
+      damagedTargetIds.add(u.id);
+      if (actorTeam && u.team !== actorTeam && u.isMonster) {
+        provokedEnemyIds.add(u.id);
       }
-      if (u.team !== state.units.find((p) => p.id === actorId)?.team) {
-        const d = gridDistance(u, { x: tx, z: tz });
-        if (d < closestEnemyDist) {
-          closestEnemyDist = d;
-          closestEnemyTargetId = u.id;
-        }
+    }
+    if (damaging && actorTeam && u.team !== actorTeam) {
+      const d = gridDistance(u, { x: tx, z: tz });
+      if (d < closestEnemyDist) {
+        closestEnemyDist = d;
+        closestEnemyTargetId = u.id;
       }
     }
   }
@@ -1233,18 +1527,31 @@ function tryExecuteRealtimeSkill(
           ...u.rt,
           skillCooldownsSec: { ...u.rt.skillCooldownsSec },
           combatTags: u.rt.combatTags ? [...u.rt.combatTags] : [],
+          passThroughWaypoints: u.rt.passThroughWaypoints
+            ? u.rt.passThroughWaypoints.map((c) => ({ ...c }))
+            : undefined,
         }
       : createInitialUnitRt(u, idx);
 
+    let territorialEngaged = u.territorialEngaged;
     if (damagedTargetIds.has(u.id)) {
       rt.lastDamagedAtSec = elapsedNow;
       rt.lastDamagedByUnitId = actorId;
+      rt.tookFirstDamage = true;
+    }
+    if (provokedEnemyIds.has(u.id) && u.alive && u.isMonster) {
+      if (!territorialEngaged) {
+        territorialEngaged = true;
+        rt.decisionTimerSec = 0;
+      }
+      rt.ambushRevealed = true;
     }
 
     if (prevUnit && (prevUnit.x !== u.x || prevUnit.z !== u.z)) {
       // Unit was displaced by dash, teleport, or knockback — clear step & snap smoothly
       rt.isMoving = false;
       rt.reservedTile = null;
+      rt.passThroughWaypoints = undefined;
       rt.moveFromX = u.x;
       rt.moveFromZ = u.z;
       rt.moveToX = u.x;
@@ -1254,10 +1561,23 @@ function tryExecuteRealtimeSkill(
       rt.worldZ = u.z;
     }
 
+    if (
+      isFriendlySupportTarget &&
+      targetAtCoord &&
+      u.id === targetAtCoord.id &&
+      isSkillPositiveAllyBuff(skill)
+    ) {
+      rt.lastBuffedBySkillSec = {
+        ...(rt.lastBuffedBySkillSec ?? {}),
+        [skill.id]: elapsedNow,
+      };
+    }
+
     if (u.id === actorId) {
       // Garantir que agir interrompe/bloqueia movimento simultâneo
       rt.isMoving = false;
       rt.reservedTile = null;
+      rt.passThroughWaypoints = undefined;
       rt.moveFromX = u.x;
       rt.moveFromZ = u.z;
       rt.moveToX = u.x;
@@ -1270,7 +1590,13 @@ function tryExecuteRealtimeSkill(
       rt.attackIntervalSec = interval;
       const effCdRounds = getEffectiveSkillCooldown(u, skill);
       if (!skill.isBasicAttack && effCdRounds > 0) {
-        rt.skillCooldownsSec[skill.id] = effCdRounds * RT_ROUND_DURATION_SEC;
+        const rawCdSec = effCdRounds * RT_ROUND_DURATION_SEC;
+        // Buffs de suporte de alvo único em aliado (Bênção, Aumentar Agilidade) têm recarga ágil (1,0s)
+        // para permitir buffar o grupo inteiro antes que o primeiro buff expire.
+        rt.skillCooldownsSec[skill.id] =
+          isFriendlySupportTarget && (skill.blessingStatBonus || skill.agiUpBonus)
+            ? Math.min(rawCdSec, 1.0)
+            : rawCdSec;
       }
       if (skill.isBasicAttack) {
         rt.attackCooldownSec = interval;
@@ -1290,7 +1616,7 @@ function tryExecuteRealtimeSkill(
       rt.lastActionLabel = skill.name;
     }
 
-    return { ...u, rt };
+    return { ...u, territorialEngaged, rt };
   });
 
   return {
@@ -1754,6 +2080,26 @@ function evaluateSingleDoctrineClause(
         return {
           matched: res.matched,
           failReason: `${res.count}/${res.total} aliados com condição ativa`,
+        };
+      }
+      case 'ally_missing_buff': {
+        const livingAllies = allies.filter((a) => a.alive && !a.npcEscaped);
+        const buffFilter: DoctrineStatusFilter =
+          clause.conditionFilter && clause.conditionFilter !== 'any'
+            ? clause.conditionFilter
+            : 'any_buff';
+        const res = evalQuantified(
+          livingAllies,
+          (a) => !unitHasConditionFilter(a, buffFilter),
+          clause,
+          1,
+        );
+        return {
+          matched: res.matched,
+          failReason:
+            res.count === 0
+              ? 'todos os aliados já possuem o buff'
+              : `${res.count}/${res.total} aliados sem o buff`,
         };
       }
       case 'ally_died': {
@@ -3310,12 +3656,13 @@ function evaluateHeroDoctrine(
           break;
         }
         const isAllyPriority =
+          rule.targetPriority === 'ally_missing_buff' ||
           rule.targetPriority === 'lowest_hp_ally' ||
           rule.targetPriority === 'ally_under_condition' ||
           rule.targetPriority === 'escort_target' ||
           rule.targetPriority === 'self';
         const isAllySupportSkill = Boolean(
-          sk.healBase || sk.blessingStatBonus || sk.agiUpBonus || sk.cleanseNegativeCount,
+          sk.healBase || isSkillPositiveAllyBuff(sk) || sk.cleanseNegativeCount,
         );
         const treatAsAllyTarget =
           sk.targetType === 'ally' ||
@@ -3327,35 +3674,51 @@ function evaluateHeroDoctrine(
                 (isAllyPriority || Boolean(rule.targetAllyDraftId) || isAllySupportSkill))));
 
         if (sk.targetType === 'self' || sk.targetType === 'area_3x3_self') {
+          if (isSkillPositiveAllyBuff(sk) && unitHasSkillBuff(hero, sk)) break;
           const r = tryExecuteRealtimeSkill(curState, hero.id, sk, hero.x, hero.z, options);
           if (r.executed) {
             const nextSt = finalizeRuleExecution(r.state, `${sk.name} · ${sk.pmCost} PM`, undefined, true);
             return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
           }
         } else if (treatAsAllyTarget) {
-          const buffFilteredAllies =
-            !rule.targetAllyDraftId && (sk.blessingStatBonus || sk.agiUpBonus)
-              ? allies.filter((a) => {
-                  if (!a.alive || a.npcEscaped) return false;
-                  if (sk.blessingStatBonus && a.status.blessingTurns > 0) return false;
-                  if (sk.agiUpBonus && a.status.agiUpTurns > 0) return false;
-                  return true;
-                })
-              : allies;
-          if (!rule.targetAllyDraftId && (sk.blessingStatBonus || sk.agiUpBonus) && buffFilteredAllies.length === 0) {
+          const effR = getEffectiveSkillRange(hero, sk);
+          if (isSkillPositiveAllyBuff(sk)) {
+            const unbuffedCandidates = pickUnbuffedAlliesInOrder(
+              hero,
+              allies,
+              sk,
+              rule.targetPriority,
+              doctrine.targetAllyDraftId,
+              rule.conditionFilter,
+              rule.targetAllyDraftId,
+            );
+            if (unbuffedCandidates.length === 0) break;
+            // Tenta conjurar no primeiro aliado elegível dentro do alcance e com LoS livre
+            for (const cand of unbuffedCandidates) {
+              if (unitGridDistance(hero, cand) <= effR) {
+                const r = tryExecuteRealtimeSkill(curState, hero.id, sk, cand.x, cand.z, options);
+                if (r.executed) {
+                  const nextSt = finalizeRuleExecution(r.state, `${sk.name} em ${cand.name} · ${sk.pmCost} PM`, undefined, true);
+                  return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
+                }
+              }
+            }
+            // Nenhum sem buff pôde ser conjurado de onde estou: aproxima-se do candidato prioritário
+            const moveTarget = unbuffedCandidates.find((c) => c.id !== hero.id);
+            if (moveTarget && tryMoveTowardUnit(moveTarget, Math.max(1, effR))) {
+              curState = finalizeRuleExecution(curState, `Aproximando p/ ${sk.name} em ${moveTarget.name}`);
+              return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+            }
             break;
           }
           const ally = pickAllyByPriority(
             hero,
-            buffFilteredAllies.length > 0 ? buffFilteredAllies : allies,
+            allies,
             rule.targetPriority,
             doctrine.targetAllyDraftId,
             rule.conditionFilter,
             rule.targetAllyDraftId,
           );
-          if (sk.blessingStatBonus && ally.status.blessingTurns > 0) break;
-          if (sk.agiUpBonus && ally.status.agiUpTurns > 0) break;
-          const effR = getEffectiveSkillRange(hero, sk);
           if (unitGridDistance(hero, ally) <= effR) {
             const r = tryExecuteRealtimeSkill(curState, hero.id, sk, ally.x, ally.z, options);
             if (r.executed) {
@@ -3534,24 +3897,51 @@ function evaluateHeroDoctrine(
             canSpendPmWithStanceFloor(hero, s, activeStance, options),
         );
         if (buffSkills.length === 0) break;
-        for (const sk of buffSkills) {
-          if (sk.vigorRdBonus && hero.status.vigorTurns > 0) continue;
-          if (sk.magicShieldRdBonus && hero.status.magicShieldTurns > 0) continue;
-          if (sk.concentrateBonus && hero.status.concentrateTurns > 0) continue;
-          if (sk.warcryForBonus && hero.status.warcryTurns > 0) continue;
-          if (sk.coinFlipBuff && hero.status.coinFlipTurns > 0) continue;
-          if (sk.appliesHiddenTurns && hero.status.hiddenTurns > 0) continue;
-          if (sk.imbueElementTurns && hero.status.tempImbueTurns > 0) continue;
 
-          const isAllyBuffTarget =
-            sk.targetType === 'ally' ||
-            sk.targetType === 'self_or_ally' ||
-            sk.targetType === 'area_3x3_ally' ||
-            (sk.targetType === 'enemy_or_ally' &&
-              rule.targetSide !== 'enemy' &&
-              Boolean(sk.blessingStatBonus || sk.agiUpBonus || sk.healBase || sk.cleanseNegativeCount));
+        // Prioriza buffs de grupo/aliado com mais aliados ainda sem aquele efeito (rotacionando Bênção & Agi Up de forma equilibrada)
+        const isAllyBuffSkillFn = (sk: SkillDefinition) =>
+          sk.targetType === 'ally' ||
+          sk.targetType === 'self_or_ally' ||
+          sk.targetType === 'area_3x3_ally' ||
+          (sk.targetType === 'enemy_or_ally' &&
+            rule.targetSide !== 'enemy' &&
+            Boolean(isSkillPositiveAllyBuff(sk) || sk.healBase || sk.cleanseNegativeCount));
+
+        const sortedBuffSkills = [...buffSkills].sort((a, b) => {
+          const allyA = isAllyBuffSkillFn(a) && isSkillPositiveAllyBuff(a) ? 0 : 1;
+          const allyB = isAllyBuffSkillFn(b) && isSkillPositiveAllyBuff(b) ? 0 : 1;
+          if (allyA !== allyB) return allyA - allyB;
+          if (allyA === 0 && allyB === 0) {
+            const unbA = pickUnbuffedAlliesInOrder(
+              hero,
+              allies,
+              a,
+              rule.targetPriority,
+              doctrine.targetAllyDraftId,
+              rule.conditionFilter,
+              rule.targetAllyDraftId,
+            ).length;
+            const unbB = pickUnbuffedAlliesInOrder(
+              hero,
+              allies,
+              b,
+              rule.targetPriority,
+              doctrine.targetAllyDraftId,
+              rule.conditionFilter,
+              rule.targetAllyDraftId,
+            ).length;
+            if (unbA !== unbB) return unbB - unbA;
+          }
+          return 0;
+        });
+
+        let deferredMoveForBuff: { skill: SkillDefinition; ally: CombatUnit; effR: number } | null = null;
+
+        for (const sk of sortedBuffSkills) {
+          const isAllyBuffTarget = isAllyBuffSkillFn(sk);
 
           if (sk.targetType === 'self' || sk.targetType === 'area_3x3_self') {
+            if (isSkillPositiveAllyBuff(sk) && unitHasSkillBuff(hero, sk)) continue;
             const elem = pickBestElementForSkill(sk, preferredEnemies[0] ?? null);
             const r = tryExecuteRealtimeSkill(curState, hero.id, sk, hero.x, hero.z, options, elem);
             if (r.executed) {
@@ -3559,35 +3949,45 @@ function evaluateHeroDoctrine(
               return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
             }
           } else if (isAllyBuffTarget) {
-            const eligibleAllies = rule.targetAllyDraftId
-              ? allies
-              : allies.filter((a) => {
-                  if (!a.alive || a.npcEscaped) return false;
-                  if (sk.blessingStatBonus && a.status.blessingTurns > 0) return false;
-                  if (sk.agiUpBonus && a.status.agiUpTurns > 0) return false;
-                  return true;
-                });
-            if (!rule.targetAllyDraftId && eligibleAllies.length === 0) continue;
-            const ally = pickAllyByPriority(
-              hero,
-              eligibleAllies.length > 0 ? eligibleAllies : allies,
-              rule.targetPriority,
-              doctrine.targetAllyDraftId,
-              rule.conditionFilter,
-              rule.targetAllyDraftId,
-            );
-            if (sk.blessingStatBonus && ally.status.blessingTurns > 0) continue;
-            if (sk.agiUpBonus && ally.status.agiUpTurns > 0) continue;
             const effR = getEffectiveSkillRange(hero, sk);
-            if (unitGridDistance(hero, ally) <= effR) {
-              const r = tryExecuteRealtimeSkill(curState, hero.id, sk, ally.x, ally.z, options);
-              if (r.executed) {
-                const nextSt = finalizeRuleExecution(r.state, `${sk.name} em ${ally.name} · ${sk.pmCost} PM`, undefined, true);
-                return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
+            const candidates = isSkillPositiveAllyBuff(sk)
+              ? pickUnbuffedAlliesInOrder(
+                  hero,
+                  allies,
+                  sk,
+                  rule.targetPriority,
+                  doctrine.targetAllyDraftId,
+                  rule.conditionFilter,
+                  rule.targetAllyDraftId,
+                )
+              : [
+                  pickAllyByPriority(
+                    hero,
+                    allies,
+                    rule.targetPriority,
+                    doctrine.targetAllyDraftId,
+                    rule.conditionFilter,
+                    rule.targetAllyDraftId,
+                  ),
+                ];
+            if (candidates.length === 0) continue;
+
+            // Primeiro tenta conjurar imediatamente em qualquer aliado elegível no alcance e com LoS
+            for (const cand of candidates) {
+              if (unitGridDistance(hero, cand) <= effR) {
+                const r = tryExecuteRealtimeSkill(curState, hero.id, sk, cand.x, cand.z, options);
+                if (r.executed) {
+                  const nextSt = finalizeRuleExecution(r.state, `${sk.name} em ${cand.name} · ${sk.pmCost} PM`, undefined, true);
+                  return { state: nextSt, visuals: r.visuals, sounds: r.sounds, gridChanged: false, contractChanged: false };
+                }
               }
-            } else if (ally.id !== hero.id && tryMoveTowardUnit(ally, Math.max(1, effR))) {
-              curState = finalizeRuleExecution(curState, `Aproximando p/ ${sk.name} em ${ally.name}`);
-              return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+            }
+            // Guarda candidato fora de alcance caso nenhuma outra skill de buff possa ser lançada agora
+            if (!deferredMoveForBuff) {
+              const outOfRange = candidates.find((c) => c.id !== hero.id);
+              if (outOfRange) {
+                deferredMoveForBuff = { skill: sk, ally: outOfRange, effR };
+              }
             }
           } else if (preferredEnemies.length > 0 && (sk.targetType !== 'enemy_or_ally' || rule.targetSide === 'enemy')) {
             const { enemy, commitmentNote } = resolveEnemyTargetWithCommitment(
@@ -3604,6 +4004,14 @@ function evaluateHeroDoctrine(
               }
             }
           }
+        }
+
+        if (deferredMoveForBuff && tryMoveTowardUnit(deferredMoveForBuff.ally, Math.max(1, deferredMoveForBuff.effR))) {
+          curState = finalizeRuleExecution(
+            curState,
+            `Aproximando p/ ${deferredMoveForBuff.skill.name} em ${deferredMoveForBuff.ally.name}`,
+          );
+          return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
         }
         break;
       }
@@ -3907,6 +4315,7 @@ function evaluateHeroDoctrine(
         break;
       }
 
+      case 'escort_ally':
       case 'keep_distance_from_ally': {
         const otherLivingAllies = allies.filter((a) => a.id !== hero.id && a.alive && !a.npcEscaped);
         const ally = pickAllyByPriority(
@@ -3920,31 +4329,128 @@ function evaluateHeroDoctrine(
         if (!ally || ally.id === hero.id || isUnitImmobile(hero)) break;
         const desiredDist = Math.max(1, Math.min(8, rule.actionDistance ?? 3));
         const currentDist = unitGridDistance(hero, ally);
+        const gridH = curState.grid.length;
+        const gridW = curState.grid[0]?.length ?? 0;
+
+        const minEnemyDistAt = (tx: number, tz: number): number => {
+          if (preferredEnemies.length === 0) return 6;
+          return Math.min(
+            ...preferredEnemies.map((e) =>
+              unitGridDistance({ x: tx, z: tz, footprintSize: getUnitFootprintSize(hero) }, e),
+            ),
+          );
+        };
+
+        // Coleta as melhores caselas seguras no anel de distância exata X do aliado
+        const findSafeRingGoals = (): GridCoord[] => {
+          const exactRing: Array<{ x: number; z: number; score: number }> = [];
+          for (let z = Math.max(0, ally.z - desiredDist - 1); z <= Math.min(gridH - 1, ally.z + desiredDist + 1); z++) {
+            for (let x = Math.max(0, ally.x - desiredDist - 1); x <= Math.min(gridW - 1, ally.x + desiredDist + 1); x++) {
+              if (x === hero.x && z === hero.z) continue;
+              const dAlly = unitGridDistance({ x, z, footprintSize: getUnitFootprintSize(hero) }, ally);
+              if (dAlly !== desiredDist) continue;
+              if (!canPlaceFootprintAt(curState.grid, hero, x, z, reservedSet)) continue;
+              const tile = curState.grid[z]?.[x];
+              const firePen = !hero.canFly && (tile?.fireTurns ?? 0) > 0 ? -60 : 0;
+              const elevBonus = (tile?.elevation ?? 0) * 2;
+              const enemySafety = Math.min(6, minEnemyDistAt(x, z)) * 7;
+              const travelPen = gridDistance(hero, { x, z }) * 3;
+              exactRing.push({ x, z, score: enemySafety + elevBonus + firePen - travelPen });
+            }
+          }
+          exactRing.sort((a, b) => b.score - a.score);
+          return exactRing.slice(0, 6).map(({ x, z }) => ({ x, z }));
+        };
+
         if (currentDist > desiredDist) {
+          // Longe demais do aliado: aproxima-se buscando a casela mais segura a X casas de distância
+          const ringGoals = findSafeRingGoals();
+          if (ringGoals.length > 0 && tryMoveTowardCoord(ringGoals, `Escoltando ${ally.name} (${desiredDist} cas.)`)) {
+            curState = finalizeRuleExecution(curState, `Escoltando ${ally.name} (aproximando p/ ${desiredDist} cas.)`);
+            return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+          }
           if (tryMoveTowardUnit(ally, desiredDist)) {
-            hero.rt.lastActionLabel = `Mantendo dist. ${desiredDist} de ${ally.name}`;
-            curState = finalizeRuleExecution(curState, `Aproximando p/ dist. ${desiredDist} de ${ally.name}`);
+            hero.rt.lastActionLabel = `Escoltando ${ally.name} (${desiredDist} cas.)`;
+            curState = finalizeRuleExecution(curState, `Escoltando ${ally.name} (aproximando p/ ${desiredDist} cas.)`);
             return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
           }
         } else if (currentDist < desiredDist) {
-          const step = findRetreatStepAwayFrom(curState.grid, hero, [ally], reservedSet);
-          if (step && gridDistance(step, ally) > currentDist) {
-            startUnitFluidStep(hero, step.x, step.z, reservedSet);
-            hero.rt.lastActionLabel = `Mantendo dist. ${desiredDist} de ${ally.name}`;
-            curState = finalizeRuleExecution(curState, `Afastando p/ dist. ${desiredDist} de ${ally.name}`);
+          // Perto demais do aliado: recua de forma segura para ficar a X casas de distância (longe dos inimigos)
+          let bestAdj: GridCoord | null = null;
+          let bestAdjScore = -Infinity;
+          for (const [dx, dz] of CARDINAL_DIRS) {
+            const nx = hero.x + dx;
+            const nz = hero.z + dz;
+            if (!canPlaceFootprintAt(curState.grid, hero, nx, nz, reservedSet)) continue;
+            const dAlly = unitGridDistance({ x: nx, z: nz, footprintSize: getUnitFootprintSize(hero) }, ally);
+            if (dAlly <= currentDist) continue;
+            const tile = curState.grid[nz]?.[nx];
+            const firePen = !hero.canFly && (tile?.fireTurns ?? 0) > 0 ? -60 : 0;
+            const elevBonus = (tile?.elevation ?? 0) * 2;
+            const enemySafety = Math.min(6, minEnemyDistAt(nx, nz)) * 8;
+            const distFit = -Math.abs(dAlly - desiredDist) * 14;
+            const score = distFit + enemySafety + elevBonus + firePen;
+            if (score > bestAdjScore) {
+              bestAdjScore = score;
+              bestAdj = { x: nx, z: nz };
+            }
+          }
+          if (bestAdj && startUnitFluidStep(hero, bestAdj.x, bestAdj.z, reservedSet)) {
+            hero.rt.lastActionLabel = `Escoltando ${ally.name} (${desiredDist} cas.)`;
+            curState = finalizeRuleExecution(curState, `Escoltando ${ally.name} (recuando p/ ${desiredDist} cas.)`);
             return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
           }
+          // Se estiver encaixotado por aliados, usa o anel seguro com atravessamento de entidades
+          const ringGoals = findSafeRingGoals();
+          if (ringGoals.length > 0 && tryMoveTowardCoord(ringGoals, `Escoltando ${ally.name} (${desiredDist} cas.)`)) {
+            curState = finalizeRuleExecution(curState, `Escoltando ${ally.name} (reposicionando p/ ${desiredDist} cas.)`);
+            return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+          }
+          const retreatStep = findRetreatStepAwayFrom(curState.grid, hero, [ally], reservedSet);
+          if (retreatStep && gridDistance(retreatStep, ally) > currentDist) {
+            startUnitFluidStep(hero, retreatStep.x, retreatStep.z, reservedSet);
+            hero.rt.lastActionLabel = `Escoltando ${ally.name} (${desiredDist} cas.)`;
+            curState = finalizeRuleExecution(curState, `Escoltando ${ally.name} (recuando p/ ${desiredDist} cas.)`);
+            return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+          }
+        } else {
+          // Já está exatamente a X casas de distância: se um inimigo colou em mim, desliza pelo anel de distância X para longe dele
+          const curEnemyDist = minEnemyDistAt(hero.x, hero.z);
+          if (curEnemyDist <= 1 && preferredEnemies.length > 0) {
+            let bestSlide: GridCoord | null = null;
+            let bestSlideScore = curEnemyDist * 10;
+            for (const [dx, dz] of CARDINAL_DIRS) {
+              const nx = hero.x + dx;
+              const nz = hero.z + dz;
+              if (!canPlaceFootprintAt(curState.grid, hero, nx, nz, reservedSet)) continue;
+              const dAlly = unitGridDistance({ x: nx, z: nz, footprintSize: getUnitFootprintSize(hero) }, ally);
+              if (dAlly !== desiredDist) continue;
+              const dEnemy = minEnemyDistAt(nx, nz);
+              if (dEnemy <= curEnemyDist) continue;
+              const tile = curState.grid[nz]?.[nx];
+              const firePen = !hero.canFly && (tile?.fireTurns ?? 0) > 0 ? -60 : 0;
+              const score = dEnemy * 10 + firePen;
+              if (score > bestSlideScore) {
+                bestSlideScore = score;
+                bestSlide = { x: nx, z: nz };
+              }
+            }
+            if (bestSlide && startUnitFluidStep(hero, bestSlide.x, bestSlide.z, reservedSet)) {
+              hero.rt.lastActionLabel = `Escoltando ${ally.name} (${desiredDist} cas.)`;
+              curState = finalizeRuleExecution(curState, `Escoltando ${ally.name} (evitando corpo a corpo a ${desiredDist} cas.)`);
+              return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+            }
+          }
         }
-        // Já está à distância X — permite que regras seguintes executem (ex.: curar, buffar, atacar)
+        // Já está a X casas seguras do aliado — permite que regras seguintes executem (curar, buffar, atacar à distância)
         break;
       }
 
-      case 'protect_target':
-      case 'escort_ally': {
+      case 'protect_target': {
         // Se for sala de Defesa com caixas intactas e não houver NPC escoltado nem aliado fixo escolhido, protege a caixa prioritária
         const defenseCrates = (curState.contractRuntime?.defenseCrates ?? []).filter((c) => !c.destroyed);
         const hasActiveEscortNpc = allies.some((a) => a.alive && a.isEscortNpc && !a.npcEscaped);
-        if (rule.action === 'protect_target' && !rule.targetAllyDraftId && !hasActiveEscortNpc && defenseCrates.length > 0) {
+        if (!rule.targetAllyDraftId && !hasActiveEscortNpc && defenseCrates.length > 0) {
           const priorityCrate = [...defenseCrates].sort(
             (a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp),
           )[0];
@@ -3973,22 +4479,18 @@ function evaluateHeroDoctrine(
           break;
         }
 
-        const otherLivingAllies = allies.filter((a) => a.id !== hero.id && a.alive && !a.npcEscaped);
-        const allyPool =
-          rule.action === 'escort_ally' && otherLivingAllies.length > 0 ? otherLivingAllies : allies;
         const ally = pickAllyByPriority(
           hero,
-          allyPool,
+          allies,
           rule.targetPriority,
           doctrine.targetAllyDraftId,
           rule.conditionFilter,
           rule.targetAllyDraftId,
         );
-        const desiredFollowDist = Math.max(1, Math.min(8, rule.actionDistance ?? 2));
         const threatNearAlly = [...preferredEnemies].sort(
           (a, b) => unitGridDistance(ally, a) - unitGridDistance(ally, b),
         )[0];
-        if (rule.action === 'protect_target' && threatNearAlly && !isUnitImmobile(hero)) {
+        if (threatNearAlly && !isUnitImmobile(hero)) {
           // Posiciona-se entre o aliado protegido e a ameaça
           const midX = Math.round((ally.x + threatNearAlly.x) / 2);
           const midZ = Math.round((ally.z + threatNearAlly.z) / 2);
@@ -3999,10 +4501,10 @@ function evaluateHeroDoctrine(
             }
           }
         }
-        if (ally.id !== hero.id && unitGridDistance(hero, ally) > desiredFollowDist) {
-          if (tryMoveTowardUnit(ally, desiredFollowDist)) {
-            hero.rt.lastActionLabel = `Seguindo ${ally.name}`;
-            curState = finalizeRuleExecution(curState, `Seguindo ${ally.name} (≤ ${desiredFollowDist} cas.)`);
+        if (ally.id !== hero.id && unitGridDistance(hero, ally) > 2) {
+          if (tryMoveTowardUnit(ally, 2)) {
+            hero.rt.lastActionLabel = `Protegendo ${ally.name}`;
+            curState = finalizeRuleExecution(curState, `Aproximando p/ proteger ${ally.name}`);
             return { state: curState, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
           }
         }
@@ -4505,13 +5007,18 @@ function evaluateMonsterRealtimeAi(
   }
 
   // --- Arquétipo 17: Emboscador (Hode, Frilldora) ---
-  // Fica oculto até um alvo entrar no raio de visão de 6 caselas
+  // Fica oculto até um alvo entrar no raio de visão de 6 caselas OU até ser atacado de qualquer distância
   if (archetypeId === 'ambusher' && !monster.rt.ambushRevealed) {
+    const attackedFromAfar =
+      Boolean(monster.territorialEngaged) ||
+      Boolean(monster.rt.tookFirstDamage) ||
+      monster.rt.lastDamagedAtSec !== undefined ||
+      monster.hp < monster.maxHp;
     const nearestDist =
       visibleHeroes.length > 0
         ? Math.min(...visibleHeroes.map((h) => unitGridDistance(monster, h)))
         : 999;
-    if (nearestDist > PASSIVE_VISION_RADIUS) {
+    if (!attackedFromAfar && nearestDist > PASSIVE_VISION_RADIUS) {
       monster.status.hiddenTurns = Math.max(monster.status.hiddenTurns, 1);
       monster.rt.activeRuleLabel = `Emboscador · Oculto (aguarda ≤${PASSIVE_VISION_RADIUS} cas.)`;
       monster.rt.intentKind = 'idle';
@@ -4525,10 +5032,15 @@ function evaluateMonsterRealtimeAi(
   }
 
   // --- Arquétipo 1: Cauteloso em Bando (Poring, Drops, Poporing) ---
-  // Só engaja se houver 2 ou mais aliados vivos na luta (além de si -> total ≥ 3 ou ≥ 2 aliados vivos)
+  // Só recua se tiver < 2 aliados vivos E NÃO tiver sido atacado diretamente (ao ser atacado, revida!)
   if (archetypeId === 'cautious_pack') {
+    const provokedByAttack =
+      Boolean(monster.territorialEngaged) ||
+      Boolean(monster.rt.tookFirstDamage) ||
+      monster.rt.lastDamagedAtSec !== undefined ||
+      monster.hp < monster.maxHp;
     const otherAlliesAlive = monsterAllies.filter((a) => a.id !== monster.id).length;
-    if (otherAlliesAlive < 2) {
+    if (!provokedByAttack && otherAlliesAlive < 2) {
       monster.rt.activeRuleLabel = `Cauteloso · Recua (${otherAlliesAlive}/2 aliados)`;
       monster.rt.intentKind = 'move';
       monster.rt.intentTargetId = null;
@@ -4750,9 +5262,16 @@ function evaluateMonsterRealtimeAi(
             ...allSkills.map((s) => getEffectiveSkillRange(monster, s)),
           );
           const inRange = visibleHeroes.filter((h) => isTargetWithinAttackRange(monster, h, maxR));
-          target =
-            inRange.sort((a, b) => unitGridDistance(monster, b) - unitGridDistance(monster, a))[0] ??
-            null;
+          if (inRange.length > 0) {
+            target = inRange.sort((a, b) => unitGridDistance(monster, b) - unitGridDistance(monster, a))[0];
+          } else if (!isUnitImmobile(monster)) {
+            // Sentinelas com mobilidade (ex.: Salgueiro, Muka, Magnólia) avançam em direção ao inimigo mais próximo
+            target = [...visibleHeroes].sort(
+              (a, b) => unitGridDistance(monster, a) - unitGridDistance(monster, b),
+            )[0] ?? null;
+          } else {
+            target = null;
+          }
           break;
         }
         case 'agile_flier':
@@ -5036,6 +5555,56 @@ function evaluateMonsterRealtimeAi(
           }
         }
       }
+    } else if (sk.targetType === 'dash_tile') {
+      // Habilidades de teleporte / avanço em casela vazia (ex.: Teleporte do Besouro-Ladrão Dourado)
+      // Usadas para fechar distância quando o alvo está fora do alcance de ataque básico!
+      const basicR = basicSkill ? getEffectiveSkillRange(monster, basicSkill) : Math.max(1, monster.weaponRange);
+      const curDistToTarget = unitGridDistance(monster, target);
+      if (curDistToTarget > basicR && !isUnitImmobile(monster)) {
+        const maxDash = Math.max(1, sk.dashRange ?? sk.range ?? 4);
+        const fp = getUnitFootprintSize(monster);
+        const mapH = state.grid.length;
+        const mapW = state.grid[0]?.length ?? 0;
+        let bestTile: GridCoord | null = null;
+        let bestDist = curDistToTarget;
+        const minX = Math.max(0, monster.x - maxDash);
+        const maxX = Math.min(mapW - fp, monster.x + maxDash);
+        const minZ = Math.max(0, monster.z - maxDash);
+        const maxZ = Math.min(mapH - fp, monster.z + maxDash);
+        for (let tz = minZ; tz <= maxZ; tz++) {
+          for (let tx = minX; tx <= maxX; tx++) {
+            if (tx === monster.x && tz === monster.z) continue;
+            if (gridDistance(monster, { x: tx, z: tz }) > maxDash) continue;
+            if (!canPlaceFootprintAt(state.grid, monster, tx, tz, reservedSet)) continue;
+            const dAfter = unitGridDistance({ x: tx, z: tz, footprintSize: fp }, target);
+            if (dAfter < bestDist) {
+              bestDist = dAfter;
+              bestTile = { x: tx, z: tz };
+            }
+          }
+        }
+        // Teleporta/avança se alcançar o alvo ou cortar pelo menos 2 caselas de distância
+        if (bestTile && (bestDist <= basicR || curDistToTarget - bestDist >= 2)) {
+          const r = tryExecuteRealtimeSkill(state, monster.id, sk, bestTile.x, bestTile.z, options);
+          if (r.executed) {
+            const m = r.state.units.find((u) => u.id === monster.id);
+            if (m?.rt) {
+              m.rt.activeRuleLabel = `${archMeta.name} · ${sk.name}`;
+              m.rt.intentKind = 'move';
+              m.rt.intentTargetId = target.id;
+              m.rt.intentTargetCoord = bestTile;
+            }
+            return {
+              state: r.state,
+              visuals: r.visuals,
+              sounds: r.sounds,
+              gridChanged: false,
+              contractChanged: false,
+              bossSkillEvent: makeBossSkillNotice(sk),
+            };
+          }
+        }
+      }
     } else {
       const effR = getEffectiveSkillRange(monster, sk);
       if (isTargetWithinAttackRange(monster, target, effR)) {
@@ -5084,49 +5653,62 @@ function evaluateMonsterRealtimeAi(
     return { state, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
   }
 
-  // --- 3. Movimentação fluida (respeitando restrições de arquétipo) ---
+  // --- 3. Movimentação fluida — NENHUM inimigo com mobilidade fica parado tomando ataque à distância ---
   // Nunca anda se já estiver no alcance de ataque do alvo
   if (isTargetWithinAttackRange(monster, target, effRange)) {
     return { state, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
   }
-  // Sentinela Imóvel e Casulo Defensivo nunca perseguem
-  if (archetypeId === 'immobile_sentinel' || archetypeId === 'defensive_cocoon') {
-    monster.rt.activeRuleLabel = `${archMeta.name} · Mantém posição`;
-    monster.rt.intentKind = 'idle';
-    monster.rt.intentTargetId = null;
-    return { state, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
-  }
-  // Tanque Blindado segura gargalo sem perseguir alvos distantes (>3 caselas)
-  if (archetypeId === 'armored_tank' && distToTarget > 3) {
-    monster.rt.activeRuleLabel = 'Tanque Blindado · Bloqueando gargalo';
+  // Apenas unidades fisicamente imóveis (speed <= 0, enraizadas, casulo travado ou incubadora estática) não se movem
+  if (isUnitImmobile(monster)) {
+    monster.rt.activeRuleLabel = `${archMeta.name} · Imóvel`;
     monster.rt.intentKind = 'idle';
     monster.rt.intentTargetId = target.id;
     return { state, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
   }
 
-  if (!isUnitImmobile(monster)) {
-    const mapH = state.grid.length;
-    const mapW = state.grid[0]?.length ?? 0;
-    const moveGoals =
-      effRange <= 1
-        ? getSurroundingRingCoordsForUnit(target, mapW, mapH, false)
-        : [getClosestFootprintTile(target, monster)];
-    const step = findNextFluidStepToward(
-      state.grid,
-      state.units,
-      monster,
-      moveGoals.length > 0 ? moveGoals : [getClosestFootprintTile(target, monster)],
-      reservedSet,
-    );
-    if (step) {
-      startUnitFluidStep(monster, step.x, step.z, reservedSet);
-      monster.rt.activeRuleLabel = `${archMeta.name} → ${target.name}`;
-      monster.rt.intentKind = archetypeId === 'flanker' || archetypeId === 'kamikaze' ? 'move' : 'attack';
-      monster.rt.intentTargetId = target.id;
-      return { state, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+  const mapH = state.grid.length;
+  const mapW = state.grid[0]?.length ?? 0;
+  const fp = getUnitFootprintSize(monster);
+  let moveGoals: GridCoord[] = [];
+  if (effRange <= 1 && fp > 1) {
+    // Para monstros 2×2 / 3×3 (ex.: Besouro-Ladrão Dourado, Golem, Sasquatch, Eddga),
+    // calcula todas as âncoras válidas adjacentes ao alvo sem sobrepor a casela dele!
+    const tFp = getUnitFootprintSize(target);
+    const minAx = Math.max(0, target.x - fp);
+    const maxAx = Math.min(mapW - fp, target.x + tFp);
+    const minAz = Math.max(0, target.z - fp);
+    const maxAz = Math.min(mapH - fp, target.z + tFp);
+    for (let az = minAz; az <= maxAz; az++) {
+      for (let ax = minAx; ax <= maxAx; ax++) {
+        if (unitGridDistance({ x: ax, z: az, footprintSize: fp }, target) === 1) {
+          moveGoals.push({ x: ax, z: az });
+        }
+      }
     }
-    monster.rt.stuckTicks += 1;
+  } else if (effRange <= 1) {
+    moveGoals = getSurroundingRingCoordsForUnit(target, mapW, mapH, false);
+  } else {
+    moveGoals = [getClosestFootprintTile(target, monster)];
   }
+  const fallbackAnchor: GridCoord = {
+    x: Math.max(0, Math.min(mapW - fp, target.x)),
+    z: Math.max(0, Math.min(mapH - fp, target.z)),
+  };
+  const step = findNextFluidStepToward(
+    state.grid,
+    state.units,
+    monster,
+    moveGoals.length > 0 ? moveGoals : [fallbackAnchor],
+    reservedSet,
+  );
+  if (step) {
+    startUnitFluidStep(monster, step.x, step.z, reservedSet);
+    monster.rt.activeRuleLabel = `${archMeta.name} → ${target.name}`;
+    monster.rt.intentKind = archetypeId === 'flanker' || archetypeId === 'kamikaze' ? 'move' : 'attack';
+    monster.rt.intentTargetId = target.id;
+    return { state, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
+  }
+  monster.rt.stuckTicks += 1;
 
   return { state, visuals: [], sounds: [], gridChanged: false, contractChanged: false };
 }
@@ -5172,6 +5754,9 @@ export function stepRealtimeSimulation(
             skillCooldownsSec: { ...u.rt.skillCooldownsSec },
             casting: u.rt.casting ? { ...u.rt.casting } : null,
             consuming: u.rt.consuming ? { ...u.rt.consuming } : null,
+            passThroughWaypoints: u.rt.passThroughWaypoints
+              ? u.rt.passThroughWaypoints.map((c) => ({ ...c }))
+              : undefined,
             ruleTriggerCounts: u.rt.ruleTriggerCounts ? { ...u.rt.ruleTriggerCounts } : undefined,
           }
         : createInitialUnitRt(u, idx);
@@ -5310,6 +5895,7 @@ export function stepRealtimeSimulation(
       if (isUnitIncapacitated(u) || isUnitImmobile(u) || isUnitBusyActing(u)) {
         rt.isMoving = false;
         rt.reservedTile = null;
+        rt.passThroughWaypoints = undefined;
         rt.worldX = u.x;
         rt.worldZ = u.z;
         continue;
@@ -5323,7 +5909,22 @@ export function stepRealtimeSimulation(
       rt.worldZ = rt.moveFromZ + (rt.moveToZ - rt.moveFromZ) * t;
 
       if (rt.moveProgress >= 1) {
-        completedSteps.push({ unitId: u.id, toX: rt.moveToX, toZ: rt.moveToZ });
+        if (rt.passThroughWaypoints && rt.passThroughWaypoints.length > 0) {
+          // Atravessando entidade ocupando a casela intermediária — continua sem parar até a casela livre final
+          const nextWp = rt.passThroughWaypoints.shift()!;
+          rt.moveFromX = rt.moveToX;
+          rt.moveFromZ = rt.moveToZ;
+          rt.moveToX = nextWp.x;
+          rt.moveToZ = nextWp.z;
+          rt.moveProgress = Math.max(0, rt.moveProgress - 1);
+          rt.worldX = rt.moveFromX + (rt.moveToX - rt.moveFromX) * Math.min(1, rt.moveProgress);
+          rt.worldZ = rt.moveFromZ + (rt.moveToZ - rt.moveFromZ) * Math.min(1, rt.moveProgress);
+          if (rt.moveToX !== rt.moveFromX || rt.moveToZ !== rt.moveFromZ) {
+            u.facing = Math.atan2(rt.moveToX - rt.moveFromX, rt.moveToZ - rt.moveFromZ);
+          }
+        } else {
+          completedSteps.push({ unitId: u.id, toX: rt.moveToX, toZ: rt.moveToZ });
+        }
       }
     } else {
       rt.worldX = u.x;
@@ -5455,11 +6056,51 @@ export function stepRealtimeSimulation(
     }
   }
 
-  // Commit completed grid tile arrivals
+  // Commit completed grid tile arrivals (garantindo que NUNCA pare em casela ocupada por outra entidade viva)
   for (const step of completedSteps) {
     if (state.phase !== 'combat') break;
+    const movingUnit = state.units.find((u) => u.id === step.unitId && u.alive);
+    if (!movingUnit) continue;
+
+    // Verifica se outra entidade viva acabou ocupando a casela de destino durante o trajeto (ex.: empurrão/teleporte)
+    const liveOccupied = new Set<string>();
+    for (const other of state.units) {
+      if (!other.alive || other.id === movingUnit.id) continue;
+      for (const occTile of getUnitOccupiedTiles(other)) {
+        liveOccupied.add(`${occTile.x},${occTile.z}`);
+      }
+    }
+    let landX = step.toX;
+    let landZ = step.toZ;
+    if (!canPlaceFootprintAt(state.grid, movingUnit, landX, landZ, liveOccupied)) {
+      let fallback: GridCoord | null = null;
+      for (const [dx, dz] of CARDINAL_DIRS) {
+        const ax = step.toX + dx;
+        const az = step.toZ + dz;
+        if (canPlaceFootprintAt(state.grid, movingUnit, ax, az, liveOccupied)) {
+          fallback = { x: ax, z: az };
+          break;
+        }
+      }
+      if (fallback) {
+        landX = fallback.x;
+        landZ = fallback.z;
+      } else {
+        // Sem casa livre adjacente: cancela parada mantendo a unidade em sua casa anterior livre
+        if (movingUnit.rt) {
+          movingUnit.rt.isMoving = false;
+          movingUnit.rt.reservedTile = null;
+          movingUnit.rt.passThroughWaypoints = undefined;
+          movingUnit.rt.moveProgress = 0;
+          movingUnit.rt.worldX = movingUnit.x;
+          movingUnit.rt.worldZ = movingUnit.z;
+        }
+        continue;
+      }
+    }
+
     const prevContractJson = state.contractRuntime ? JSON.stringify(state.contractRuntime) : '';
-    const moveRes = executeRealtimeStepMove(state, step.unitId, step.toX, step.toZ);
+    const moveRes = executeRealtimeStepMove(state, step.unitId, landX, landZ);
     allVisuals.push(...moveRes.visuals);
     allSounds.push(...moveRes.sounds);
     state = {
@@ -5468,11 +6109,18 @@ export function stepRealtimeSimulation(
       rtElapsedSec: nextElapsedSec,
       units: moveRes.state.units.map((u, idx) => {
         const rt = u.rt
-          ? { ...u.rt, skillCooldownsSec: { ...u.rt.skillCooldownsSec } }
+          ? {
+              ...u.rt,
+              skillCooldownsSec: { ...u.rt.skillCooldownsSec },
+              passThroughWaypoints: u.rt.passThroughWaypoints
+                ? u.rt.passThroughWaypoints.map((c) => ({ ...c }))
+                : undefined,
+            }
           : createInitialUnitRt(u, idx);
         if (u.id === step.unitId) {
           rt.isMoving = false;
           rt.reservedTile = null;
+          rt.passThroughWaypoints = undefined;
           rt.moveFromX = u.x;
           rt.moveFromZ = u.z;
           rt.moveToX = u.x;

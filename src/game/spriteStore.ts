@@ -26,6 +26,10 @@ import { HeroGender, ProfessionId } from './types';
 
 export type ArenaRenderMode = 'billboard_25d' | 'models_3d';
 export type SpriteSmoothingMode = 'pixelated' | 'smooth';
+export type SpriteAnimSpeed = 0.25 | 0.5 | 0.75 | 1 | 1.5 | 2;
+export const SPRITE_ANIM_SPEED_OPTIONS: readonly SpriteAnimSpeed[] = [
+  0.25, 0.5, 0.75, 1, 1.5, 2,
+];
 export type SpriteResolutionSource = 'local' | 'public' | 'builtin' | 'missing';
 
 export interface ResolvedSprite {
@@ -96,7 +100,8 @@ const HEAD_M2_REPLICATE_FLAG_KEY = 'bastion_head_m2_replicate_v1';
 const HEAD_FEMALE_SCALE_125_FLAG_KEY = 'bastion_head_female_scale_125_v1';
 const MONSTER_SLICER_STORAGE_KEY = 'bastion_monster_slicer_v1';
 const THARA_BUILTIN_MIGRATION_KEY = 'bastion_thara_builtin_v1';
-const THIEF_BUG_BUILTIN_MIGRATION_KEY = 'bastion_thief_bug_builtin_v1';
+const THIEF_BUG_BUILTIN_MIGRATION_KEY = 'bastion_thief_bug_builtin_v2';
+const RODA_FROG_GTB_BUILTIN_MIGRATION_KEY = 'bastion_roda_gtb_builtin_v1';
 
 const VALID_ANIM_STATES: ReadonlyArray<SpriteAnimState> = [
   'idle',
@@ -142,6 +147,7 @@ function expandLegacyOffsetToAllDirs(
 interface VisualPrefs {
   arenaRenderMode: ArenaRenderMode;
   spriteSmoothing: SpriteSmoothingMode;
+  spriteAnimSpeed: SpriteAnimSpeed;
 }
 
 function loadHeadOffsets(): Record<string, HeadAnimationOffsets> {
@@ -355,6 +361,7 @@ function saveHeadOffsets(map: Record<string, HeadAnimationOffsets>): void {
 
 const VALID_MONSTER_PRESETS: ReadonlySet<MonsterSlicerPreset> = new Set([
   'auto',
+  'ro_8row_labeled',
   'ro_4row',
   'ro_5row',
   'ro_3row',
@@ -467,6 +474,14 @@ function saveMonsterSlicerConfigs(
   }
 }
 
+function sanitizeSpriteAnimSpeed(val: unknown): SpriteAnimSpeed {
+  const num = Number(val);
+  if (SPRITE_ANIM_SPEED_OPTIONS.includes(num as SpriteAnimSpeed)) {
+    return num as SpriteAnimSpeed;
+  }
+  return 1;
+}
+
 function loadVisualPrefs(): VisualPrefs {
   try {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY);
@@ -477,6 +492,7 @@ function loadVisualPrefs(): VisualPrefs {
           parsed.arenaRenderMode === 'models_3d' ? 'models_3d' : 'billboard_25d',
         spriteSmoothing:
           parsed.spriteSmoothing === 'smooth' ? 'smooth' : 'pixelated',
+        spriteAnimSpeed: sanitizeSpriteAnimSpeed(parsed.spriteAnimSpeed),
       };
     }
   } catch {
@@ -485,6 +501,7 @@ function loadVisualPrefs(): VisualPrefs {
   return {
     arenaRenderMode: 'billboard_25d',
     spriteSmoothing: 'pixelated',
+    spriteAnimSpeed: 1,
   };
 }
 
@@ -739,6 +756,26 @@ class SpriteManager {
     this.emit();
   }
 
+  public getSpriteAnimSpeed(): SpriteAnimSpeed {
+    return this.prefs.spriteAnimSpeed;
+  }
+
+  public setSpriteAnimSpeed(speed: SpriteAnimSpeed): void {
+    const clean = sanitizeSpriteAnimSpeed(speed);
+    if (this.prefs.spriteAnimSpeed === clean) return;
+    this.prefs = { ...this.prefs, spriteAnimSpeed: clean };
+    saveVisualPrefs(this.prefs);
+    this.emit();
+  }
+
+  public cycleSpriteAnimSpeed(): SpriteAnimSpeed {
+    const idx = SPRITE_ANIM_SPEED_OPTIONS.indexOf(this.prefs.spriteAnimSpeed);
+    const next =
+      SPRITE_ANIM_SPEED_OPTIONS[(idx + 1) % SPRITE_ANIM_SPEED_OPTIONS.length];
+    this.setSpriteAnimSpeed(next);
+    return next;
+  }
+
   private async hydrateFromIndexedDb(): Promise<void> {
     const stored = await idbGetAllSprites();
     let changed = false;
@@ -800,6 +837,37 @@ class SpriteManager {
         const bugRes = this.resolveWithoutInit(bugKey);
         if (bugRes.url) setMonsterSlicerConfigForUrl(bugRes.url, null);
         changed = true;
+      }
+    }
+
+    // One-time migration: clear any stale local test uploads / old slicer configs for
+    // Sapo de Rodda and Besouro-Ladrão-Dourado so the new official 8-row sprites activate immediately.
+    let shouldClearOldRodaGtb = false;
+    try {
+      if (!localStorage.getItem(RODA_FROG_GTB_BUILTIN_MIGRATION_KEY)) {
+        shouldClearOldRodaGtb = true;
+        localStorage.setItem(RODA_FROG_GTB_BUILTIN_MIGRATION_KEY, '1');
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    if (shouldClearOldRodaGtb) {
+      for (const mKey of ['monster:sapo_rodda', 'monster:besouro_ladrao_dourado']) {
+        if (mKey in stored) {
+          delete stored[mKey];
+          await idbDeleteSprite(mKey);
+          changed = true;
+        }
+        if (mKey in this.monsterSlicerConfigs) {
+          const nextConfigs = { ...this.monsterSlicerConfigs };
+          delete nextConfigs[mKey];
+          this.monsterSlicerConfigs = nextConfigs;
+          saveMonsterSlicerConfigs(this.monsterSlicerConfigs);
+          const mRes = this.resolveWithoutInit(mKey);
+          if (mRes.url) setMonsterSlicerConfigForUrl(mRes.url, null);
+          changed = true;
+        }
       }
     }
 
@@ -1167,10 +1235,23 @@ class SpriteManager {
   }
 
   public async uploadLocalSprite(key: string, file: File): Promise<string> {
+    const prevUrl = this.resolveWithoutInit(key).url;
     const dataUrl = await readFileAsDataUrl(file);
     this.localSprites.set(key, dataUrl);
     await idbPutSprite(key, dataUrl);
-    this.syncMonsterSlicerOverrideForKey(key);
+    // Clear stale manual slicer overrides from a previous sheet layout so the new PNG auto-detects cleanly
+    if (key.startsWith('monster:')) {
+      if (prevUrl) setMonsterSlicerConfigForUrl(prevUrl, null);
+      if (key in this.monsterSlicerConfigs) {
+        const nextConfigs = { ...this.monsterSlicerConfigs };
+        delete nextConfigs[key];
+        this.monsterSlicerConfigs = nextConfigs;
+        saveMonsterSlicerConfigs(this.monsterSlicerConfigs);
+      }
+      setMonsterSlicerConfigForUrl(dataUrl, null);
+    } else {
+      this.syncMonsterSlicerOverrideForKey(key);
+    }
     this.emit();
     return dataUrl;
   }
@@ -1199,10 +1280,22 @@ class SpriteManager {
         continue;
       }
       try {
+        const prevUrl = this.resolveWithoutInit(entry.key).url;
         const dataUrl = await readFileAsDataUrl(file);
         this.localSprites.set(entry.key, dataUrl);
         await idbPutSprite(entry.key, dataUrl);
-        this.syncMonsterSlicerOverrideForKey(entry.key);
+        if (entry.key.startsWith('monster:')) {
+          if (prevUrl) setMonsterSlicerConfigForUrl(prevUrl, null);
+          if (entry.key in this.monsterSlicerConfigs) {
+            const nextConfigs = { ...this.monsterSlicerConfigs };
+            delete nextConfigs[entry.key];
+            this.monsterSlicerConfigs = nextConfigs;
+            saveMonsterSlicerConfigs(this.monsterSlicerConfigs);
+          }
+          setMonsterSlicerConfigForUrl(dataUrl, null);
+        } else {
+          this.syncMonsterSlicerOverrideForKey(entry.key);
+        }
         matched.push({ fileName: file.name, entry });
       } catch {
         unmatched.push(file.name);
@@ -1425,6 +1518,9 @@ export function useSpriteStore() {
       toggleArenaRenderMode: () => spriteManager.toggleArenaRenderMode(),
       spriteSmoothing: spriteManager.getSpriteSmoothing(),
       setSpriteSmoothing: (m: SpriteSmoothingMode) => spriteManager.setSpriteSmoothing(m),
+      spriteAnimSpeed: spriteManager.getSpriteAnimSpeed(),
+      setSpriteAnimSpeed: (s: SpriteAnimSpeed) => spriteManager.setSpriteAnimSpeed(s),
+      cycleSpriteAnimSpeed: () => spriteManager.cycleSpriteAnimSpeed(),
       isScanningPublic: spriteManager.isScanningPublic(),
       scanProgress: spriteManager.getScanProgress(),
       scanPublicFolder: () => spriteManager.scanPublicFolder(),

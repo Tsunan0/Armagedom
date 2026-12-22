@@ -568,7 +568,7 @@ export type DoctrineTriggerFamily =
   | 'economic'
   | 'fallback';
 
-export type DoctrineActionFamily = 'combat' | 'movement' | 'objective' | 'tag';
+export type DoctrineActionFamily = 'combat' | 'ally' | 'movement' | 'objective' | 'tag';
 
 export type DoctrineComparator =
   | 'eq'
@@ -684,9 +684,10 @@ export type DoctrineConditionId =
   | 'self_flanked'
   | 'self_in_cover'
   | 'self_on_high_ground'
-  // Família Aliado (6)
+  // Família Aliado (7)
   | 'ally_hp_below'
   | 'ally_has_condition'
+  | 'ally_missing_buff'
   | 'ally_died'
   | 'allies_alive_below'
   | 'ally_without_cover'
@@ -820,6 +821,7 @@ export type DoctrineTargetPriority =
   | 'marked_target'
   | 'lowest_mobility'
   // Seletores Aliados & Compatibilidade
+  | 'ally_missing_buff'
   | 'lowest_hp_ally'
   | 'ally_under_condition'
   | 'escort_target'
@@ -1776,11 +1778,15 @@ export interface UnitRealtimeState {
   moveProgress: number;
   moveStepDurationSec: number;
   reservedTile: GridCoord | null;
+  /** Waypoints ortogonais restantes ao atravessar caselas ocupadas por outras entidades até a primeira casela livre */
+  passThroughWaypoints?: GridCoord[];
   attackCooldownSec: number;
   attackIntervalSec: number;
   globalActionLockSec: number;
   damagingSkillLockSec: number;
   skillCooldownsSec: Record<string, number>;
+  /** Carimbo de tempo (segundos de combate) da última vez em que recebeu cada skill de buff — garante rotação justa no grupo */
+  lastBuffedBySkillSec?: Record<string, number>;
   decisionTimerSec: number;
   stuckTicks: number;
   currentTargetId: string | null;

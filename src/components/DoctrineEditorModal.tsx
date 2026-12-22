@@ -120,7 +120,7 @@ const TRIGGER_FAMILY_ORDER: DoctrineTriggerFamily[] = [
   'fallback',
 ];
 
-const ACTION_FAMILY_ORDER: DoctrineActionFamily[] = ['combat', 'movement', 'objective', 'tag'];
+const ACTION_FAMILY_ORDER: DoctrineActionFamily[] = ['combat', 'ally', 'movement', 'objective', 'tag'];
 
 function normalizeProfileForSave(
   profile: DoctrineProfile,
@@ -346,6 +346,7 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
   const actionsByFamily = useMemo(() => {
     const grouped: Record<DoctrineActionFamily, typeof CANONICAL_ACTIONS> = {
       combat: [],
+      ally: [],
       movement: [],
       objective: [],
       tag: [],
@@ -402,7 +403,11 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
               thresholdMax: undefined,
               comparator: nextMeta?.hasComparator ? 'gte' : undefined,
               quantifier: nextMeta?.hasQuantifier ? 'any' : undefined,
-              conditionFilter: nextMeta?.hasStatusFilter ? 'any' : undefined,
+              conditionFilter: nextMeta?.hasStatusFilter
+                ? nextCond === 'ally_missing_buff'
+                  ? 'blessing'
+                  : 'any'
+                : undefined,
               tagId: nextMeta?.hasTagPicker ? 'focus' : undefined,
               compareMetric: nextMeta?.hasCompareMetric ? 'hp_pct' : undefined,
               matchPhase: nextMeta?.hasMatchPhase ? 'early' : undefined,
@@ -1650,9 +1655,13 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                                     nextTarget =
                                       nextAct === 'use_potion'
                                         ? 'self'
-                                        : nextAct === 'escort_ally' || nextAct === 'keep_distance_from_ally'
-                                          ? 'escort_target'
-                                          : 'lowest_hp_ally';
+                                        : nextAct === 'use_buff_or_control_skill'
+                                          ? 'ally_missing_buff'
+                                          : nextAct === 'escort_ally' || nextAct === 'keep_distance_from_ally'
+                                            ? 'escort_target'
+                                            : 'lowest_hp_ally';
+                                  } else if (nextAct === 'use_buff_or_control_skill') {
+                                    nextTarget = 'ally_missing_buff';
                                   } else if (
                                     !nextMeta?.targetsAlly &&
                                     nextAct !== 'use_specific_skill' &&
@@ -1677,7 +1686,7 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                                     targetAllyDraftId: nextAllyId,
                                     targetSide: nextAct === 'use_specific_skill' ? r.targetSide : undefined,
                                     actionDistance: nextMeta?.hasActionDistance
-                                      ? (r.actionDistance ?? nextMeta.defaultActionDistance ?? 2)
+                                      ? (r.actionDistance ?? nextMeta.defaultActionDistance ?? 3)
                                       : undefined,
                                     actionTagId: nextMeta?.hasActionTagConfig ? (r.actionTagId ?? 'focus') : undefined,
                                     actionTagScope: nextMeta?.hasActionTagConfig ? (r.actionTagScope ?? 'team') : undefined,
@@ -1719,6 +1728,14 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                                     let nextSide: 'ally' | 'enemy' | undefined = undefined;
                                     let nextTarget = r.targetPriority;
                                     let nextAllyId = r.targetAllyDraftId;
+                                    const isBuffSkillChoice = Boolean(
+                                      nextSk &&
+                                        (nextSk.blessingStatBonus ||
+                                          nextSk.agiUpBonus ||
+                                          nextSk.assumptioReductionPct ||
+                                          nextSk.blockRdBonus ||
+                                          nextSk.reflectMeleePct),
+                                    );
                                     if (nextSk?.targetType === 'enemy_or_ally') {
                                       const supportDefault = Boolean(
                                         nextSk.healBase ||
@@ -1727,7 +1744,9 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                                           nextSk.cleanseNegativeCount,
                                       );
                                       nextSide = supportDefault ? 'ally' : 'enemy';
-                                      if (nextSide === 'ally' && !CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
+                                      if (nextSide === 'ally' && isBuffSkillChoice) {
+                                        nextTarget = 'ally_missing_buff';
+                                      } else if (nextSide === 'ally' && !CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
                                         nextTarget = 'lowest_hp_ally';
                                       } else if (nextSide === 'enemy' && CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
                                         nextTarget = 'nearest';
@@ -1738,7 +1757,9 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                                       nextSk?.targetType === 'self_or_ally' ||
                                       nextSk?.targetType === 'area_3x3_ally'
                                     ) {
-                                      if (!CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
+                                      if (isBuffSkillChoice) {
+                                        nextTarget = 'ally_missing_buff';
+                                      } else if (!CANONICAL_ALLY_TARGETS.some((t) => t.id === nextTarget)) {
                                         nextTarget = 'lowest_hp_ally';
                                       }
                                     } else {
@@ -1800,17 +1821,17 @@ export const DoctrineEditorModal: React.FC<DoctrineEditorModalProps> = ({
                             </div>
                           )}
 
-                          {/* Distância X (caselas) para Seguir aliado / Manter distância X do aliado */}
+                          {/* Casas de distância (X) para Escoltar aliado */}
                           {actMeta?.hasActionDistance && (
-                            <div className="w-[96px]">
+                            <div className="min-w-[126px]">
                               <label className="block text-[10px] font-bold uppercase tracking-wider text-cyan-300 mb-0.5">
-                                Dist. (cas.)
+                                Casas de distância
                               </label>
                               <input
                                 type="number"
                                 min={1}
                                 max={8}
-                                value={rule.actionDistance ?? actMeta.defaultActionDistance ?? 2}
+                                value={rule.actionDistance ?? actMeta.defaultActionDistance ?? 3}
                                 onChange={(e) => {
                                   const parsed = Math.max(1, Math.min(8, Number(e.target.value) || 1));
                                   updateRule(rule.id, (r) => ({

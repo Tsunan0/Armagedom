@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   FolderOpen,
+  Gauge,
   ImagePlus,
   Layers,
   Play,
@@ -44,11 +45,15 @@ import {
 import {
   DEFAULT_HEAD_OFFSET,
   HeadAnchorOffset,
+  SPRITE_ANIM_SPEED_OPTIONS,
   spriteManager,
   useSpriteStore,
 } from '../game/spriteStore';
 import { MonsterSheetSlicerPanel } from './MonsterSheetSlicerPanel';
 import { CroppedSpriteCanvas, useAnalyzedSpriteSheet } from './SpriteVisuals';
+
+/** Redução de 50% na velocidade de transição dos sprites dentro da aba "Sprites em falta" */
+const MISSING_SPRITES_TRANSITION_FACTOR = 0.5;
 
 interface MissingSpritesTabProps {
   initialSearch?: string;
@@ -84,6 +89,8 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
     setArenaRenderMode,
     spriteSmoothing,
     setSpriteSmoothing,
+    spriteAnimSpeed,
+    setSpriteAnimSpeed,
     isScanningPublic,
     scanProgress,
     scanPublicFolder,
@@ -126,16 +133,22 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
+  const tabPreviewAnimSpeed = spriteAnimSpeed * MISSING_SPRITES_TRANSITION_FACTOR;
+
   useEffect(() => {
     if (!studioEntryKey || !studioAutoSpin) return;
+    const intervalMs = Math.max(
+      260,
+      Math.round(850 / Math.max(0.1, tabPreviewAnimSpeed)),
+    );
     const id = window.setInterval(() => {
       setStudioDir((prev) => {
         const idx = CAMERA_DIR8_ORDER.indexOf(prev);
         return CAMERA_DIR8_ORDER[(idx + 1) % CAMERA_DIR8_ORDER.length];
       });
-    }, 850);
+    }, intervalMs);
     return () => window.clearInterval(id);
-  }, [studioEntryKey, studioAutoSpin]);
+  }, [studioEntryKey, studioAutoSpin, tabPreviewAnimSpeed]);
 
   const batchInputRef = useRef<HTMLInputElement>(null);
   const packImportInputRef = useRef<HTMLInputElement>(null);
@@ -628,14 +641,16 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                   animState={studioAnim}
                   dir8={studioDir}
                   animated
+                  animSpeed={tabPreviewAnimSpeed}
                   pixelated={spriteSmoothing === 'pixelated'}
                   canvasSize={220}
                   className="relative z-10 w-44 h-44"
                 />
               </div>
-              <div className="mt-2 font-mono text-[11px] text-[#e6f0ff] tabular-nums">
+              <div className="mt-2 font-mono text-[11px] text-[#e6f0ff] tabular-nums text-center">
                 Direção: <strong className="text-[#f4cc6c]">{studioDir}</strong> · Estado:{' '}
-                <strong className="text-sky-300 uppercase">{studioAnim}</strong>
+                <strong className="text-sky-300 uppercase">{studioAnim}</strong> · Vel.:{' '}
+                <strong className="text-emerald-300">{spriteAnimSpeed}×</strong>
               </div>
             </div>
 
@@ -695,6 +710,36 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Sprite Movement Animation Speed Selector */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-[#9db4d9]">
+                    <Gauge className="w-3.5 h-3.5 text-[#f4cc6c]" />
+                    Velocidade de Movimentação do Sprite
+                  </span>
+                  <span className="font-mono text-[10px] text-[#8fadcf] tabular-nums">
+                    Prévia na aba: -50% ({Number(tabPreviewAnimSpeed.toFixed(3))}× efetivo)
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {SPRITE_ANIM_SPEED_OPTIONS.map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => setSpriteAnimSpeed(spd)}
+                      className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-bold tabular-nums transition cursor-pointer whitespace-nowrap ${
+                        spriteAnimSpeed === spd
+                          ? 'ro-btn-gold'
+                          : 'border-[#33507e] bg-[#12203a] text-[#d4e3fa] hover:border-[#f4cc6c]/60'
+                      }`}
+                      title={`Define a velocidade da animação dos sprites para ${spd}× (na arena e no estúdio)`}
+                    >
+                      {spd}×
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -1303,6 +1348,30 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                 Arte Suave
               </button>
             </div>
+
+            <div
+              className="flex items-center rounded-lg border border-[#355382] bg-[#0b1424] p-0.5 text-[11px]"
+              title="Velocidade da animação/movimentação dos sprites na arena 2.5D e no estúdio (prévia desta aba roda 50% mais devagar)"
+            >
+              <span className="flex items-center gap-1 px-2 text-[#9ab4da] font-semibold whitespace-nowrap">
+                <Gauge className="w-3 h-3 text-[#f4cc6c]" />
+                Vel. Sprite
+              </span>
+              {SPRITE_ANIM_SPEED_OPTIONS.map((spd) => (
+                <button
+                  key={spd}
+                  type="button"
+                  onClick={() => setSpriteAnimSpeed(spd)}
+                  className={`rounded-md px-2 py-1 font-mono font-bold tabular-nums transition cursor-pointer whitespace-nowrap ${
+                    spriteAnimSpeed === spd
+                      ? 'bg-[#e0b24c] text-[#171104]'
+                      : 'text-[#9ab4da] hover:text-white'
+                  }`}
+                >
+                  {spd}×
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -1643,6 +1712,7 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                             animState="walk"
                             dir8="SW"
                             animated
+                            animSpeed={tabPreviewAnimSpeed}
                             pixelated={spriteSmoothing === 'pixelated'}
                             canvasSize={96}
                             className="relative z-10 w-full h-full"

@@ -43,6 +43,7 @@ export interface SpriteFrameBox {
 
 export type MonsterSlicerPreset =
   | 'auto'
+  | 'ro_8row_labeled'
   | 'ro_4row'
   | 'ro_5row'
   | 'ro_3row'
@@ -98,6 +99,283 @@ export const DEFAULT_MONSTER_SLICER_CONFIG: MonsterSheetSlicerConfig = {
   bgTolerance: 24,
 };
 
+export const CANONICAL_DIR5_ORDER: readonly CameraDir8[] = [
+  'S',
+  'SW',
+  'W',
+  'NW',
+  'N',
+];
+
+export interface SpriteSheetAnchors {
+  /** Horizontal foot pivot inside frame [0..1] (0.5 = center) */
+  footXNorm?: number;
+  /** Vertical ground contact offset in world units (default -0.06 standing, -0.11 fallen) */
+  footYOffset?: number;
+  /** Horizontal neck anchor inside body frame [0..1] */
+  neckXNorm?: number;
+  /** Vertical neck attachment height measured from BOTTOM of body frame [0..1] */
+  neckYFromBottomNorm?: number;
+  /** Vertical neck attachment height measured from BOTTOM of head frame [0..1] */
+  headNeckYFromBottomNorm?: number;
+  /** Skull-top height ratio relative to standing body height (default 0.44) */
+  skullTopRatio?: number;
+  /** Fraction of skull height above neck anchor (default 0.80) */
+  skullTopAboveNeckFactor?: number;
+  /** Explicit head scale multiplier relative to body standing height */
+  headScale?: number;
+  /** Explicit fine horizontal head offset in standing-height normalized units */
+  headOffsetX?: number;
+  /** Explicit fine vertical head offset in standing-height normalized units */
+  headOffsetY?: number;
+}
+
+export interface SpriteMetaClipRange {
+  row: number;
+  colStart: number;
+  colCount: number;
+}
+
+export interface SpriteHeadStripSlots {
+  idle?: number[];
+  walk?: number[];
+  sitHurtS?: number;
+  hitFront?: number | number[];
+  hitBack?: number | number[];
+  sitHurtN?: number;
+  combatS?: number;
+  attackFront?: number | number[];
+  attackBack?: number | number[];
+  skillFront?: number | number[];
+  skillBack?: number | number[];
+  combatN?: number;
+  deadFront?: number | number[];
+  deadBack?: number | number[];
+}
+
+export interface ResolvedHeadStrip15Slots {
+  idle: [number, number, number, number, number];
+  walk: [number, number, number, number, number];
+  sitHurtS: number;
+  hitFront: number[];
+  hitBack: number[];
+  sitHurtN: number;
+  combatS: number;
+  attackFront: number[];
+  attackBack: number[];
+  skillFront: number[];
+  skillBack: number[];
+  combatN: number;
+  deadFront: number[];
+  deadBack: number[];
+}
+
+export interface SpriteSheetMeta {
+  version?: number;
+  /** Canonical asset mode (`hero_body` | `head` | `head_atlas` | `monster`) */
+  sheetMode?: 'hero_body' | 'body' | 'head' | 'head_atlas' | 'monster';
+  /** Alias for `sheetMode` */
+  type?: 'hero_body' | 'body' | 'head' | 'head_atlas' | 'monster';
+  layout?:
+    | 'hero_8row'
+    | 'directional_grid'
+    | 'head_strip_15'
+    | 'head_atlas'
+    | 'head_grid'
+    | 'monster_8row_labeled'
+    | 'monster_4row'
+    | 'monster_5row'
+    | 'monster_paired_fb'
+    | 'single';
+  grid?: {
+    cols?: number;
+    rows?: number;
+    cellWidth?: number;
+    cellHeight?: number;
+    marginX?: number;
+    marginY?: number;
+    spacingX?: number;
+    spacingY?: number;
+  };
+  /** Top-level row/column grid definitions (when `cols` is omitted, slices `rows` fixed horizontal bands) */
+  cols?: number;
+  rows?: number;
+  cellWidth?: number;
+  cellHeight?: number;
+  /** Strict direction order; canonical default `['S', 'SW', 'W', 'NW', 'N']` */
+  directionOrder?: CameraDir8[];
+  /** Alias for `directionOrder` */
+  directions?: CameraDir8[];
+  /** Mirror SE/E/NE from SW/W/NW via flipX (true for 5-dir sheets) */
+  mirrorRightViaFlipX?: boolean;
+  /** Alias for `mirrorRightViaFlipX` */
+  mirrorRightFromLeft?: boolean;
+  /** Global horizontal flip flag */
+  flipHorizontal?: boolean;
+  /** Trim transparent padding inside each fixed cell (default true) */
+  trimCells?: boolean;
+  /** Explicit standing reference height in pixels */
+  baseHeightPx?: number;
+  /** Minimum aspect ratio w/h for fallen/dead frames (canonical key, default 1.12) */
+  fallenAspectRatioMin?: number;
+  /** Alias for `fallenAspectRatioMin` */
+  fallenAspectThreshold?: number;
+  /** Explicit foot / neck / skull-top anchors */
+  anchors?: SpriteSheetAnchors;
+  /** Automatically strip embedded text header rows above animation bands (for `monster_8row_labeled`) */
+  stripTextHeaders?: boolean;
+  /** Canonical 0-based row indices for `hero_8row` and standardized sheets */
+  idleRow?: number;
+  idleFrontRow?: number;
+  idleBackRow?: number;
+  walkRows?: Partial<Record<CameraDir8, number>> | number[];
+  walkFrontRow?: number;
+  walkBackRow?: number;
+  attackFrontRow?: number;
+  attackBackRow?: number;
+  skillFrontRow?: number;
+  skillBackRow?: number;
+  hurtDeadFrontRow?: number;
+  hurtDeadBackRow?: number;
+  castHurtRow?: number;
+  deadRow?: number;
+  /** Explicit [start, end) frame slice ranges inside `castHurtRow` for `monster_8row_labeled` */
+  castHurtSplits?: {
+    skillFront?: [number, number];
+    skillBack?: [number, number];
+    hitFront?: [number, number];
+    hitBack?: [number, number];
+  };
+  /** Explicit [start, end) frame slice ranges inside `deadRow` for `monster_8row_labeled` */
+  deadSplits?: {
+    deadFront?: [number, number];
+    deadBack?: [number, number];
+  };
+  /** Optional nested 0-based row mapping alias */
+  rowMap?: {
+    idle?: number;
+    walk?: number | number[];
+    attack?: number | { front: number; back: number };
+    skill?: number | { front: number; back: number };
+    hit?: number | { front: number; back: number };
+    dead?: number | { front: number; back: number };
+    hurtFront?: number;
+    hurtBack?: number;
+  };
+  /** Explicit 0-based column slot indices for deterministic `head_strip_15` / 15-col head atlases */
+  slots?: SpriteHeadStripSlots;
+  /** Optional explicit cell ranges for custom sheets */
+  clips?: {
+    idle?: SpriteMetaClipRange;
+    walk?: Partial<Record<CameraDir8, SpriteMetaClipRange>> | SpriteMetaClipRange[];
+    hurtFront?: SpriteMetaClipRange;
+    hurtBack?: SpriteMetaClipRange;
+    deadFront?: SpriteMetaClipRange;
+    deadBack?: SpriteMetaClipRange;
+    attackFront?: SpriteMetaClipRange;
+    attackBack?: SpriteMetaClipRange;
+    skillFront?: SpriteMetaClipRange;
+    skillBack?: SpriteMetaClipRange;
+  };
+}
+
+export type SpriteSheetMetaSource =
+  | 'meta_json'
+  | 'regular_grid_auto'
+  | 'ro_full_heuristic'
+  | 'monster_heuristic'
+  | 'head_heuristic'
+  | 'single';
+
+export interface SpriteSheetDiagnosticReport {
+  url: string;
+  metaUrl: string | null;
+  metaFound: boolean;
+  source: SpriteSheetMetaSource;
+  layout: string;
+  kind: AnalyzedSpriteSheet['kind'];
+  dimensions: string;
+  rowCount: number;
+  totalFrames: number;
+  directionOrder: CameraDir8[];
+  mirrorRightViaFlipX: boolean;
+  idleFramesPerDir: Record<'S' | 'SW' | 'W' | 'NW' | 'N', number>;
+  walkFramesPerDir: Record<'S' | 'SW' | 'W' | 'NW' | 'N', number>;
+  attackClipSummary: string;
+  hitClipSummary: string;
+  deadClipSummary: string;
+  deadAspectRatios: {
+    front: number;
+    back: number;
+    passesFallenRule_1_12: boolean;
+  };
+  baseHeightPx: number;
+  anchors: {
+    footXNorm: number;
+    neckXNorm: number;
+    neckYFromBottomNorm: number;
+    overrides: SpriteSheetAnchors | null;
+    bypassLegacy2xCompensation?: boolean;
+  };
+  headStripSlots?: ResolvedHeadStrip15Slots;
+}
+
+const explicitSpriteMetaAliases = new Map<string, string>([
+  [
+    '/assets/aistudio/THIEFBUG_5ffdaaca.png',
+    '/sprites/monsters/besouro_ladrao.meta.json',
+  ],
+  [
+    '/assets/aistudio/RODA_FROG_82c7de38.png',
+    '/sprites/monsters/sapo_rodda.meta.json',
+  ],
+  [
+    '/assets/aistudio/GOLDEN_THIEFBUG_f4d76509.png',
+    '/sprites/monsters/besouro_ladrao_dourado.meta.json',
+  ],
+]);
+
+/**
+ * Registers an explicit `*.meta.json` contract URL for a specific image URL
+ * (useful for bundled `/assets/aistudio/` assets that adopt an official contract
+ * without triggering 404 probes on legacy sprites).
+ */
+export function registerSpriteMetaUrlAlias(
+  imageUrl: string,
+  metaUrl: string,
+): void {
+  const clean = imageUrl.split('#')[0].split('?')[0].trim();
+  if (clean && metaUrl) {
+    explicitSpriteMetaAliases.set(clean, metaUrl);
+  }
+}
+
+/**
+ * Derives the optional `*.meta.json` sidecar URL from a sprite image URL.
+ * Checks explicit builtin aliases first, then derives `<stem>.meta.json` while
+ * skipping inline `data:` / `blob:` URLs and legacy bundled `/assets/aistudio/` sprites.
+ */
+export function getSpriteMetaUrl(imageUrl: string): string | null {
+  if (!imageUrl) return null;
+  const clean = imageUrl.split('#')[0].split('?')[0].trim();
+  if (!clean) return null;
+  const aliased = explicitSpriteMetaAliases.get(clean);
+  if (aliased) return aliased;
+  if (
+    clean.startsWith('data:') ||
+    clean.startsWith('blob:') ||
+    clean.startsWith('/assets/aistudio/') ||
+    clean.startsWith('assets/aistudio/')
+  ) {
+    return null;
+  }
+  if (/\.meta\.json$/i.test(clean)) return clean;
+  if (/\.(png|webp|gif|jpe?g)$/i.test(clean)) {
+    return clean.replace(/\.(png|webp|gif|jpe?g)$/i, '.meta.json');
+  }
+  return null;
+}
+
 export interface DetectedSheetRowInfo {
   index: number;
   y0: number;
@@ -131,6 +409,13 @@ export interface AnalyzedSpriteSheet {
   /** Dead / Fallen frames */
   deadFront: SpriteFrameBox[];
   deadBack: SpriteFrameBox[];
+  /** Optional per-canonical-dir5 clips for regular directional grids [S, SW, W, NW, N] */
+  attackByDir5?: [SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[]];
+  skillByDir5?: [SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[]];
+  hitByDir5?: [SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[]];
+  deadByDir5?: [SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[], SpriteFrameBox[]];
+  /** Optional native 8-direction clips (when a regular grid supplies all 8 compass columns directly) */
+  dir8Clips?: Partial<Record<SpriteAnimState, Partial<Record<CameraDir8, SpriteFrameBox[]>>>>;
   /** Primary preview frame (clean front-facing Idle South) */
   previewFrame: SpriteFrameBox;
   /** Optional detected rows metadata for visual slicer editor */
@@ -141,6 +426,27 @@ export interface AnalyzedSpriteSheet {
   flipHorizontal?: boolean;
   /** Optional chroma-keyed transparent canvas when original PNG had an opaque background */
   processedCanvas?: HTMLCanvasElement;
+  /** Loaded `*.meta.json` payload when present */
+  meta?: SpriteSheetMeta | null;
+  /** Resolved `*.meta.json` URL attempted for this sprite */
+  metaUrl?: string | null;
+  /** Parser strategy used to slice this sprite sheet */
+  metaSource?: SpriteSheetMetaSource;
+  /** Explicit foot/neck/skull-top anchors from `*.meta.json` */
+  anchors?: SpriteSheetAnchors;
+  /** Effective direction order parsed from the sheet */
+  directionOrder?: CameraDir8[];
+  /** Whether right-facing directions (SE, E, NE) mirror SW, W, NW via flipX */
+  mirrorRightViaFlipX?: boolean;
+  /** Resolved deterministic slot mapping for `head_strip_15` / 15-col head sheets */
+  headStripSlots?: ResolvedHeadStrip15Slots;
+  /** Optional extra single-frame poses preserved from 15-frame head strip (5=sit/hurt_S, 8=sit/hurt_N, 9=combat_S, 12=combat_N) */
+  headExtraPoses?: {
+    sitHurtS?: SpriteFrameBox;
+    sitHurtN?: SpriteFrameBox;
+    combatS?: SpriteFrameBox;
+    combatN?: SpriteFrameBox;
+  };
 }
 
 export interface ResolvedDirection8 {
@@ -226,26 +532,47 @@ export function selectSpriteSheetFrame(
     return { frame: sheet.previewFrame, flipX: flip };
   }
 
-  let clip: SpriteFrameBox[];
-  let flipX = dir.flipX;
+  let clip: SpriteFrameBox[] | undefined;
+  let flipX = sheet.mirrorRightViaFlipX === false ? false : dir.flipX;
 
-  if (state === 'walk') {
+  // 1. Native 8-direction clips (e.g. regular 5x8 directional sheets or 8-col head atlases)
+  const nativeDir8Clip = sheet.dir8Clips?.[state]?.[dir.dir8];
+  if (nativeDir8Clip && nativeDir8Clip.length > 0) {
+    clip = nativeDir8Clip;
+    flipX = false;
+  } else if (state === 'walk') {
     clip = sheet.walk[dir.dir5];
   } else if (state === 'attack') {
-    clip = dir.isBack ? sheet.attackBack : sheet.attackFront;
-    // Front/back diagonal attack clips face screen-left natively; mirror when facing right
-    if (dir.dir8 === 'S' || dir.dir8 === 'N') {
-      flipX = false;
+    if (sheet.attackByDir5) {
+      clip = sheet.attackByDir5[dir.dir5];
+    } else {
+      clip = dir.isBack ? sheet.attackBack : sheet.attackFront;
+      // Front/back diagonal attack clips face screen-left natively; mirror when facing right
+      if (dir.dir8 === 'S' || dir.dir8 === 'N') {
+        flipX = false;
+      }
     }
   } else if (state === 'skill') {
-    clip = dir.isBack ? sheet.skillBack : sheet.skillFront;
-    if (dir.dir8 === 'S' || dir.dir8 === 'N') {
-      flipX = false;
+    if (sheet.skillByDir5) {
+      clip = sheet.skillByDir5[dir.dir5];
+    } else {
+      clip = dir.isBack ? sheet.skillBack : sheet.skillFront;
+      if (dir.dir8 === 'S' || dir.dir8 === 'N') {
+        flipX = false;
+      }
     }
   } else if (state === 'hit') {
-    clip = dir.isBack ? sheet.hitBack : sheet.hitFront;
+    clip = sheet.hitByDir5
+      ? sheet.hitByDir5[dir.dir5]
+      : dir.isBack
+        ? sheet.hitBack
+        : sheet.hitFront;
   } else if (state === 'dead') {
-    clip = dir.isBack ? sheet.deadBack : sheet.deadFront;
+    clip = sheet.deadByDir5
+      ? sheet.deadByDir5[dir.dir5]
+      : dir.isBack
+        ? sheet.deadBack
+        : sheet.deadFront;
   } else {
     clip = sheet.idle[dir.dir5];
   }
@@ -300,28 +627,41 @@ function makeFrameBox(
   x1: number,
   y1: number,
   mode: SpriteSheetMode,
+  options?: {
+    trimCells?: boolean;
+    anchors?: SpriteSheetAnchors;
+    fallenAspectThreshold?: number;
+  },
 ): SpriteFrameBox {
-  // Trim tight vertical bounds within the column slice
-  let minY = y1;
-  let maxY = y0;
-  let minX = x1;
-  let maxX = x0;
-  for (let y = y0; y <= y1; y++) {
-    const rowOff = y * imgW;
-    for (let x = x0; x <= x1; x++) {
-      if (rgba[(rowOff + x) * 4 + 3] > 12) {
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
+  const shouldTrim = options?.trimCells !== false;
+  let minY = y0;
+  let maxY = y1;
+  let minX = x0;
+  let maxX = x1;
+
+  if (shouldTrim) {
+    // Trim tight bounds strictly inside [x0..x1, y0..y1]
+    minY = y1;
+    maxY = y0;
+    minX = x1;
+    maxX = x0;
+    for (let y = y0; y <= y1; y++) {
+      const rowOff = y * imgW;
+      for (let x = x0; x <= x1; x++) {
+        if (rgba[(rowOff + x) * 4 + 3] > 12) {
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
       }
     }
-  }
-  if (minX > maxX || minY > maxY) {
-    minX = x0;
-    maxX = x1;
-    minY = y0;
-    maxY = y1;
+    if (minX > maxX || minY > maxY) {
+      minX = x0;
+      maxX = x1;
+      minY = y0;
+      maxY = y1;
+    }
   }
 
   const w = Math.max(1, maxX - minX + 1);
@@ -342,7 +682,7 @@ function makeFrameBox(
       }
     }
   }
-  const footXNorm = footCount > 0 ? footSumX / footCount / w : 0.5;
+  const computedFootXNorm = footCount > 0 ? footSumX / footCount / w : 0.5;
 
   // Estimate upper collar / neck anchor from top 18% of opaque pixels
   const neckBandEnd = Math.min(maxY, minY + Math.max(4, Math.floor(h * 0.18)));
@@ -361,12 +701,31 @@ function makeFrameBox(
   }
   const rawNeckX = neckCount > 0 ? neckSumX / neckCount / w : 0.5;
   const rawNeckYTop = neckCount > 0 ? neckSumY / neckCount / h : 0.08;
-  const neckXNorm = Math.max(0.22, Math.min(0.78, rawNeckX));
+  const computedNeckXNorm = Math.max(0.22, Math.min(0.78, rawNeckX));
   // For headless body, place neck anchor right near top collar (~92% up from bottom)
-  const neckYFromBottomNorm =
+  const computedNeckYFromBottomNorm =
     mode === 'head'
       ? 0.14
       : Math.max(0.72, Math.min(0.96, 1 - rawNeckYTop * 0.65));
+
+  const anchors = options?.anchors;
+  const footXNorm =
+    typeof anchors?.footXNorm === 'number'
+      ? Math.max(0.05, Math.min(0.95, anchors.footXNorm))
+      : computedFootXNorm;
+  const neckXNorm =
+    typeof anchors?.neckXNorm === 'number'
+      ? Math.max(0.05, Math.min(0.95, anchors.neckXNorm))
+      : computedNeckXNorm;
+  const neckYFromBottomNorm =
+    mode === 'head'
+      ? typeof anchors?.headNeckYFromBottomNorm === 'number'
+        ? Math.max(0.0, Math.min(0.95, anchors.headNeckYFromBottomNorm))
+        : computedNeckYFromBottomNorm
+      : typeof anchors?.neckYFromBottomNorm === 'number'
+        ? Math.max(0.45, Math.min(0.99, anchors.neckYFromBottomNorm))
+        : computedNeckYFromBottomNorm;
+  const fallenThreshold = options?.fallenAspectThreshold ?? 1.12;
 
   return {
     x: minX,
@@ -381,7 +740,7 @@ function makeFrameBox(
     footXNorm,
     neckXNorm,
     neckYFromBottomNorm,
-    isFallenPose: w > h * 1.12,
+    isFallenPose: w / h >= fallenThreshold,
   };
 }
 
@@ -392,9 +751,93 @@ function buildHeadSheetFromRow(
   primaryRow: SpriteFrameBox[],
   totalRowsInFile: number,
   totalFramesInFile: number,
+  extra?: {
+    meta?: SpriteSheetMeta | null;
+    metaUrl?: string | null;
+    metaSource?: SpriteSheetMetaSource;
+    directionOrder?: CameraDir8[];
+    layoutLabel?: string;
+  },
 ): AnalyzedSpriteSheet {
-  const dir5Frames = mapFramesTo5Dirs(primaryRow);
-  const baseHeightPx = medianHeight(primaryRow.slice(0, 5));
+  const directions = extra?.directionOrder;
+  let dir5Frames: [
+    SpriteFrameBox,
+    SpriteFrameBox,
+    SpriteFrameBox,
+    SpriteFrameBox,
+    SpriteFrameBox,
+  ];
+  let dir8Clips: AnalyzedSpriteSheet['dir8Clips'] | undefined;
+  let mirrorRightViaFlipX =
+    (extra?.meta ? resolveMetaMirrorRight(extra.meta) : undefined) ?? true;
+  let resolvedOrder: CameraDir8[] = [...CANONICAL_DIR5_ORDER];
+
+  if (directions && directions.length >= 5) {
+    // Map explicit direction order strictly onto canonical [S, SW, W, NW, N]
+    const byDir8: Partial<Record<CameraDir8, SpriteFrameBox>> = {};
+    directions.forEach((d, idx) => {
+      if (primaryRow[idx]) byDir8[d] = primaryRow[idx];
+    });
+    const fallback0 = primaryRow[0];
+    dir5Frames = [
+      byDir8.S ?? primaryRow[0] ?? fallback0,
+      byDir8.SW ?? primaryRow[1] ?? fallback0,
+      byDir8.W ?? primaryRow[2] ?? fallback0,
+      byDir8.NW ?? primaryRow[3] ?? fallback0,
+      byDir8.N ?? primaryRow[4] ?? fallback0,
+    ];
+    resolvedOrder = [...directions];
+    if (directions.length === 8 && byDir8.NE && byDir8.E && byDir8.SE) {
+      mirrorRightViaFlipX = false;
+      const d8Map: Partial<Record<CameraDir8, SpriteFrameBox[]>> = {};
+      for (const d of CAMERA_DIR8_ORDER) {
+        const f = byDir8[d];
+        if (f) d8Map[d] = [f];
+      }
+      dir8Clips = {
+        idle: d8Map,
+        walk: d8Map,
+        attack: d8Map,
+        skill: d8Map,
+        hit: d8Map,
+        dead: d8Map,
+      };
+    }
+  } else if (primaryRow.length === 8) {
+    // Regular 8-direction head row in exact compass order [S, SW, W, NW, N, NE, E, SE]
+    dir5Frames = [
+      primaryRow[0],
+      primaryRow[1],
+      primaryRow[2],
+      primaryRow[3],
+      primaryRow[4],
+    ];
+    resolvedOrder = [...CAMERA_DIR8_ORDER];
+    mirrorRightViaFlipX = false;
+    const d8Map: Partial<Record<CameraDir8, SpriteFrameBox[]>> = {
+      S: [primaryRow[0]],
+      SW: [primaryRow[1]],
+      W: [primaryRow[2]],
+      NW: [primaryRow[3]],
+      N: [primaryRow[4]],
+      NE: [primaryRow[5]],
+      E: [primaryRow[6]],
+      SE: [primaryRow[7]],
+    };
+    dir8Clips = {
+      idle: d8Map,
+      walk: d8Map,
+      attack: d8Map,
+      skill: d8Map,
+      hit: d8Map,
+      dead: d8Map,
+    };
+  } else {
+    // Strict [S, SW, W, NW, N] on cols 0..4 without shifting NW/N
+    dir5Frames = mapFramesTo5Dirs(primaryRow);
+  }
+
+  const baseHeightPx = extra?.meta?.baseHeightPx ?? medianHeight(dir5Frames);
 
   // Classic RO 15-frame head row:
   // 0..4 = Idle/Walk (S, SW, W, NW, N)
@@ -416,6 +859,20 @@ function buildHeadSheetFromRow(
         ? [primaryRow[13]]
         : [dir5Frames[3]];
 
+  const dir5Clips: [
+    SpriteFrameBox[],
+    SpriteFrameBox[],
+    SpriteFrameBox[],
+    SpriteFrameBox[],
+    SpriteFrameBox[],
+  ] = [
+    [dir5Frames[0]],
+    [dir5Frames[1]],
+    [dir5Frames[2]],
+    [dir5Frames[3]],
+    [dir5Frames[4]],
+  ];
+
   return {
     url,
     mode: 'head',
@@ -425,20 +882,8 @@ function buildHeadSheetFromRow(
     rowCount: totalRowsInFile,
     totalFrames: totalFramesInFile,
     baseHeightPx,
-    idle: [
-      [dir5Frames[0]],
-      [dir5Frames[1]],
-      [dir5Frames[2]],
-      [dir5Frames[3]],
-      [dir5Frames[4]],
-    ],
-    walk: [
-      [dir5Frames[0]],
-      [dir5Frames[1]],
-      [dir5Frames[2]],
-      [dir5Frames[3]],
-      [dir5Frames[4]],
-    ],
+    idle: dir5Clips,
+    walk: dir5Clips,
     attackFront,
     attackBack,
     skillFront,
@@ -447,7 +892,27 @@ function buildHeadSheetFromRow(
     hitBack,
     deadFront,
     deadBack,
+    // For 5-dir regular head grids (without 15-pose combat expressions), keep exact 5-dir orientation during actions too
+    attackByDir5: has15PoseLayout ? undefined : dir5Clips,
+    skillByDir5: has15PoseLayout ? undefined : dir5Clips,
+    hitByDir5: has15PoseLayout ? undefined : dir5Clips,
+    deadByDir5: has15PoseLayout ? undefined : dir5Clips,
+    dir8Clips,
     previewFrame: dir5Frames[0],
+    flipHorizontal: extra?.meta?.flipHorizontal,
+    meta: extra?.meta ?? null,
+    metaUrl: extra?.metaUrl ?? getSpriteMetaUrl(url),
+    metaSource: extra?.metaSource ?? (primaryRow.length === 5 || primaryRow.length === 8 ? 'regular_grid_auto' : 'head_heuristic'),
+    anchors: extra?.meta?.anchors,
+    directionOrder: resolvedOrder,
+    mirrorRightViaFlipX,
+    detectedLayoutLabel:
+      extra?.layoutLabel ??
+      (has15PoseLayout
+        ? 'Atlas Cabeça 15 Poses [S,SW,W,NW,N]'
+        : primaryRow.length === 8
+          ? 'Grade Regular Cabeça 8 Direções [S..SE]'
+          : 'Grade Regular Cabeça 5 Direções [S,SW,W,NW,N]'),
   };
 }
 
@@ -689,6 +1154,516 @@ function synthesizeMonsterWalk(
   return walkFrames;
 }
 
+/**
+ * Checks whether a horizontal band is a monochrome text header (e.g. "IDLE - DOWNWARD / PARA BAIXO").
+ * Filters anti-aliased dark/gray/white text headers of any width cleanly before sprite row indexing.
+ */
+function isMonochromeTextHeaderBand(
+  rgba: Uint8ClampedArray,
+  imgW: number,
+  cropX0: number,
+  cropX1: number,
+  y0: number,
+  y1: number,
+): boolean {
+  const bandH = y1 - y0 + 1;
+  if (bandH > 54) return false;
+  let opaque = 0;
+  let lowSat = 0;
+  const stepX = Math.max(1, Math.floor((cropX1 - cropX0 + 1) / 1024));
+  for (let y = y0; y <= y1; y++) {
+    const rowOff = y * imgW;
+    for (let x = cropX0; x <= cropX1; x += stepX) {
+      const o = (rowOff + x) * 4;
+      if (rgba[o + 3] > 16) {
+        opaque++;
+        const r = rgba[o];
+        const g = rgba[o + 1];
+        const b = rgba[o + 2];
+        if (Math.max(r, g, b) - Math.min(r, g, b) <= 20) {
+          lowSat++;
+        }
+      }
+    }
+  }
+  if (opaque === 0) return true;
+  return lowSat / opaque >= 0.85;
+}
+
+function sliceRowRangeSafe(
+  row: SpriteFrameBox[],
+  range: [number, number] | undefined,
+  fallback: SpriteFrameBox[],
+): SpriteFrameBox[] {
+  if (!row || row.length === 0) return fallback;
+  if (!range) return fallback;
+  const start = Math.max(0, Math.min(row.length - 1, Math.floor(range[0])));
+  const end = Math.max(start + 1, Math.min(row.length, Math.floor(range[1])));
+  const sliced = row.slice(start, end);
+  return sliced.length > 0 ? sliced : fallback;
+}
+
+function splitCastAndHurtRow(
+  row: SpriteFrameBox[],
+  splits: SpriteSheetMeta['castHurtSplits'] | undefined,
+  swapFrontBack: boolean,
+  fallbackFront: SpriteFrameBox[],
+  fallbackBack: SpriteFrameBox[],
+): {
+  skillFront: SpriteFrameBox[];
+  skillBack: SpriteFrameBox[];
+  hitFront: SpriteFrameBox[];
+  hitBack: SpriteFrameBox[];
+} {
+  if (!row || row.length === 0) {
+    return {
+      skillFront: fallbackFront,
+      skillBack: fallbackBack,
+      hitFront: [fallbackFront[0]],
+      hitBack: [fallbackBack[0]],
+    };
+  }
+
+  let skillFront: SpriteFrameBox[];
+  let skillBack: SpriteFrameBox[];
+  let hitFront: SpriteFrameBox[];
+  let hitBack: SpriteFrameBox[];
+
+  if (
+    splits &&
+    (splits.skillFront || splits.skillBack || splits.hitFront || splits.hitBack)
+  ) {
+    skillFront = sliceRowRangeSafe(row, splits.skillFront, [row[0]]);
+    skillBack = sliceRowRangeSafe(row, splits.skillBack, skillFront);
+    hitFront = sliceRowRangeSafe(row, splits.hitFront, [row[row.length - 1]]);
+    hitBack = sliceRowRangeSafe(row, splits.hitBack, hitFront);
+  } else if (row.length === 9) {
+    // Standard 9-frame Cast & Hurt row: 3 Cast Down + 2 Cast Up + 2 Hurt Down + 2 Hurt Up
+    skillFront = row.slice(0, 3);
+    skillBack = row.slice(3, 5);
+    hitFront = row.slice(5, 7);
+    hitBack = row.slice(7, 9);
+  } else if (row.length >= 4) {
+    const half = Math.ceil(row.length / 2);
+    const castPart = row.slice(0, half);
+    const hurtPart = row.slice(half);
+    const castSplit = splitMonsterFrontBackFrames(castPart, 'split_half', false, castPart);
+    const hurtSplit = splitMonsterFrontBackFrames(hurtPart, 'split_half', false, hurtPart);
+    skillFront = castSplit.front;
+    skillBack = castSplit.back;
+    hitFront = hurtSplit.front;
+    hitBack = hurtSplit.back;
+  } else {
+    skillFront = row;
+    skillBack = row;
+    hitFront = [row[0]];
+    hitBack = [row[row.length - 1]];
+  }
+
+  if (swapFrontBack) {
+    return {
+      skillFront: skillBack,
+      skillBack: skillFront,
+      hitFront: hitBack,
+      hitBack: hitFront,
+    };
+  }
+  return { skillFront, skillBack, hitFront, hitBack };
+}
+
+function splitDeadRowLabeled(
+  row: SpriteFrameBox[],
+  splits: SpriteSheetMeta['deadSplits'] | undefined,
+  swapFrontBack: boolean,
+  fallbackFront: SpriteFrameBox[],
+  fallbackBack: SpriteFrameBox[],
+): { deadFront: SpriteFrameBox[]; deadBack: SpriteFrameBox[] } {
+  const markLastFallen = (frames: SpriteFrameBox[]) =>
+    frames.map((f, idx, arr) =>
+      idx === arr.length - 1 ? { ...f, isFallenPose: true } : f,
+    );
+
+  if (!row || row.length === 0) {
+    return {
+      deadFront: markLastFallen(fallbackFront),
+      deadBack: markLastFallen(fallbackBack),
+    };
+  }
+
+  if (splits && (splits.deadFront || splits.deadBack)) {
+    const front = sliceRowRangeSafe(row, splits.deadFront, [row[0]]);
+    const back = sliceRowRangeSafe(row, splits.deadBack, front);
+    return swapFrontBack
+      ? { deadFront: markLastFallen(back), deadBack: markLastFallen(front) }
+      : { deadFront: markLastFallen(front), deadBack: markLastFallen(back) };
+  }
+
+  const sp = splitMonsterFrontBackFrames(row, 'split_half', swapFrontBack, row);
+  return {
+    deadFront: markLastFallen(sp.front),
+    deadBack: markLastFallen(sp.back),
+  };
+}
+
+/**
+ * Builds a monster sprite sheet following the reusable 8-row labeled contract (`monster_8row_labeled`):
+ * Row 0: Idle Downward (Front)   | Row 1: Idle Upward (Back)
+ * Row 2: Walk Downward (Front)   | Row 3: Walk Upward (Back)
+ * Row 4: Attack Downward (Front) | Row 5: Attack Upward (Back)
+ * Row 6: Cast & Hurt (Down/Up)   | Row 7: Dead (Downward & Upward)
+ * All native sprites face left; right-facing directions (SE/E/NE) mirror via `flipX`.
+ */
+function buildLabeled8RowMonsterSheetFromRows(
+  url: string,
+  imgW: number,
+  imgH: number,
+  spriteRows: DetectedSheetRowInfo[],
+  allDetectedRows: DetectedSheetRowInfo[],
+  options: {
+    meta?: SpriteSheetMeta | null;
+    metaUrl?: string | null;
+    metaSource: SpriteSheetMetaSource;
+    layoutLabel: string;
+    swapFrontBack?: boolean;
+    flipHorizontal?: boolean;
+    processedCanvas?: HTMLCanvasElement;
+    anchors?: SpriteSheetAnchors;
+  },
+): AnalyzedSpriteSheet | null {
+  if (spriteRows.length === 0) return null;
+  const meta = options.meta ?? null;
+  const swapFB = Boolean(options.swapFrontBack);
+  const pickRow = (idx: number, fallback: SpriteFrameBox[]): SpriteFrameBox[] => {
+    const clamped = Math.max(0, Math.min(spriteRows.length - 1, idx));
+    const found = spriteRows[clamped]?.frames;
+    return found && found.length > 0 ? found : fallback;
+  };
+
+  const firstFrames = spriteRows[0].frames;
+  const rawIdleF = pickRow(meta?.idleFrontRow ?? 0, firstFrames);
+  const rawIdleB = pickRow(meta?.idleBackRow ?? Math.min(1, spriteRows.length - 1), rawIdleF);
+  const rawWalkF = pickRow(meta?.walkFrontRow ?? Math.min(2, spriteRows.length - 1), rawIdleF);
+  const rawWalkB = pickRow(meta?.walkBackRow ?? Math.min(3, spriteRows.length - 1), rawIdleB);
+  const rawAtkF = pickRow(meta?.attackFrontRow ?? Math.min(4, spriteRows.length - 1), rawWalkF);
+  const rawAtkB = pickRow(meta?.attackBackRow ?? Math.min(5, spriteRows.length - 1), rawWalkB);
+  const rawCastHurt = pickRow(meta?.castHurtRow ?? Math.min(6, spriteRows.length - 1), rawAtkF);
+  const rawDead = pickRow(meta?.deadRow ?? Math.min(7, spriteRows.length - 1), rawCastHurt);
+
+  const idleFront = swapFB ? rawIdleB : rawIdleF;
+  const idleBack = swapFB ? rawIdleF : rawIdleB;
+  const walkFront = synthesizeMonsterWalk(idleFront, swapFB ? rawWalkB : rawWalkF);
+  const walkBack = synthesizeMonsterWalk(idleBack, swapFB ? rawWalkF : rawWalkB);
+  const attackFront = swapFB ? rawAtkB : rawAtkF;
+  const attackBack = swapFB ? rawAtkF : rawAtkB;
+
+  const castHurt = splitCastAndHurtRow(
+    rawCastHurt,
+    meta?.castHurtSplits,
+    swapFB,
+    attackFront,
+    attackBack,
+  );
+  const dead = splitDeadRowLabeled(
+    rawDead,
+    meta?.deadSplits,
+    swapFB,
+    castHurt.hitFront,
+    castHurt.hitBack,
+  );
+
+  const totalFrames = spriteRows.reduce((sum, r) => sum + r.frames.length, 0);
+  const baseHeightPx = meta?.baseHeightPx ?? medianHeight([...idleFront, ...idleBack]);
+  const declaredMirrorRight = meta ? resolveMetaMirrorRight(meta) : true;
+
+  return {
+    url,
+    mode: 'monster',
+    imgWidth: imgW,
+    imgHeight: imgH,
+    kind: 'multi_row',
+    rowCount: spriteRows.length,
+    totalFrames,
+    baseHeightPx,
+    idle: [idleFront, idleFront, idleFront, idleBack, idleBack],
+    walk: [walkFront, walkFront, walkFront, walkBack, walkBack],
+    attackFront,
+    attackBack,
+    skillFront: castHurt.skillFront,
+    skillBack: castHurt.skillBack,
+    hitFront: castHurt.hitFront,
+    hitBack: castHurt.hitBack,
+    deadFront: dead.deadFront,
+    deadBack: dead.deadBack,
+    previewFrame: idleFront[0],
+    detectedRows: allDetectedRows,
+    detectedLayoutLabel: options.layoutLabel,
+    flipHorizontal: options.flipHorizontal ?? meta?.flipHorizontal,
+    processedCanvas: options.processedCanvas,
+    meta,
+    metaUrl: options.metaUrl ?? getSpriteMetaUrl(url),
+    metaSource: options.metaSource,
+    anchors: options.anchors ?? meta?.anchors,
+    directionOrder: [...CANONICAL_DIR5_ORDER],
+    mirrorRightViaFlipX: declaredMirrorRight !== false,
+  };
+}
+
+function extractLabeledMonsterRows(
+  img: HTMLImageElement,
+  options?: {
+    stripTextHeaders?: boolean;
+    anchors?: SpriteSheetAnchors;
+    fallenAspectThreshold?: number;
+    config?: MonsterSheetSlicerConfig;
+  },
+): {
+  imgW: number;
+  imgH: number;
+  rows: DetectedSheetRowInfo[];
+  processedCanvas?: HTMLCanvasElement;
+} {
+  const { imgW, imgH, data, processedCanvas } = prepareMonsterPixelBuffer(img, options?.config);
+  if (!data) return { imgW, imgH, rows: [], processedCanvas };
+
+  const rowHas = new Uint8Array(imgH);
+  for (let y = 0; y < imgH; y++) {
+    const rowOff = y * imgW;
+    for (let x = 0; x < imgW; x++) {
+      if (data[(rowOff + x) * 4 + 3] > 12) {
+        rowHas[y] = 1;
+        break;
+      }
+    }
+  }
+
+  const rawBands: Array<[number, number]> = [];
+  let inRow = false;
+  let rStart = 0;
+  // Tight gap threshold (3..6px) keeps embedded text headers cleanly separated from sprite rows
+  const minRowGap = Math.max(3, Math.min(6, Math.floor(imgH * 0.0025)));
+  const minRowHeight = Math.max(8, Math.floor(imgH * 0.008));
+  let gapCount = 0;
+  for (let y = 0; y <= imgH; y++) {
+    const has = y < imgH ? rowHas[y] === 1 : false;
+    if (has) {
+      if (!inRow) {
+        inRow = true;
+        rStart = y;
+      }
+      gapCount = 0;
+    } else if (inRow) {
+      gapCount++;
+      if (gapCount > minRowGap || y === imgH) {
+        const rEnd = y - gapCount;
+        if (rEnd - rStart + 1 >= minRowHeight) {
+          rawBands.push([rStart, rEnd]);
+        }
+        inRow = false;
+        gapCount = 0;
+      }
+    }
+  }
+
+  const stripHeaders = options?.stripTextHeaders !== false;
+  const tallHeights = rawBands
+    .map(([y0, y1]) => y1 - y0 + 1)
+    .filter((h) => h >= 48)
+    .sort((a, b) => a - b);
+  const medTallH =
+    tallHeights.length >= 4
+      ? tallHeights[Math.floor(tallHeights.length / 2)]
+      : 0;
+
+  const spriteRows: DetectedSheetRowInfo[] = [];
+  for (const [y0, y1] of rawBands) {
+    const bandH = y1 - y0 + 1;
+    if (stripHeaders) {
+      if (medTallH > 0 && bandH < medTallH * 0.36 && isMonochromeTextHeaderBand(data, imgW, 0, imgW - 1, y0, y1)) {
+        continue;
+      }
+      if (bandH <= 42 && isMonochromeTextHeaderBand(data, imgW, 0, imgW - 1, y0, y1)) {
+        continue;
+      }
+    }
+
+    const colHas = new Uint8Array(imgW);
+    for (let x = 0; x < imgW; x++) {
+      for (let y = y0; y <= y1; y++) {
+        if (data[(y * imgW + x) * 4 + 3] > 12) {
+          colHas[x] = 1;
+          break;
+        }
+      }
+    }
+
+    const colSpans: Array<[number, number]> = [];
+    let inCol = false;
+    let cStart = 0;
+    const minColGap = Math.max(2, Math.floor(bandH * 0.03));
+    let cGap = 0;
+    for (let x = 0; x <= imgW; x++) {
+      const has = x < imgW ? colHas[x] === 1 : false;
+      if (has) {
+        if (!inCol) {
+          inCol = true;
+          cStart = x;
+        }
+        cGap = 0;
+      } else if (inCol) {
+        cGap++;
+        if (cGap > minColGap || x === imgW) {
+          const cEnd = x - cGap;
+          if (cEnd - cStart + 1 >= 8) {
+            colSpans.push([cStart, cEnd]);
+          }
+          inCol = false;
+          cGap = 0;
+        }
+      }
+    }
+
+    const refinedSpans = splitGlowBridgedColumnSpans(data, imgW, y0, y1, colSpans);
+
+    let boxes = refinedSpans.map(([c0, c1]) =>
+      makeFrameBox(data, imgW, imgH, c0, y0, c1, y1, 'monster', {
+        trimCells: true,
+        anchors: options?.anchors,
+        fallenAspectThreshold: options?.fallenAspectThreshold,
+      }),
+    );
+
+    boxes = boxes.filter((b) => {
+      if (b.w < 10 && b.h < 10) return false;
+      if (stripHeaders && isMonochromeTextBox(data, imgW, b)) return false;
+      return true;
+    });
+
+    if (boxes.length === 0) continue;
+    spriteRows.push({
+      index: spriteRows.length,
+      y0,
+      y1,
+      frames: boxes,
+    });
+  }
+
+  return { imgW, imgH, rows: spriteRows, processedCanvas };
+}
+
+/**
+ * Splits abnormally wide column spans where soft translucent auras/glows (e.g. Golden Thief Bug Cast wings)
+ * bridge horizontally across adjacent frames at alpha > 12.
+ * Re-scans suspect spans using progressive higher alpha thresholds (48 -> 80 -> 128) to locate
+ * solid sprite bodies, then cuts cleanly at the midpoints between bodies so every frame retains its full glow.
+ */
+function splitGlowBridgedColumnSpans(
+  rgba: Uint8ClampedArray,
+  imgW: number,
+  y0: number,
+  y1: number,
+  colSpans: Array<[number, number]>,
+): Array<[number, number]> {
+  if (colSpans.length === 0) return colSpans;
+  const bandH = Math.max(1, y1 - y0 + 1);
+  const widths = colSpans.map(([c0, c1]) => c1 - c0 + 1).sort((a, b) => a - b);
+  const medSpanW =
+    widths.length >= 2 ? widths[Math.floor(widths.length / 2)] : 0;
+  const minSubGap = Math.max(2, Math.floor(bandH * 0.02));
+  const minBodySize = Math.max(24, Math.floor(bandH * 0.35));
+
+  const out: Array<[number, number]> = [];
+  for (const [c0, c1] of colSpans) {
+    const spanW = c1 - c0 + 1;
+    const isSuspectWide =
+      spanW > bandH * 1.95 ||
+      (medSpanW > 0 && spanW > medSpanW * 1.85 && spanW > bandH * 1.35);
+
+    if (!isSuspectWide) {
+      out.push([c0, c1]);
+      continue;
+    }
+
+    let splitParts: Array<[number, number]> | null = null;
+    for (const alphaThresh of [48, 80, 128]) {
+      const subSpans: Array<[number, number]> = [];
+      let inSub = false;
+      let sStart = c0;
+      let sGap = 0;
+
+      for (let x = c0; x <= c1 + 1; x++) {
+        let hasSolid = false;
+        if (x <= c1) {
+          for (let y = y0; y <= y1; y++) {
+            if (rgba[(y * imgW + x) * 4 + 3] > alphaThresh) {
+              hasSolid = true;
+              break;
+            }
+          }
+        }
+        if (hasSolid) {
+          if (!inSub) {
+            inSub = true;
+            sStart = x;
+          }
+          sGap = 0;
+        } else if (inSub) {
+          sGap++;
+          if (sGap > minSubGap || x > c1) {
+            const sEnd = x - sGap;
+            if (sEnd - sStart + 1 >= minBodySize) {
+              // Confirm vertical height is also substantial (not a thin floating tip/speck)
+              let minY = y1;
+              let maxY = y0;
+              for (let sy = y0; sy <= y1; sy++) {
+                const rowOff = sy * imgW;
+                for (let sx = sStart; sx <= sEnd; sx++) {
+                  if (rgba[(rowOff + sx) * 4 + 3] > alphaThresh) {
+                    if (sy < minY) minY = sy;
+                    if (sy > maxY) maxY = sy;
+                  }
+                }
+              }
+              if (maxY - minY + 1 >= minBodySize) {
+                subSpans.push([sStart, sEnd]);
+              }
+            }
+            inSub = false;
+            sGap = 0;
+          }
+        }
+      }
+
+      if (subSpans.length >= 2) {
+        const partitions: Array<[number, number]> = [];
+        for (let i = 0; i < subSpans.length; i++) {
+          const leftBound =
+            i === 0
+              ? c0
+              : Math.floor((subSpans[i - 1][1] + subSpans[i][0]) / 2) + 1;
+          const rightBound =
+            i === subSpans.length - 1
+              ? c1
+              : Math.floor((subSpans[i][1] + subSpans[i + 1][0]) / 2);
+          if (rightBound >= leftBound) {
+            partitions.push([leftBound, rightBound]);
+          }
+        }
+        if (partitions.length >= 2) {
+          splitParts = partitions;
+          break;
+        }
+      }
+    }
+
+    if (splitParts) {
+      out.push(...splitParts);
+    } else {
+      out.push([c0, c1]);
+    }
+  }
+  return out;
+}
+
 function buildSmartMonsterSheet(
   url: string,
   img: HTMLImageElement,
@@ -793,8 +1768,8 @@ function buildSmartMonsterSheet(
   const rawBands: Array<[number, number]> = [];
   let inRow = false;
   let rStart = cropY0;
-  const minRowGap = Math.max(3, Math.floor(cropH * 0.004));
-  const minRowHeight = Math.max(8, Math.floor(cropH * 0.014));
+  const minRowGap = Math.max(3, Math.min(6, Math.floor(cropH * 0.003)));
+  const minRowHeight = Math.max(8, Math.floor(cropH * 0.01));
   let gapCount = 0;
   for (let yi = 0; yi <= cropH; yi++) {
     const has = yi < cropH ? rowHas[yi] === 1 : false;
@@ -818,9 +1793,27 @@ function buildSmartMonsterSheet(
     }
   }
 
+  // Filter out monochrome text header bands (e.g. "IDLE - DOWNWARD / PARA BAIXO") before frame extraction
+  const tallBandHeights = rawBands
+    .map(([y0, y1]) => y1 - y0 + 1)
+    .filter((h) => h >= 48)
+    .sort((a, b) => a - b);
+  const medTallBandH =
+    tallBandHeights.length >= 4
+      ? tallBandHeights[Math.floor(tallBandHeights.length / 2)]
+      : 0;
+
   // Extract frames per row band, discarding right-side & header text labels
   const detectedRowsAll: DetectedSheetRowInfo[] = [];
   for (const [y0, y1] of rawBands) {
+    const bandH = y1 - y0 + 1;
+    if (
+      medTallBandH > 0 &&
+      bandH < medTallBandH * 0.36 &&
+      isMonochromeTextHeaderBand(scanData, imgW, cropX0, cropX1, y0, y1)
+    ) {
+      continue;
+    }
     const colHas = new Uint8Array(cropW);
     for (let x = cropX0; x <= cropX1; x++) {
       for (let y = y0; y <= y1; y++) {
@@ -858,7 +1851,9 @@ function buildSmartMonsterSheet(
       }
     }
 
-    let boxes = colSpans.map(([c0, c1]) =>
+    const refinedSpans = splitGlowBridgedColumnSpans(scanData, imgW, y0, y1, colSpans);
+
+    let boxes = refinedSpans.map(([c0, c1]) =>
       makeFrameBox(scanData, imgW, imgH, c0, y0, c1, y1, 'monster'),
     );
 
@@ -966,6 +1961,16 @@ function buildSmartMonsterSheet(
     return matchingPairs >= pairCount;
   };
 
+  const looksLikeLabeled8Row = (rows: DetectedSheetRowInfo[]): boolean => {
+    if (rows.length !== 8) return false;
+    const pairIdle = Math.abs(rows[0].frames.length - rows[1].frames.length) <= 1;
+    const pairWalk = Math.abs(rows[2].frames.length - rows[3].frames.length) <= 1;
+    const pairAtk = Math.abs(rows[4].frames.length - rows[5].frames.length) <= 1;
+    const wideCastHurt = rows[6].frames.length >= 6;
+    const wideDead = rows[7].frames.length >= 4;
+    return pairIdle && pairWalk && pairAtk && wideCastHurt && wideDead;
+  };
+
   let effectivePreset: Exclude<MonsterSlicerPreset, 'auto'>;
   if (preset !== 'auto') {
     effectivePreset = preset;
@@ -973,6 +1978,8 @@ function buildSmartMonsterSheet(
     effectivePreset = 'ro_paired_fb';
   } else if (activeRows.length === 1) {
     effectivePreset = 'single_row';
+  } else if (looksLikeLabeled8Row(activeRows)) {
+    effectivePreset = 'ro_8row_labeled';
   } else if (looksLikePairedRows(activeRows)) {
     effectivePreset = 'ro_paired_fb';
   } else if (activeRows.length >= 5) {
@@ -1028,6 +2035,28 @@ function buildSmartMonsterSheet(
   let deadFront: SpriteFrameBox[];
   let deadBack: SpriteFrameBox[];
   let layoutLabel: string;
+
+  if (effectivePreset === 'ro_8row_labeled') {
+    const labeled = buildLabeled8RowMonsterSheetFromRows(
+      url,
+      imgW,
+      imgH,
+      activeRows,
+      detectedRowsAll,
+      {
+        meta: null,
+        metaSource: 'monster_heuristic',
+        layoutLabel:
+          preset === 'auto'
+            ? 'Monstro 8 Linhas Rotuladas (Auto)'
+            : 'Monstro 8 Linhas Rotuladas',
+        swapFrontBack: swapFB,
+        flipHorizontal: flipH,
+        processedCanvas,
+      },
+    );
+    if (labeled) return labeled;
+  }
 
   if (effectivePreset === 'single_row') {
     const row0 = getRowBy1Based(config?.rowIdle, 0);
@@ -2043,16 +3072,1368 @@ function analyzeBoxDividedRoSheet(
   };
 }
 
+function clusterBoxesIntoGroups(boxes: SpriteFrameBox[]): SpriteFrameBox[][] {
+  if (boxes.length === 0) return [];
+  const avgW = boxes.reduce((acc, b) => acc + b.w, 0) / boxes.length;
+  const rowGaps: number[] = [];
+  for (let gi = 1; gi < boxes.length; gi++) {
+    rowGaps.push(boxes[gi].x - (boxes[gi - 1].x + boxes[gi - 1].w));
+  }
+  rowGaps.sort((a, b) => a - b);
+  const medGap = rowGaps.length > 0 ? rowGaps[Math.floor(rowGaps.length / 2)] : 0;
+  const groupGapThreshold = Math.max(28, avgW * 0.58, medGap * 1.75);
+  const groups: SpriteFrameBox[][] = [];
+  for (const box of boxes) {
+    const lastGroup = groups[groups.length - 1];
+    if (!lastGroup) {
+      groups.push([box]);
+    } else {
+      const prev = lastGroup[lastGroup.length - 1];
+      const gap = box.x - (prev.x + prev.w);
+      if (gap > groupGapThreshold) {
+        groups.push([box]);
+      } else {
+        lastGroup.push(box);
+      }
+    }
+  }
+  return groups;
+}
+
+function resolveMetaDirections(meta: SpriteSheetMeta): CameraDir8[] | undefined {
+  const dirs = meta.directionOrder ?? meta.directions;
+  return dirs && dirs.length >= 5 ? dirs : undefined;
+}
+
+function resolveMetaMirrorRight(meta: SpriteSheetMeta): boolean | undefined {
+  if (typeof meta.mirrorRightViaFlipX === 'boolean') return meta.mirrorRightViaFlipX;
+  if (typeof meta.mirrorRightFromLeft === 'boolean') return meta.mirrorRightFromLeft;
+  return undefined;
+}
+
+function resolveMetaFallenMin(meta: SpriteSheetMeta): number {
+  return meta.fallenAspectRatioMin ?? meta.fallenAspectThreshold ?? 1.12;
+}
+
+/**
+ * Slices a sheet strictly using `*.meta.json`:
+ * - When `cols`/`cellWidth` is provided: slices exact `(row, col)` fixed cells.
+ * - When only `rows` (or `cellHeight`) is provided (standard `hero_8row` JSON):
+ *   slices `rows` fixed horizontal bands (falling back to exact alpha row-bands if margins
+ *   offset the uniform division) and extracts individual frames cleanly inside each row band.
+ */
+function extractFixedGridCells(
+  img: HTMLImageElement,
+  mode: SpriteSheetMode,
+  meta: SpriteSheetMeta,
+): {
+  imgW: number;
+  imgH: number;
+  cols: number;
+  rows: number;
+  cells: Array<Array<SpriteFrameBox | null>>;
+  rowGroups: SpriteFrameBox[][][];
+  totalFrames: number;
+} | null {
+  const imgW = img.naturalWidth || img.width || 1;
+  const imgH = img.naturalHeight || img.height || 1;
+  const g = meta.grid;
+  const marginX = Math.max(0, Math.round(g?.marginX ?? 0));
+  const marginY = Math.max(0, Math.round(g?.marginY ?? 0));
+  const spacingX = Math.max(0, Math.round(g?.spacingX ?? 0));
+  const spacingY = Math.max(0, Math.round(g?.spacingY ?? 0));
+
+  let cols = g?.cols ?? meta.cols ?? 0;
+  let rows = g?.rows ?? meta.rows ?? 0;
+  let cellW = g?.cellWidth ?? meta.cellWidth ?? 0;
+  let cellH = g?.cellHeight ?? meta.cellHeight ?? 0;
+
+  if (cols <= 0 && cellW > 0) {
+    cols = Math.max(1, Math.floor((imgW - marginX + spacingX) / (cellW + spacingX)));
+  }
+  if (rows <= 0 && cellH > 0) {
+    rows = Math.max(1, Math.floor((imgH - marginY + spacingY) / (cellH + spacingY)));
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = imgW;
+  canvas.height = imgH;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, imgW, imgH);
+  ctx.drawImage(img, 0, 0);
+
+  let data: Uint8ClampedArray;
+  try {
+    data = ctx.getImageData(0, 0, imgW, imgH).data;
+  } catch {
+    return null;
+  }
+
+  const boxOpts = {
+    trimCells: meta.trimCells !== false,
+    anchors: meta.anchors,
+    fallenAspectThreshold: resolveMetaFallenMin(meta),
+  };
+
+  // CASE A: Explicit fixed columns AND rows (`cols > 0 && rows > 0`)
+  if (cols > 0 && rows > 0) {
+    if (cellW <= 0) {
+      cellW = (imgW - marginX * 2 - spacingX * (cols - 1)) / cols;
+    }
+    if (cellH <= 0) {
+      cellH = (imgH - marginY * 2 - spacingY * (rows - 1)) / rows;
+    }
+    if (cellW < 2 || cellH < 2) return null;
+
+    const cells: Array<Array<SpriteFrameBox | null>> = [];
+    const rowGroups: SpriteFrameBox[][][] = [];
+    let totalFrames = 0;
+
+    for (let r = 0; r < rows; r++) {
+      const rowCells: Array<SpriteFrameBox | null> = [];
+      const rowCompact: SpriteFrameBox[] = [];
+      const y0 = Math.max(0, Math.min(imgH - 1, Math.floor(marginY + r * (cellH + spacingY))));
+      const y1 = Math.max(
+        y0,
+        Math.min(imgH - 1, Math.floor(marginY + r * (cellH + spacingY) + cellH) - 1),
+      );
+      for (let c = 0; c < cols; c++) {
+        const x0 = Math.max(0, Math.min(imgW - 1, Math.floor(marginX + c * (cellW + spacingX))));
+        const x1 = Math.max(
+          x0,
+          Math.min(imgW - 1, Math.floor(marginX + c * (cellW + spacingX) + cellW) - 1),
+        );
+        let hasOpaque = false;
+        for (let y = y0; y <= y1 && !hasOpaque; y++) {
+          const rowOff = y * imgW;
+          for (let x = x0; x <= x1; x++) {
+            if (data[(rowOff + x) * 4 + 3] > 12) {
+              hasOpaque = true;
+              break;
+            }
+          }
+        }
+        if (!hasOpaque) {
+          rowCells.push(null);
+        } else {
+          const box = makeFrameBox(data, imgW, imgH, x0, y0, x1, y1, mode, boxOpts);
+          rowCells.push(box);
+          rowCompact.push(box);
+          totalFrames++;
+        }
+      }
+      cells.push(rowCells);
+      rowGroups.push(clusterBoxesIntoGroups(rowCompact));
+    }
+
+    return { imgW, imgH, cols, rows, cells, rowGroups, totalFrames };
+  }
+
+  // CASE B: Row-band standardized sheet (`rows` specified without fixed `cols`, e.g. official `hero_8row` JSON)
+  const sliceFramesInBand = (y0: number, y1: number): SpriteFrameBox[] => {
+    const colHas = new Uint8Array(imgW);
+    for (let x = 0; x < imgW; x++) {
+      for (let y = y0; y <= y1; y++) {
+        if (data[(y * imgW + x) * 4 + 3] > 12) {
+          colHas[x] = 1;
+          break;
+        }
+      }
+    }
+    const spans: Array<[number, number]> = [];
+    let inCol = false;
+    let cStart = 0;
+    const minColGap = Math.max(2, Math.floor((y1 - y0 + 1) * 0.025));
+    let cGap = 0;
+    for (let x = 0; x <= imgW; x++) {
+      const has = x < imgW ? colHas[x] === 1 : false;
+      if (has) {
+        if (!inCol) {
+          inCol = true;
+          cStart = x;
+        }
+        cGap = 0;
+      } else if (inCol) {
+        cGap++;
+        if (cGap > minColGap || x === imgW) {
+          const cEnd = x - cGap;
+          if (cEnd - cStart + 1 >= 6) spans.push([cStart, cEnd]);
+          inCol = false;
+          cGap = 0;
+        }
+      }
+    }
+    return spans.map(([c0, c1]) =>
+      makeFrameBox(data, imgW, imgH, c0, y0, c1, y1, mode, boxOpts),
+    );
+  };
+
+  // Detect natural horizontal alpha bands first to verify whether margins offset uniform division
+  const rowHas = new Uint8Array(imgH);
+  for (let y = 0; y < imgH; y++) {
+    const rowOff = y * imgW;
+    for (let x = 0; x < imgW; x++) {
+      if (data[(rowOff + x) * 4 + 3] > 12) {
+        rowHas[y] = 1;
+        break;
+      }
+    }
+  }
+  const alphaBands: Array<[number, number]> = [];
+  let inRow = false;
+  let rStart = 0;
+  let rGap = 0;
+  for (let y = 0; y <= imgH; y++) {
+    const has = y < imgH ? rowHas[y] === 1 : false;
+    if (has) {
+      if (!inRow) {
+        inRow = true;
+        rStart = y;
+      }
+      rGap = 0;
+    } else if (inRow) {
+      rGap++;
+      if (rGap > 2 || y === imgH) {
+        const rEnd = y - rGap;
+        if (rEnd - rStart + 1 >= 6) alphaBands.push([rStart, rEnd]);
+        inRow = false;
+        rGap = 0;
+      }
+    }
+  }
+
+  let bands: Array<[number, number]> = [];
+  if (rows > 0) {
+    if (alphaBands.length === rows) {
+      // Exact match between declared `rows` and clean alpha bands — zero risk of cutting tall sprites!
+      bands = alphaBands;
+    } else {
+      const bandH =
+        cellH > 0 ? cellH : (imgH - marginY * 2 - spacingY * (rows - 1)) / rows;
+      if (bandH < 4) return null;
+      for (let r = 0; r < rows; r++) {
+        const y0 = Math.max(0, Math.min(imgH - 1, Math.floor(marginY + r * (bandH + spacingY))));
+        const y1 = Math.max(
+          y0,
+          Math.min(imgH - 1, Math.floor(marginY + r * (bandH + spacingY) + bandH) - 1),
+        );
+        bands.push([y0, y1]);
+      }
+    }
+  } else if (alphaBands.length > 0) {
+    bands = alphaBands;
+    rows = bands.length;
+  } else {
+    return null;
+  }
+
+  const cells: Array<Array<SpriteFrameBox | null>> = [];
+  const rowGroups: SpriteFrameBox[][][] = [];
+  let totalFrames = 0;
+  let maxCols = 0;
+  for (const [y0, y1] of bands) {
+    const rowBoxes = sliceFramesInBand(y0, y1);
+    cells.push(rowBoxes);
+    rowGroups.push(clusterBoxesIntoGroups(rowBoxes));
+    totalFrames += rowBoxes.length;
+    if (rowBoxes.length > maxCols) maxCols = rowBoxes.length;
+  }
+
+  return { imgW, imgH, cols: maxCols, rows: bands.length, cells, rowGroups, totalFrames };
+}
+
+function readMetaRange(
+  cells: Array<Array<SpriteFrameBox | null>>,
+  range?: SpriteMetaClipRange,
+): SpriteFrameBox[] {
+  if (!range) return [];
+  const row = cells[range.row];
+  if (!row) return [];
+  const out: SpriteFrameBox[] = [];
+  for (let i = 0; i < range.colCount; i++) {
+    const f = row[range.colStart + i];
+    if (f) out.push(f);
+  }
+  return out;
+}
+
+function markFallenFrames(frames: SpriteFrameBox[]): SpriteFrameBox[] {
+  return frames.map((f) => (f.isFallenPose ? f : { ...f, isFallenPose: true }));
+}
+
+function buildDirectionalBodySheet(
+  url: string,
+  imgW: number,
+  imgH: number,
+  mode: SpriteSheetMode,
+  rowSlices: SpriteFrameBox[][],
+  directions: CameraDir8[],
+  options: {
+    meta?: SpriteSheetMeta | null;
+    metaUrl?: string | null;
+    metaSource: SpriteSheetMetaSource;
+    layoutLabel: string;
+    totalFrames: number;
+    rowMap?: SpriteSheetMeta['rowMap'];
+  },
+): AnalyzedSpriteSheet {
+  const idleRowIdx = options.rowMap?.idle ?? 0;
+  const walkRowSpec = options.rowMap?.walk ?? 1;
+  const walkRowIndices = Array.isArray(walkRowSpec) ? walkRowSpec : [walkRowSpec];
+  const attackRowIdx =
+    typeof options.rowMap?.attack === 'number'
+      ? options.rowMap.attack
+      : options.rowMap?.attack?.front ?? 2;
+  const skillRowIdx =
+    typeof options.rowMap?.skill === 'number'
+      ? options.rowMap.skill
+      : options.rowMap?.skill?.front ?? attackRowIdx;
+  const hitRowIdx =
+    typeof options.rowMap?.hit === 'number'
+      ? options.rowMap.hit
+      : options.rowMap?.hit?.front ?? 3;
+  const deadRowIdx =
+    typeof options.rowMap?.dead === 'number'
+      ? options.rowMap.dead
+      : options.rowMap?.dead?.front ?? 4;
+
+  const getRow = (idx: number): SpriteFrameBox[] =>
+    rowSlices[Math.max(0, Math.min(rowSlices.length - 1, idx))] ?? rowSlices[0];
+
+  const idleRow = getRow(idleRowIdx);
+  const atkRow = getRow(attackRowIdx);
+  const sklRow = getRow(skillRowIdx);
+  const hitRow = getRow(hitRowIdx);
+  const deadRowRaw = getRow(deadRowIdx);
+  const deadRow = markFallenFrames(deadRowRaw);
+
+  const mapRowByDir = (row: SpriteFrameBox[]): Partial<Record<CameraDir8, SpriteFrameBox>> => {
+    const out: Partial<Record<CameraDir8, SpriteFrameBox>> = {};
+    directions.forEach((d, idx) => {
+      if (row[idx]) out[d] = row[idx];
+    });
+    return out;
+  };
+
+  const idleByDir = mapRowByDir(idleRow);
+  const atkByDir = mapRowByDir(atkRow);
+  const sklByDir = mapRowByDir(sklRow);
+  const hitByDir = mapRowByDir(hitRow);
+  const deadByDir = mapRowByDir(deadRow);
+  const walkByDirMaps = walkRowIndices.map((rIdx) => mapRowByDir(getRow(rIdx)));
+
+  const fallbackFrame = idleRow[0];
+  const pick5 = (
+    byDir: Partial<Record<CameraDir8, SpriteFrameBox>>,
+    rowFallback: SpriteFrameBox[],
+  ): [SpriteFrameBox, SpriteFrameBox, SpriteFrameBox, SpriteFrameBox, SpriteFrameBox] => [
+    byDir.S ?? rowFallback[0] ?? fallbackFrame,
+    byDir.SW ?? rowFallback[1] ?? fallbackFrame,
+    byDir.W ?? rowFallback[2] ?? fallbackFrame,
+    byDir.NW ?? rowFallback[3] ?? fallbackFrame,
+    byDir.N ?? rowFallback[4] ?? fallbackFrame,
+  ];
+
+  const idle5 = pick5(idleByDir, idleRow);
+  const atk5 = pick5(atkByDir, atkRow);
+  const skl5 = pick5(sklByDir, sklRow);
+  const hit5 = pick5(hitByDir, hitRow);
+  const dead5 = pick5(deadByDir, deadRow);
+
+  const buildWalkClipForDir = (d: CameraDir8, fallbackIdle: SpriteFrameBox): SpriteFrameBox[] => {
+    const frames = walkByDirMaps
+      .map((m) => m[d])
+      .filter((f): f is SpriteFrameBox => Boolean(f));
+    if (frames.length === 0) return [fallbackIdle];
+    // Single-pose walk row alternates cleanly [stridePose, standingPose] in the SAME direction (never spins!)
+    if (frames.length === 1) return [frames[0], fallbackIdle];
+    return frames;
+  };
+
+  const walkTuple: [
+    SpriteFrameBox[],
+    SpriteFrameBox[],
+    SpriteFrameBox[],
+    SpriteFrameBox[],
+    SpriteFrameBox[],
+  ] = [
+    buildWalkClipForDir('S', idle5[0]),
+    buildWalkClipForDir('SW', idle5[1]),
+    buildWalkClipForDir('W', idle5[2]),
+    buildWalkClipForDir('NW', idle5[3]),
+    buildWalkClipForDir('N', idle5[4]),
+  ];
+
+  const hasNative8Dirs =
+    directions.length >= 8 &&
+    Boolean(idleByDir.NE && idleByDir.E && idleByDir.SE);
+  const declaredMirrorRight = options.meta
+    ? resolveMetaMirrorRight(options.meta)
+    : undefined;
+  const mirrorRightViaFlipX =
+    declaredMirrorRight !== undefined ? declaredMirrorRight : !hasNative8Dirs;
+
+  let dir8Clips: AnalyzedSpriteSheet['dir8Clips'] | undefined;
+  if (hasNative8Dirs && !mirrorRightViaFlipX) {
+    const idle8: Partial<Record<CameraDir8, SpriteFrameBox[]>> = {};
+    const walk8: Partial<Record<CameraDir8, SpriteFrameBox[]>> = {};
+    const attack8: Partial<Record<CameraDir8, SpriteFrameBox[]>> = {};
+    const skill8: Partial<Record<CameraDir8, SpriteFrameBox[]>> = {};
+    const hit8: Partial<Record<CameraDir8, SpriteFrameBox[]>> = {};
+    const dead8: Partial<Record<CameraDir8, SpriteFrameBox[]>> = {};
+    for (const d of CAMERA_DIR8_ORDER) {
+      const iF = idleByDir[d] ?? fallbackFrame;
+      idle8[d] = [iF];
+      walk8[d] = buildWalkClipForDir(d, iF);
+      attack8[d] = [atkByDir[d] ?? iF];
+      skill8[d] = [sklByDir[d] ?? atkByDir[d] ?? iF];
+      hit8[d] = [hitByDir[d] ?? iF];
+      dead8[d] = [deadByDir[d] ?? dead5[1]];
+    }
+    dir8Clips = {
+      idle: idle8,
+      walk: walk8,
+      attack: attack8,
+      skill: skill8,
+      hit: hit8,
+      dead: dead8,
+    };
+  }
+
+  const baseHeightPx = options.meta?.baseHeightPx ?? medianHeight(idle5);
+
+  return {
+    url,
+    mode,
+    imgWidth: imgW,
+    imgHeight: imgH,
+    kind: 'ro_full',
+    rowCount: rowSlices.length,
+    totalFrames: options.totalFrames,
+    baseHeightPx,
+    idle: [[idle5[0]], [idle5[1]], [idle5[2]], [idle5[3]], [idle5[4]]],
+    walk: walkTuple,
+    attackFront: [atk5[1]],
+    attackBack: [atk5[3]],
+    skillFront: [skl5[1]],
+    skillBack: [skl5[3]],
+    hitFront: [hit5[1]],
+    hitBack: [hit5[3]],
+    deadFront: [dead5[1]],
+    deadBack: [dead5[3]],
+    attackByDir5: [[atk5[0]], [atk5[1]], [atk5[2]], [atk5[3]], [atk5[4]]],
+    skillByDir5: [[skl5[0]], [skl5[1]], [skl5[2]], [skl5[3]], [skl5[4]]],
+    hitByDir5: [[hit5[0]], [hit5[1]], [hit5[2]], [hit5[3]], [hit5[4]]],
+    deadByDir5: [[dead5[0]], [dead5[1]], [dead5[2]], [dead5[3]], [dead5[4]]],
+    dir8Clips,
+    previewFrame: idle5[0],
+    flipHorizontal: options.meta?.flipHorizontal,
+    meta: options.meta ?? null,
+    metaUrl: options.metaUrl ?? getSpriteMetaUrl(url),
+    metaSource: options.metaSource,
+    anchors: options.meta?.anchors,
+    directionOrder: [...directions],
+    mirrorRightViaFlipX,
+    detectedLayoutLabel: options.layoutLabel,
+  };
+}
+
+/**
+ * Deterministic 15-frame head strip (`head_strip_15`, rows=1, cols=15) and 15-col multi-row
+ * head atlas row builder driven strictly by `*.meta.json` fixed column indices 0..14:
+ *   0=S, 1=SW, 2=W, 3=NW, 4=N
+ *   5=sit/hurt_S, 6=hitFront, 7=hitBack, 8=sit/hurt_N
+ *   9=combat_S, 10=attackFront/skillFront, 11=attackBack/skillBack, 12=combat_N
+ *   13=deadFront, 14=deadBack
+ * Mirrors SE/E/NE via flipX automatically when `mirrorRightViaFlipX: true`.
+ */
+function buildHeadStrip15FromGridRow(
+  url: string,
+  imgW: number,
+  imgH: number,
+  rawRowCells: Array<SpriteFrameBox | null>,
+  totalRowsInFile: number,
+  totalColsInFile: number,
+  totalFramesInFile: number,
+  meta: SpriteSheetMeta,
+  metaUrl: string | null,
+): AnalyzedSpriteSheet {
+  const firstNonNull =
+    rawRowCells.find((c): c is SpriteFrameBox => c !== null) ?? {
+      x: 0,
+      y: 0,
+      w: Math.max(1, imgW),
+      h: Math.max(1, imgH),
+      u0: 0,
+      u1: 1,
+      vBottom: 0,
+      vTop: 1,
+      aspect: imgW / Math.max(1, imgH),
+      footXNorm: 0.5,
+      neckXNorm: 0.5,
+      neckYFromBottomNorm: 0.25,
+      isFallenPose: false,
+    };
+
+  const getCellAt = (slotIdx: number, fallback: SpriteFrameBox = firstNonNull): SpriteFrameBox =>
+    rawRowCells[slotIdx] ?? fallback;
+
+  const normalizeSlotIndices = (
+    spec: number | number[] | undefined,
+    defaultIdx: number,
+  ): number[] => {
+    if (Array.isArray(spec) && spec.length > 0) {
+      return spec.map((n) => Math.max(0, Math.floor(n)));
+    }
+    if (typeof spec === 'number' && Number.isFinite(spec)) {
+      return [Math.max(0, Math.floor(spec))];
+    }
+    return [defaultIdx];
+  };
+
+  const resolveClipByIndices = (
+    indices: number[],
+    fallback: SpriteFrameBox,
+  ): SpriteFrameBox[] => {
+    const boxes = indices
+      .map((idx) => rawRowCells[idx])
+      .filter((b): b is SpriteFrameBox => b !== null && b !== undefined);
+    return boxes.length > 0 ? boxes : [fallback];
+  };
+
+  const dirOrder: CameraDir8[] =
+    resolveMetaDirections(meta)?.slice(0, 5) ?? [...CANONICAL_DIR5_ORDER];
+  const mirrorRightViaFlipX = resolveMetaMirrorRight(meta) !== false;
+
+  const resolveDir5Tuple = (
+    rawIndices: number[] | undefined,
+    fallbackIndices: [number, number, number, number, number],
+  ): {
+    indices: [number, number, number, number, number];
+    frames: [
+      SpriteFrameBox,
+      SpriteFrameBox,
+      SpriteFrameBox,
+      SpriteFrameBox,
+      SpriteFrameBox,
+    ];
+  } => {
+    const srcIndices: [number, number, number, number, number] = [
+      rawIndices?.[0] ?? fallbackIndices[0],
+      rawIndices?.[1] ?? fallbackIndices[1],
+      rawIndices?.[2] ?? fallbackIndices[2],
+      rawIndices?.[3] ?? fallbackIndices[3],
+      rawIndices?.[4] ?? fallbackIndices[4],
+    ];
+    const byDir: Partial<Record<CameraDir8, { idx: number; box: SpriteFrameBox }>> = {};
+    dirOrder.forEach((d, pos) => {
+      const idx = srcIndices[pos] ?? fallbackIndices[pos];
+      byDir[d] = { idx, box: getCellAt(idx) };
+    });
+    const indices: [number, number, number, number, number] = [
+      byDir.S?.idx ?? srcIndices[0],
+      byDir.SW?.idx ?? srcIndices[1],
+      byDir.W?.idx ?? srcIndices[2],
+      byDir.NW?.idx ?? srcIndices[3],
+      byDir.N?.idx ?? srcIndices[4],
+    ];
+    const frames: [
+      SpriteFrameBox,
+      SpriteFrameBox,
+      SpriteFrameBox,
+      SpriteFrameBox,
+      SpriteFrameBox,
+    ] = [
+      byDir.S?.box ?? getCellAt(indices[0]),
+      byDir.SW?.box ?? getCellAt(indices[1]),
+      byDir.W?.box ?? getCellAt(indices[2]),
+      byDir.NW?.box ?? getCellAt(indices[3]),
+      byDir.N?.box ?? getCellAt(indices[4]),
+    ];
+    return { indices, frames };
+  };
+
+  const slots = meta.slots;
+  const idleResolved = resolveDir5Tuple(slots?.idle, [0, 1, 2, 3, 4]);
+  const walkResolved = resolveDir5Tuple(slots?.walk, idleResolved.indices);
+
+  const sitHurtSIdx = slots?.sitHurtS ?? 5;
+  const hitFrontIndices = normalizeSlotIndices(slots?.hitFront, 6);
+  const hitBackIndices = normalizeSlotIndices(slots?.hitBack, 7);
+  const sitHurtNIdx = slots?.sitHurtN ?? 8;
+  const combatSIdx = slots?.combatS ?? 9;
+  const attackFrontIndices = normalizeSlotIndices(slots?.attackFront, 10);
+  const attackBackIndices = normalizeSlotIndices(slots?.attackBack, 11);
+  const skillFrontIndices = normalizeSlotIndices(
+    slots?.skillFront ?? slots?.attackFront,
+    10,
+  );
+  const skillBackIndices = normalizeSlotIndices(
+    slots?.skillBack ?? slots?.attackBack,
+    11,
+  );
+  const combatNIdx = slots?.combatN ?? 12;
+  const deadFrontIndices = normalizeSlotIndices(slots?.deadFront, 13);
+  const deadBackIndices = normalizeSlotIndices(slots?.deadBack, 14);
+
+  const hitFront = resolveClipByIndices(hitFrontIndices, idleResolved.frames[1]);
+  const hitBack = resolveClipByIndices(hitBackIndices, idleResolved.frames[3]);
+  const attackFront = resolveClipByIndices(attackFrontIndices, idleResolved.frames[1]);
+  const attackBack = resolveClipByIndices(attackBackIndices, idleResolved.frames[3]);
+  const skillFront = resolveClipByIndices(skillFrontIndices, attackFront[0]);
+  const skillBack = resolveClipByIndices(skillBackIndices, attackBack[0]);
+  const deadFront = markFallenFrames(
+    resolveClipByIndices(deadFrontIndices, idleResolved.frames[1]),
+  );
+  const deadBack = markFallenFrames(
+    resolveClipByIndices(deadBackIndices, deadFront[0]),
+  );
+
+  const resolvedSlots: ResolvedHeadStrip15Slots = {
+    idle: idleResolved.indices,
+    walk: walkResolved.indices,
+    sitHurtS: sitHurtSIdx,
+    hitFront: hitFrontIndices,
+    hitBack: hitBackIndices,
+    sitHurtN: sitHurtNIdx,
+    combatS: combatSIdx,
+    attackFront: attackFrontIndices,
+    attackBack: attackBackIndices,
+    skillFront: skillFrontIndices,
+    skillBack: skillBackIndices,
+    combatN: combatNIdx,
+    deadFront: deadFrontIndices,
+    deadBack: deadBackIndices,
+  };
+
+  const baseHeightPx = meta.baseHeightPx ?? medianHeight(idleResolved.frames);
+  const isSingleStrip = totalRowsInFile === 1;
+
+  return {
+    url,
+    mode: 'head',
+    imgWidth: imgW,
+    imgHeight: imgH,
+    kind: 'head_sheet',
+    rowCount: totalRowsInFile,
+    totalFrames: totalFramesInFile,
+    baseHeightPx,
+    idle: [
+      [idleResolved.frames[0]],
+      [idleResolved.frames[1]],
+      [idleResolved.frames[2]],
+      [idleResolved.frames[3]],
+      [idleResolved.frames[4]],
+    ],
+    walk: [
+      [walkResolved.frames[0]],
+      [walkResolved.frames[1]],
+      [walkResolved.frames[2]],
+      [walkResolved.frames[3]],
+      [walkResolved.frames[4]],
+    ],
+    attackFront,
+    attackBack,
+    skillFront,
+    skillBack,
+    hitFront,
+    hitBack,
+    deadFront,
+    deadBack,
+    previewFrame: idleResolved.frames[0],
+    flipHorizontal: meta.flipHorizontal,
+    meta,
+    metaUrl,
+    metaSource: 'meta_json',
+    anchors: meta.anchors,
+    directionOrder: [...CANONICAL_DIR5_ORDER],
+    mirrorRightViaFlipX,
+    headStripSlots: resolvedSlots,
+    headExtraPoses: {
+      sitHurtS: rawRowCells[sitHurtSIdx] ?? undefined,
+      sitHurtN: rawRowCells[sitHurtNIdx] ?? undefined,
+      combatS: rawRowCells[combatSIdx] ?? undefined,
+      combatN: rawRowCells[combatNIdx] ?? undefined,
+    },
+    detectedLayoutLabel: isSingleStrip
+      ? `Contrato Oficial head_strip_15 1×${totalColsInFile} (meta.json)`
+      : `Contrato Oficial Atlas Cabeça ${totalRowsInFile}×${totalColsInFile} (meta.json)`,
+  };
+}
+
+/**
+ * Deterministic `*.meta.json` fixed-grid builder.
+ * Supports:
+ * - `hero_8row` (official 8-row contract in strict [S, SW, W, NW, N] order)
+ * - `directional_grid` (e.g. 5x8 or 5x5 directional body sheet)
+ * - `head_strip_15` (official 1x15 deterministic head strip with fixed slots 0..14)
+ * - `head_atlas` / `head_grid` (regular head grids with neck/skull-top anchors)
+ * - `monster_4row` / `monster_5row` / `monster_paired_fb` / `single`
+ */
+function buildSheetFromMeta(
+  url: string,
+  img: HTMLImageElement,
+  mode: SpriteSheetMode,
+  meta: SpriteSheetMeta,
+  metaUrl: string | null,
+  rowIndex?: number,
+): AnalyzedSpriteSheet | null {
+  // PRIORITY MONSTER LABELED CONTRACT: 8-row labeled monster sheet (`monster_8row_labeled`)
+  // Variable frame counts per row (e.g. 5/5/6/6/6/6/9/8) + automatic text header stripping.
+  if (meta.layout === 'monster_8row_labeled') {
+    const fallenThreshold = resolveMetaFallenMin(meta);
+    const extracted = extractLabeledMonsterRows(img, {
+      stripTextHeaders: meta.stripTextHeaders !== false,
+      anchors: meta.anchors,
+      fallenAspectThreshold: fallenThreshold,
+    });
+    if (extracted.rows.length > 0) {
+      return buildLabeled8RowMonsterSheetFromRows(
+        url,
+        extracted.imgW,
+        extracted.imgH,
+        extracted.rows,
+        extracted.rows,
+        {
+          meta,
+          metaUrl,
+          metaSource: 'meta_json',
+          layoutLabel: `Contrato Oficial Monstro 8 Linhas Rotuladas (meta.json)`,
+          flipHorizontal: meta.flipHorizontal,
+          processedCanvas: extracted.processedCanvas,
+          anchors: meta.anchors,
+        },
+      );
+    }
+  }
+
+  const grid = extractFixedGridCells(img, mode, meta);
+  if (!grid || grid.totalFrames === 0) return null;
+
+  const { imgW, imgH, cols, rows, cells, rowGroups, totalFrames } = grid;
+  const compactRows: SpriteFrameBox[][] = cells.map((row) =>
+    row.filter((c): c is SpriteFrameBox => c !== null),
+  );
+  const nonEmptyRows = compactRows.filter((r) => r.length > 0);
+  if (nonEmptyRows.length === 0) return null;
+
+  const fallenThreshold = resolveMetaFallenMin(meta);
+  const declaredMode = meta.sheetMode ?? meta.type;
+  const declaredDirs = resolveMetaDirections(meta);
+  const declaredMirrorRight = resolveMetaMirrorRight(meta);
+  const resolvedLayout =
+    meta.layout ??
+    (mode === 'head' || declaredMode === 'head' || declaredMode === 'head_atlas'
+      ? rows === 1 && cols === 15
+        ? 'head_strip_15'
+        : 'head_atlas'
+      : mode === 'monster' || declaredMode === 'monster'
+        ? rows >= 5
+          ? 'monster_5row'
+          : 'monster_4row'
+        : rows >= 8
+          ? 'hero_8row'
+          : rows === 5 && (cols === 5 || cols === 8)
+            ? 'directional_grid'
+            : 'hero_8row');
+
+  if (resolvedLayout === 'single') {
+    const first = nonEmptyRows[0][0];
+    return {
+      ...buildSingleSheet(url, mode, imgW, imgH, first),
+      flipHorizontal: meta.flipHorizontal,
+      meta,
+      metaUrl,
+      metaSource: 'meta_json',
+      anchors: meta.anchors,
+      detectedLayoutLabel: 'Frame Único (meta.json)',
+    };
+  }
+
+  // PRIORITY HEAD CONTRACT: Deterministic 15-frame head strip (`head_strip_15`) or 15-col head atlas
+  // Runs strictly from fixed grid cells [0..14] BEFORE any island fallback or buildHeadSheetFromRow.
+  if (
+    resolvedLayout === 'head_strip_15' ||
+    ((resolvedLayout === 'head_atlas' || resolvedLayout === 'head_grid' || mode === 'head') &&
+      (cols === 15 || Boolean(meta.slots)))
+  ) {
+    const safeIdx =
+      rowIndex !== undefined && rowIndex >= 0
+        ? Math.min(cells.length - 1, rowIndex)
+        : 0;
+    const targetRawRow =
+      cells[safeIdx]?.some((c) => c !== null)
+        ? cells[safeIdx]
+        : cells.find((r) => r.some((c) => c !== null));
+    if (targetRawRow) {
+      return buildHeadStrip15FromGridRow(
+        url,
+        imgW,
+        imgH,
+        targetRawRow,
+        rows,
+        cols,
+        totalFrames,
+        meta,
+        metaUrl,
+      );
+    }
+  }
+
+  if (resolvedLayout === 'head_atlas' || resolvedLayout === 'head_grid' || mode === 'head') {
+    const safeIdx =
+      rowIndex !== undefined && rowIndex >= 0
+        ? Math.min(compactRows.length - 1, rowIndex)
+        : 0;
+    const primaryRow =
+      compactRows[safeIdx]?.length > 0 ? compactRows[safeIdx] : nonEmptyRows[0];
+    const dirOrder: CameraDir8[] =
+      declaredDirs ??
+      (cols === 8 ? [...CAMERA_DIR8_ORDER] : [...CANONICAL_DIR5_ORDER]);
+    return buildHeadSheetFromRow(
+      url,
+      imgW,
+      imgH,
+      primaryRow,
+      nonEmptyRows.length,
+      totalFrames,
+      {
+        meta,
+        metaUrl,
+        metaSource: 'meta_json',
+        directionOrder: dirOrder,
+        layoutLabel: `Grade Regular Cabeça ${cols}×${rows} (meta.json)`,
+      },
+    );
+  }
+
+  if (resolvedLayout === 'directional_grid') {
+    const dirOrder: CameraDir8[] =
+      declaredDirs ??
+      (cols === 8 ? [...CAMERA_DIR8_ORDER] : [...CANONICAL_DIR5_ORDER]);
+    return buildDirectionalBodySheet(url, imgW, imgH, mode, compactRows, dirOrder, {
+      meta,
+      metaUrl,
+      metaSource: 'meta_json',
+      layoutLabel: `Grade Fixa Direcional ${rows}×${cols} (meta.json)`,
+      totalFrames,
+      rowMap: meta.rowMap,
+    });
+  }
+
+  if (resolvedLayout === 'hero_8row') {
+    const dirOrder: CameraDir8[] =
+      declaredDirs ? declaredDirs.slice(0, 5) : [...CANONICAL_DIR5_ORDER];
+    const idleRowIdx = meta.idleRow ?? meta.rowMap?.idle ?? 0;
+    const hurtDeadFrontRowIdx = meta.hurtDeadFrontRow ?? meta.rowMap?.hurtFront ?? idleRowIdx;
+    const rIdle = compactRows[idleRowIdx] ?? nonEmptyRows[0];
+
+    const idleRangeFrames = meta.clips?.idle
+      ? readMetaRange(cells, meta.clips.idle)
+      : rIdle.slice(0, 5);
+    const idleByDir: Partial<Record<CameraDir8, SpriteFrameBox>> = {};
+    dirOrder.forEach((d, idx) => {
+      if (idleRangeFrames[idx]) idleByDir[d] = idleRangeFrames[idx];
+    });
+    const fb0 = idleRangeFrames[0] ?? rIdle[0];
+    const idle5: [
+      SpriteFrameBox,
+      SpriteFrameBox,
+      SpriteFrameBox,
+      SpriteFrameBox,
+      SpriteFrameBox,
+    ] = [
+      idleByDir.S ?? idleRangeFrames[0] ?? fb0,
+      idleByDir.SW ?? idleRangeFrames[1] ?? fb0,
+      idleByDir.W ?? idleRangeFrames[2] ?? fb0,
+      idleByDir.NW ?? idleRangeFrames[3] ?? fb0,
+      idleByDir.N ?? idleRangeFrames[4] ?? fb0,
+    ];
+
+    const resolveWalkRowIndices = (): [number, number, number, number, number] => {
+      if (meta.walkRows) {
+        if (Array.isArray(meta.walkRows)) {
+          return [
+            meta.walkRows[0] ?? 1,
+            meta.walkRows[1] ?? 2,
+            meta.walkRows[2] ?? 3,
+            meta.walkRows[3] ?? 4,
+            meta.walkRows[4] ?? 5,
+          ];
+        }
+        return [
+          meta.walkRows.S ?? 1,
+          meta.walkRows.SW ?? 2,
+          meta.walkRows.W ?? 3,
+          meta.walkRows.NW ?? 4,
+          meta.walkRows.N ?? 5,
+        ];
+      }
+      if (Array.isArray(meta.rowMap?.walk)) {
+        return [
+          meta.rowMap.walk[0] ?? 1,
+          meta.rowMap.walk[1] ?? 2,
+          meta.rowMap.walk[2] ?? 3,
+          meta.rowMap.walk[3] ?? 4,
+          meta.rowMap.walk[4] ?? 5,
+        ];
+      }
+      return [1, 2, 3, 4, 5];
+    };
+
+    const walkRowIndices = resolveWalkRowIndices();
+    const hurtDeadBackRowIdx =
+      meta.hurtDeadBackRow ?? meta.rowMap?.hurtBack ?? walkRowIndices[0];
+
+    const rawWalkRows = walkRowIndices.map((rIdx, i) => {
+      if (meta.clips?.walk) {
+        if (Array.isArray(meta.clips.walk) && meta.clips.walk[i]) {
+          const cf = readMetaRange(cells, meta.clips.walk[i]);
+          if (cf.length > 0) return cf;
+        } else if (!Array.isArray(meta.clips.walk)) {
+          const dirKey = CANONICAL_DIR5_ORDER[i];
+          const cf = readMetaRange(cells, meta.clips.walk[dirKey]);
+          if (cf.length > 0) return cf;
+        }
+      }
+      return compactRows[rIdx] ?? [idle5[i]];
+    });
+
+    const walkLengths2to5 = [
+      rawWalkRows[1]?.length ?? 0,
+      rawWalkRows[2]?.length ?? 0,
+      rawWalkRows[3]?.length ?? 0,
+      rawWalkRows[4]?.length ?? 0,
+    ]
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+    const typicalWalkCount =
+      walkLengths2to5.length > 0
+        ? walkLengths2to5[Math.floor(walkLengths2to5.length / 2)]
+        : 6;
+
+    // Hurt/Dead Front (shared with idleRow by default, or dedicated row if hurtDeadFrontRow !== idleRow)
+    const hurtFrontSourceRow = compactRows[hurtDeadFrontRowIdx] ?? [];
+    const hurtFrontGroup = meta.clips?.hurtFront
+      ? readMetaRange(cells, meta.clips.hurtFront)
+      : hurtDeadFrontRowIdx === idleRowIdx
+        ? hurtFrontSourceRow.length > 5
+          ? hurtFrontSourceRow.slice(5)
+          : []
+        : hurtFrontSourceRow;
+
+    // Hurt/Dead Back (shared with walkRows.S by default, or dedicated row if hurtDeadBackRow !== walkRows.S)
+    let walk0 = rawWalkRows[0] ?? [idle5[0]];
+    let hurtBackGroup = meta.clips?.hurtBack
+      ? readMetaRange(cells, meta.clips.hurtBack)
+      : hurtDeadBackRowIdx !== walkRowIndices[0]
+        ? compactRows[hurtDeadBackRowIdx] ?? []
+        : [];
+    if (
+      hurtBackGroup.length === 0 &&
+      hurtDeadBackRowIdx === walkRowIndices[0] &&
+      !meta.clips?.walk
+    ) {
+      const r1Groups = rowGroups[hurtDeadBackRowIdx] ?? [];
+      if (walk0.length >= typicalWalkCount + 2) {
+        const candidateTrail = walk0.slice(typicalWalkCount);
+        const lastTrail = candidateTrail[candidateTrail.length - 1];
+        if (lastTrail && (lastTrail.isFallenPose || lastTrail.aspect >= fallenThreshold)) {
+          hurtBackGroup = candidateTrail;
+          walk0 = walk0.slice(0, typicalWalkCount);
+        }
+      }
+      if (hurtBackGroup.length === 0 && r1Groups.length >= 2) {
+        const lastGrp = r1Groups[r1Groups.length - 1];
+        const lastFrame = lastGrp[lastGrp.length - 1];
+        if (lastFrame && (lastFrame.isFallenPose || lastFrame.aspect >= fallenThreshold)) {
+          walk0 = r1Groups[0];
+          hurtBackGroup = lastGrp;
+        }
+      }
+    }
+
+    const hitFront =
+      hurtFrontGroup.length >= 4
+        ? [hurtFrontGroup[1], hurtFrontGroup[2]]
+        : hurtFrontGroup.length === 3
+          ? [hurtFrontGroup[0], hurtFrontGroup[1]]
+          : hurtFrontGroup.length >= 1
+            ? [hurtFrontGroup[0]]
+            : [idle5[1]];
+    const deadFrontRaw = meta.clips?.deadFront
+      ? readMetaRange(cells, meta.clips.deadFront)
+      : hurtFrontGroup.length >= 1
+        ? [hurtFrontGroup[hurtFrontGroup.length - 1]]
+        : [idle5[1]];
+    const deadFront = markFallenFrames(deadFrontRaw);
+
+    const hitBack =
+      hurtBackGroup.length >= 4
+        ? [hurtBackGroup[1], hurtBackGroup[2]]
+        : hurtBackGroup.length === 3
+          ? [hurtBackGroup[0], hurtBackGroup[1]]
+          : hurtBackGroup.length >= 1
+            ? [hurtBackGroup[0]]
+            : [idle5[3]];
+    const deadBackRaw = meta.clips?.deadBack
+      ? readMetaRange(cells, meta.clips.deadBack)
+      : hurtBackGroup.length >= 1
+        ? [hurtBackGroup[hurtBackGroup.length - 1]]
+        : deadFrontRaw;
+    const deadBack = markFallenFrames(deadBackRaw);
+
+    const walk1 = rawWalkRows[1]?.length ? rawWalkRows[1] : [idle5[1]];
+    const walk2 = rawWalkRows[2]?.length ? rawWalkRows[2] : [idle5[2]];
+    const walk3 = rawWalkRows[3]?.length ? rawWalkRows[3] : [idle5[3]];
+    const walk4 = rawWalkRows[4]?.length ? rawWalkRows[4] : [idle5[4]];
+
+    const atkFrontRowIdx =
+      meta.attackFrontRow ??
+      (typeof meta.rowMap?.attack === 'object'
+        ? meta.rowMap.attack.front
+        : meta.rowMap?.attack) ??
+      6;
+    const atkBackRowIdx =
+      meta.attackBackRow ??
+      (typeof meta.rowMap?.attack === 'object' ? meta.rowMap.attack.back : undefined) ??
+      7;
+    const sklFrontRowIdx =
+      meta.skillFrontRow ??
+      (typeof meta.rowMap?.skill === 'object'
+        ? meta.rowMap.skill.front
+        : meta.rowMap?.skill);
+    const sklBackRowIdx =
+      meta.skillBackRow ??
+      (typeof meta.rowMap?.skill === 'object' ? meta.rowMap.skill.back : undefined);
+
+    const rAtkF = compactRows[atkFrontRowIdx] ?? [];
+    const rAtkB = compactRows[atkBackRowIdx] ?? [];
+    const splitActionRow = (
+      row: SpriteFrameBox[],
+      groups: SpriteFrameBox[][] | undefined,
+      fallback: SpriteFrameBox[],
+    ) => {
+      if (row.length === 0) return { primary: fallback, secondary: fallback };
+      if (groups && groups.length >= 2 && groups[0].length >= 2 && groups[1].length >= 2) {
+        return { primary: groups[0], secondary: groups[1] };
+      }
+      if (row.length >= 8 && row.length % 2 === 0) {
+        const half = row.length / 2;
+        return { primary: row.slice(0, half), secondary: row.slice(half) };
+      }
+      return { primary: row, secondary: row };
+    };
+    const r6Split = splitActionRow(rAtkF, rowGroups[atkFrontRowIdx], walk1.slice(0, 4));
+    const r7Split = splitActionRow(rAtkB, rowGroups[atkBackRowIdx], walk3.slice(0, 4));
+
+    const attackFront = meta.clips?.attackFront
+      ? readMetaRange(cells, meta.clips.attackFront)
+      : r6Split.primary;
+    const attackBack = meta.clips?.attackBack
+      ? readMetaRange(cells, meta.clips.attackBack)
+      : r7Split.primary;
+    const skillFront = meta.clips?.skillFront
+      ? readMetaRange(cells, meta.clips.skillFront)
+      : sklFrontRowIdx !== undefined && compactRows[sklFrontRowIdx]?.length
+        ? compactRows[sklFrontRowIdx]
+        : r6Split.secondary;
+    const skillBack = meta.clips?.skillBack
+      ? readMetaRange(cells, meta.clips.skillBack)
+      : sklBackRowIdx !== undefined && compactRows[sklBackRowIdx]?.length
+        ? compactRows[sklBackRowIdx]
+        : r7Split.secondary;
+
+    const baseHeightPx = meta.baseHeightPx ?? medianHeight(idle5);
+
+    return {
+      url,
+      mode,
+      imgWidth: imgW,
+      imgHeight: imgH,
+      kind: 'ro_full',
+      rowCount: rows,
+      totalFrames,
+      baseHeightPx,
+      idle: [[idle5[0]], [idle5[1]], [idle5[2]], [idle5[3]], [idle5[4]]],
+      walk: [walk0, walk1, walk2, walk3, walk4],
+      attackFront: attackFront.length ? attackFront : walk1.slice(0, 4),
+      attackBack: attackBack.length ? attackBack : walk3.slice(0, 4),
+      skillFront: skillFront.length ? skillFront : attackFront,
+      skillBack: skillBack.length ? skillBack : attackBack,
+      hitFront,
+      hitBack,
+      deadFront,
+      deadBack,
+      previewFrame: idle5[0],
+      flipHorizontal: meta.flipHorizontal,
+      meta,
+      metaUrl,
+      metaSource: 'meta_json',
+      anchors: meta.anchors,
+      directionOrder: [...CANONICAL_DIR5_ORDER],
+      mirrorRightViaFlipX: declaredMirrorRight !== false,
+      detectedLayoutLabel: `Contrato Oficial hero_body ${rows} Linhas (meta.json)`,
+    };
+  }
+
+  // Monster fixed-grid layouts (monster_4row / monster_5row / monster_paired_fb)
+  const splitRowHalf = (row: SpriteFrameBox[], fallback: SpriteFrameBox[]) => {
+    if (!row || row.length === 0) return { front: fallback, back: fallback };
+    if (row.length >= 4 && row.length % 2 === 0) {
+      const half = row.length / 2;
+      return { front: row.slice(0, half), back: row.slice(half) };
+    }
+    return { front: row, back: row };
+  };
+
+  const idleR = splitRowHalf(compactRows[0] ?? nonEmptyRows[0], nonEmptyRows[0]);
+  const walkR = splitRowHalf(compactRows[1] ?? idleR.front, idleR.front);
+  const atkR = splitRowHalf(compactRows[2] ?? walkR.front, walkR.front);
+  const hitR = splitRowHalf(compactRows[3] ?? [idleR.front[0]], [idleR.front[0]]);
+  const deadR =
+    compactRows.length >= 5 && compactRows[4].length > 0
+      ? splitRowHalf(markFallenFrames(compactRows[4]), markFallenFrames([hitR.front[hitR.front.length - 1]]))
+      : {
+          front: markFallenFrames([hitR.front[hitR.front.length - 1]]),
+          back: markFallenFrames([hitR.back[hitR.back.length - 1]]),
+        };
+
+  return {
+    url,
+    mode,
+    imgWidth: imgW,
+    imgHeight: imgH,
+    kind: 'multi_row',
+    rowCount: rows,
+    totalFrames,
+    baseHeightPx: meta.baseHeightPx ?? medianHeight(idleR.front),
+    idle: [idleR.front, idleR.front, idleR.front, idleR.back, idleR.back],
+    walk: [walkR.front, walkR.front, walkR.front, walkR.back, walkR.back],
+    attackFront: atkR.front,
+    attackBack: atkR.back,
+    skillFront: atkR.front,
+    skillBack: atkR.back,
+    hitFront: [hitR.front[0]],
+    hitBack: [hitR.back[0]],
+    deadFront: deadR.front,
+    deadBack: deadR.back,
+    previewFrame: idleR.front[0],
+    flipHorizontal: meta.flipHorizontal,
+    meta,
+    metaUrl,
+    metaSource: 'meta_json',
+    anchors: meta.anchors,
+    directionOrder: [...CANONICAL_DIR5_ORDER],
+    mirrorRightViaFlipX: declaredMirrorRight !== false,
+    detectedLayoutLabel: `Grade Fixa Monstro ${cols}×${rows} (meta.json)`,
+  };
+}
+
+/**
+ * Automatic detector for regular 5×8 or 5×5 directional `hero_body` grids
+ * (e.g. `/sprites/heroes/swordsman_male.png` = 2304×1728, 5 rows × 8 compass columns:
+ * Idle / Walk / Attack / Hit / Dead × [S, SW, W, NW, N, NE, E, SE]).
+ * Prevents falling into the legacy monster fallback that spun Idle continuously across all 8 dirs.
+ */
+function tryBuildRegularDirectionalHeroSheet(
+  url: string,
+  imgW: number,
+  imgH: number,
+  mode: SpriteSheetMode,
+  rowFrames: SpriteFrameBox[][],
+  totalFrames: number,
+  metaUrl: string | null,
+): AnalyzedSpriteSheet | null {
+  if (mode !== 'body' || rowFrames.length !== 5) return null;
+  const cols = rowFrames[0]?.length ?? 0;
+  if (cols !== 8 && cols !== 5) return null;
+  if (!rowFrames.every((r) => r.length === cols)) return null;
+
+  // Confirm cells align along regular vertical column centers across all 5 rows
+  const expectedCellW = imgW / cols;
+  const maxDrift = expectedCellW * 0.3;
+  for (let c = 0; c < cols; c++) {
+    const refCx = rowFrames[0][c].x + rowFrames[0][c].w * 0.5;
+    for (let r = 1; r < 5; r++) {
+      const cx = rowFrames[r][c].x + rowFrames[r][c].w * 0.5;
+      if (Math.abs(cx - refCx) > maxDrift) {
+        return null;
+      }
+    }
+  }
+
+  const directions: CameraDir8[] =
+    cols === 8 ? [...CAMERA_DIR8_ORDER] : [...CANONICAL_DIR5_ORDER];
+  return buildDirectionalBodySheet(url, imgW, imgH, mode, rowFrames, directions, {
+    meta: null,
+    metaUrl,
+    metaSource: 'regular_grid_auto',
+    layoutLabel:
+      cols === 8
+        ? 'Grade Regular Direcional 5×8 [S,SW,W,NW,N,NE,E,SE] (auto)'
+        : 'Grade Regular Direcional 5×5 [S,SW,W,NW,N] (auto)',
+    totalFrames,
+  });
+}
+
+/**
+ * Automatic detector for the official 8-row `hero_body` regular grid when delivered
+ * WITHOUT `*.meta.json` and WITHOUT wide 48px horizontal gaps between Idle and Hurt/Dead.
+ * Enforces strict [S, SW, W, NW, N] order without shifting NW/N or triggering legacy bow/mage heuristics.
+ */
+function tryBuildRegular8RowHeroSheet(
+  url: string,
+  imgW: number,
+  imgH: number,
+  mode: SpriteSheetMode,
+  rowFrames: SpriteFrameBox[][],
+  rowGroups: SpriteFrameBox[][][],
+  totalFrames: number,
+  metaUrl: string | null,
+): AnalyzedSpriteSheet | null {
+  if (mode !== 'body' || rowFrames.length !== 8) return null;
+  const r0 = rowFrames[0];
+  const r1 = rowFrames[1];
+  const r2 = rowFrames[2];
+  const r3 = rowFrames[3];
+  const r4 = rowFrames[4];
+  const r5 = rowFrames[5];
+  const r6 = rowFrames[6];
+  const r7 = rowFrames[7];
+
+  if (!r0 || r0.length < 8) return null;
+  if (!r1 || !r2 || !r3 || !r4 || !r5) return null;
+  if (r2.length < 4 || r3.length < 4 || r4.length < 4 || r5.length < 4) return null;
+
+  // Verify Row 0 ends with a fallen/dead pose (w/h >= 1.12)
+  const r0Last = r0[r0.length - 1];
+  if (!r0Last || (!r0Last.isFallenPose && r0Last.aspect < 1.12)) return null;
+
+  // Strict [S, SW, W, NW, N] Idle on cols 0..4
+  const idle5: [
+    SpriteFrameBox,
+    SpriteFrameBox,
+    SpriteFrameBox,
+    SpriteFrameBox,
+    SpriteFrameBox,
+  ] = [r0[0], r0[1], r0[2], r0[3], r0[4]];
+  const baseHeightPx = medianHeight(idle5);
+
+  const hurtFrontGroup = r0.slice(5);
+  const walkLengths2to5 = [r2.length, r3.length, r4.length, r5.length].sort((a, b) => a - b);
+  const walkCount = walkLengths2to5[Math.floor(walkLengths2to5.length / 2)];
+
+  let walk0 = r1;
+  let hurtBackGroup: SpriteFrameBox[] = [];
+  if (r1.length >= walkCount + 2) {
+    const tail = r1.slice(walkCount);
+    const tailLast = tail[tail.length - 1];
+    if (tailLast && (tailLast.isFallenPose || tailLast.aspect >= 1.12)) {
+      walk0 = r1.slice(0, walkCount);
+      hurtBackGroup = tail;
+    }
+  }
+  if (hurtBackGroup.length === 0 && (rowGroups[1]?.length ?? 0) >= 2) {
+    walk0 = rowGroups[1][0];
+    hurtBackGroup = rowGroups[1][rowGroups[1].length - 1];
+  }
+
+  const hitFront =
+    hurtFrontGroup.length >= 4
+      ? [hurtFrontGroup[1], hurtFrontGroup[2]]
+      : hurtFrontGroup.length === 3
+        ? [hurtFrontGroup[0], hurtFrontGroup[1]]
+        : [hurtFrontGroup[0]];
+  const deadFront = markFallenFrames([hurtFrontGroup[hurtFrontGroup.length - 1]]);
+
+  const hitBack =
+    hurtBackGroup.length >= 4
+      ? [hurtBackGroup[1], hurtBackGroup[2]]
+      : hurtBackGroup.length === 3
+        ? [hurtBackGroup[0], hurtBackGroup[1]]
+        : hurtBackGroup.length >= 1
+          ? [hurtBackGroup[0]]
+          : [idle5[3]];
+  const deadBack = markFallenFrames(
+    hurtBackGroup.length >= 1
+      ? [hurtBackGroup[hurtBackGroup.length - 1]]
+      : [hurtFrontGroup[hurtFrontGroup.length - 1]],
+  );
+
+  const splitAction = (
+    row: SpriteFrameBox[],
+    groups: SpriteFrameBox[][] | undefined,
+    fallback: SpriteFrameBox[],
+  ) => {
+    if (groups && groups.length >= 2 && groups[0].length >= 2 && groups[1].length >= 2) {
+      return { atk: groups[0], skl: groups[1] };
+    }
+    if (row.length >= 8 && row.length % 2 === 0) {
+      const half = row.length / 2;
+      return { atk: row.slice(0, half), skl: row.slice(half) };
+    }
+    if (row.length > 0) return { atk: row, skl: row };
+    return { atk: fallback, skl: fallback };
+  };
+
+  const r6Split = splitAction(r6, rowGroups[6], r2.slice(0, 4));
+  const r7Split = splitAction(r7, rowGroups[7], r4.slice(0, 4));
+
+  return {
+    url,
+    mode,
+    imgWidth: imgW,
+    imgHeight: imgH,
+    kind: 'ro_full',
+    rowCount: 8,
+    totalFrames,
+    baseHeightPx,
+    idle: [[idle5[0]], [idle5[1]], [idle5[2]], [idle5[3]], [idle5[4]]],
+    walk: [walk0, r2, r3, r4, r5],
+    attackFront: r6Split.atk,
+    attackBack: r7Split.atk,
+    skillFront: r6Split.skl,
+    skillBack: r7Split.skl,
+    hitFront,
+    hitBack,
+    deadFront,
+    deadBack,
+    previewFrame: idle5[0],
+    meta: null,
+    metaUrl,
+    metaSource: 'regular_grid_auto',
+    directionOrder: [...CANONICAL_DIR5_ORDER],
+    mirrorRightViaFlipX: true,
+    detectedLayoutLabel: 'Grade Regular Oficial 8 Linhas [S,SW,W,NW,N] (auto)',
+  };
+}
+
 function sliceImagePixels(
   url: string,
   img: HTMLImageElement,
   mode: SpriteSheetMode,
   rowIndex?: number,
   monsterConfig?: MonsterSheetSlicerConfig,
+  meta?: SpriteSheetMeta | null,
+  metaUrl?: string | null,
 ): AnalyzedSpriteSheet {
+  // 1. PRIORITY ONE: Explicit `*.meta.json` sidecar (fixed grid & explicit anchors)
+  if (meta && !monsterConfig) {
+    const metaSheet = buildSheetFromMeta(url, img, mode, meta, metaUrl ?? null, rowIndex);
+    if (metaSheet) return metaSheet;
+  }
+
   // Smart Spriters Resource / RO monster sheet auto-slicer with full override support
   if (mode === 'monster') {
-    return buildSmartMonsterSheet(url, img, monsterConfig);
+    const mSheet = buildSmartMonsterSheet(url, img, monsterConfig);
+    return {
+      ...mSheet,
+      meta: meta ?? null,
+      metaUrl: metaUrl ?? getSpriteMetaUrl(url),
+      metaSource: mSheet.metaSource ?? 'monster_heuristic',
+    };
   }
 
   // Check for box-divided RO sheets (1px dark border grid, e.g. Gunslinger Male) first
@@ -2079,7 +4460,17 @@ function sliceImagePixels(
             hLines,
             vLines,
           );
-          if (boxSheet) return boxSheet;
+          if (boxSheet) {
+            return {
+              ...boxSheet,
+              meta: null,
+              metaUrl: metaUrl ?? getSpriteMetaUrl(url),
+              metaSource: 'ro_full_heuristic',
+              directionOrder: [...CANONICAL_DIR5_ORDER],
+              mirrorRightViaFlipX: true,
+              detectedLayoutLabel: 'RO Box-Divided 10 Linhas [S,SW,W,NW,N]',
+            };
+          }
         }
       } catch {
         // Fall through to standard row slicer
@@ -2087,7 +4478,7 @@ function sliceImagePixels(
     }
   }
 
-  const { imgW, imgH, fullBox, rowFrames, rowGroups, totalFrames, hadTextLabels } =
+  const { imgW, imgH, fullBox, rowFrames, rowGroups, totalFrames } =
     extractRawRowsFromImage(img, mode);
 
   if (rowFrames.length === 0) {
@@ -2114,10 +4505,41 @@ function sliceImagePixels(
       primaryRow,
       rowFrames.length,
       totalFrames,
+      { meta: null, metaUrl: metaUrl ?? getSpriteMetaUrl(url) },
     );
   }
 
-  // FULL RAGNAROK 10-ROW CHARACTER SHEET DETECTION
+  // 2. PRIORITY TWO: Regular fixed-grid auto-detectors (BEFORE legacy RO island heuristics!)
+  // 2A. Regular 5×8 or 5×5 directional hero_body grid (e.g. /sprites/heroes/swordsman_male.png)
+  const directionalGridSheet = tryBuildRegularDirectionalHeroSheet(
+    url,
+    imgW,
+    imgH,
+    mode,
+    rowFrames,
+    totalFrames,
+    metaUrl ?? getSpriteMetaUrl(url),
+  );
+  if (directionalGridSheet) {
+    return directionalGridSheet;
+  }
+
+  // 2B. Regular 8-row official hero_body contract (even without wide 48px gaps)
+  const regular8RowSheet = tryBuildRegular8RowHeroSheet(
+    url,
+    imgW,
+    imgH,
+    mode,
+    rowFrames,
+    rowGroups,
+    totalFrames,
+    metaUrl ?? getSpriteMetaUrl(url),
+  );
+  if (regular8RowSheet) {
+    return regular8RowSheet;
+  }
+
+  // 3. PRIORITY THREE (Legacy Fallback): FULL RAGNAROK 10-ROW CHARACTER SHEET DETECTION
   // Matches Swordsman_-_Male (10 rows: Row 0 Idle+Sit+HurtFront, Rows 1-5 Walk 5 dirs, Rows 6-9 Attack/Skill)
   if (
     rowFrames.length >= 6 &&
@@ -2285,6 +4707,12 @@ function sliceImagePixels(
       deadFront,
       deadBack,
       previewFrame: idle5[0],
+      meta: null,
+      metaUrl: metaUrl ?? getSpriteMetaUrl(url),
+      metaSource: 'ro_full_heuristic',
+      directionOrder: [...CANONICAL_DIR5_ORDER],
+      mirrorRightViaFlipX: true,
+      detectedLayoutLabel: `RO Legado ${rowFrames.length} Linhas [S,SW,W,NW,N]`,
     };
   }
 
@@ -2359,6 +4787,12 @@ function sliceImagePixels(
     deadFront: deadRow.front,
     deadBack: deadRow.back,
     previewFrame: idleRow.front[0],
+    meta: null,
+    metaUrl: metaUrl ?? getSpriteMetaUrl(url),
+    metaSource: 'monster_heuristic',
+    directionOrder: [...CANONICAL_DIR5_ORDER],
+    mirrorRightViaFlipX: true,
+    detectedLayoutLabel: `Multi-linha Genérico ${rowFrames.length} Linhas`,
   };
 }
 
@@ -2389,6 +4823,12 @@ function buildSingleSheet(
     deadFront: [box],
     deadBack: [box],
     previewFrame: box,
+    meta: null,
+    metaUrl: getSpriteMetaUrl(url),
+    metaSource: 'single',
+    directionOrder: [...CANONICAL_DIR5_ORDER],
+    mirrorRightViaFlipX: true,
+    detectedLayoutLabel: 'Frame Único',
   };
 }
 
@@ -2425,6 +4865,9 @@ function medianHeight(frames: SpriteFrameBox[]): number {
 const analyzedCache = new Map<string, AnalyzedSpriteSheet>();
 const pendingCache = new Map<string, Promise<AnalyzedSpriteSheet | null>>();
 const imageCache = new Map<string, HTMLImageElement>();
+const metaCache = new Map<string, SpriteSheetMeta | null>();
+const metaPendingCache = new Map<string, Promise<SpriteSheetMeta | null>>();
+const loggedDiagnosticKeys = new Set<string>();
 const headAtlasRowsCache = new Map<string, AnalyzedSpriteSheet[]>();
 const headAtlasPendingCache = new Map<string, Promise<AnalyzedSpriteSheet[]>>();
 const monsterSlicerOverrides = new Map<string, MonsterSheetSlicerConfig>();
@@ -2444,6 +4887,160 @@ export function clearAnalyzedCacheForUrl(url: string): void {
   pendingCache.delete(makeSheetCacheKey(url, 'monster'));
   analyzedCache.delete(makeSheetCacheKey(url, 'body'));
   pendingCache.delete(makeSheetCacheKey(url, 'body'));
+  analyzedCache.delete(makeSheetCacheKey(url, 'head'));
+  pendingCache.delete(makeSheetCacheKey(url, 'head'));
+  headAtlasRowsCache.delete(url);
+  headAtlasPendingCache.delete(url);
+  const metaUrl = getSpriteMetaUrl(url);
+  if (metaUrl) {
+    metaCache.delete(metaUrl);
+    metaPendingCache.delete(metaUrl);
+  }
+  for (const k of Array.from(loggedDiagnosticKeys)) {
+    if (k.includes(url)) loggedDiagnosticKeys.delete(k);
+  }
+}
+
+/**
+ * Loads the optional `*.meta.json` sidecar for a sprite URL (cached for both hit & 404).
+ * Rejects SPA HTML fallbacks by verifying JSON content-type.
+ */
+export function fetchSpriteSheetMeta(imageUrl: string): Promise<{
+  metaUrl: string | null;
+  meta: SpriteSheetMeta | null;
+}> {
+  const metaUrl = getSpriteMetaUrl(imageUrl);
+  if (!metaUrl) {
+    return Promise.resolve({ metaUrl: null, meta: null });
+  }
+  if (metaCache.has(metaUrl)) {
+    return Promise.resolve({ metaUrl, meta: metaCache.get(metaUrl) ?? null });
+  }
+  const existingPending = metaPendingCache.get(metaUrl);
+  if (existingPending) {
+    return existingPending.then((meta) => ({ metaUrl, meta }));
+  }
+
+  const req = (async (): Promise<SpriteSheetMeta | null> => {
+    try {
+      if (typeof fetch !== 'function') return null;
+      const res = await fetch(metaUrl, { cache: 'no-cache' });
+      if (!res.ok) return null;
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.toLowerCase().includes('json')) {
+        return null;
+      }
+      const parsed: unknown = await res.json();
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+      }
+      return parsed as SpriteSheetMeta;
+    } catch {
+      return null;
+    }
+  })().then((meta) => {
+    metaPendingCache.delete(metaUrl);
+    metaCache.set(metaUrl, meta);
+    return meta;
+  });
+
+  metaPendingCache.set(metaUrl, req);
+  return req.then((meta) => ({ metaUrl, meta }));
+}
+
+export function buildSpriteSheetDiagnosticReport(
+  sheet: AnalyzedSpriteSheet,
+): SpriteSheetDiagnosticReport {
+  const deadFrontLast = sheet.deadFront[sheet.deadFront.length - 1];
+  const deadBackLast = sheet.deadBack[sheet.deadBack.length - 1];
+  const frontAspect = Number((deadFrontLast?.aspect ?? 0).toFixed(2));
+  const backAspect = Number((deadBackLast?.aspect ?? 0).toFixed(2));
+  const pf = sheet.previewFrame;
+  return {
+    url: sheet.url,
+    metaUrl: sheet.metaUrl ?? getSpriteMetaUrl(sheet.url),
+    metaFound: Boolean(sheet.meta),
+    source: sheet.metaSource ?? 'ro_full_heuristic',
+    layout: sheet.detectedLayoutLabel ?? sheet.kind,
+    kind: sheet.kind,
+    dimensions: `${sheet.imgWidth}x${sheet.imgHeight}`,
+    rowCount: sheet.rowCount,
+    totalFrames: sheet.totalFrames,
+    directionOrder: sheet.directionOrder ?? [...CANONICAL_DIR5_ORDER],
+    mirrorRightViaFlipX: sheet.mirrorRightViaFlipX ?? true,
+    idleFramesPerDir: {
+      S: sheet.idle[0].length,
+      SW: sheet.idle[1].length,
+      W: sheet.idle[2].length,
+      NW: sheet.idle[3].length,
+      N: sheet.idle[4].length,
+    },
+    walkFramesPerDir: {
+      S: sheet.walk[0].length,
+      SW: sheet.walk[1].length,
+      W: sheet.walk[2].length,
+      NW: sheet.walk[3].length,
+      N: sheet.walk[4].length,
+    },
+    attackClipSummary: sheet.dir8Clips?.attack
+      ? '8 dirs nativas (1f/dir)'
+      : sheet.attackByDir5
+        ? '5 dirs [S,SW,W,NW,N]'
+        : `front=${sheet.attackFront.length}f, back=${sheet.attackBack.length}f`,
+    hitClipSummary: sheet.dir8Clips?.hit
+      ? '8 dirs nativas (1f/dir)'
+      : sheet.hitByDir5
+        ? '5 dirs [S,SW,W,NW,N]'
+        : `front=${sheet.hitFront.length}f, back=${sheet.hitBack.length}f`,
+    deadClipSummary: sheet.dir8Clips?.dead
+      ? '8 dirs nativas (isFallenPose=true)'
+      : sheet.deadByDir5
+        ? '5 dirs [S,SW,W,NW,N] (isFallenPose=true)'
+        : `front=${sheet.deadFront.length}f, back=${sheet.deadBack.length}f`,
+    deadAspectRatios: {
+      front: frontAspect,
+      back: backAspect,
+      passesFallenRule_1_12: frontAspect >= 1.12 && backAspect >= 1.12,
+    },
+    baseHeightPx: Math.round(sheet.baseHeightPx),
+    anchors: {
+      footXNorm: Number(pf.footXNorm.toFixed(3)),
+      neckXNorm: Number(pf.neckXNorm.toFixed(3)),
+      neckYFromBottomNorm: Number(pf.neckYFromBottomNorm.toFixed(3)),
+      overrides: sheet.anchors ?? null,
+      ...(sheet.mode === 'head'
+        ? {
+            bypassLegacy2xCompensation:
+              sheet.metaSource === 'meta_json' ||
+              typeof sheet.anchors?.headScale === 'number' ||
+              typeof sheet.anchors?.skullTopRatio === 'number',
+          }
+        : {}),
+    },
+    ...(sheet.headStripSlots ? { headStripSlots: sheet.headStripSlots } : {}),
+  };
+}
+
+function logSpriteSheetDiagnosticsIfRelevant(sheet: AnalyzedSpriteSheet): void {
+  const isTargetSprite =
+    sheet.url.includes('heroes/swordsman_male.png') ||
+    sheet.url.includes('heads/male_01.png') ||
+    sheet.url.includes('THIEFBUG_5ffdaaca.png') ||
+    sheet.url.includes('RODA_FROG_82c7de38.png') ||
+    sheet.url.includes('GOLDEN_THIEFBUG_f4d76509.png') ||
+    sheet.url.includes('besouro_ladrao') ||
+    sheet.url.includes('sapo_rodda') ||
+    sheet.url.includes('/sprites/') ||
+    sheet.metaSource === 'meta_json' ||
+    sheet.metaSource === 'regular_grid_auto';
+  if (!isTargetSprite) return;
+
+  const diagKey = `${sheet.mode}|${sheet.url}`;
+  if (loggedDiagnosticKeys.has(diagKey)) return;
+  loggedDiagnosticKeys.add(diagKey);
+
+  const report = buildSpriteSheetDiagnosticReport(sheet);
+  console.info(`[SpriteSheetDiagnostic] ${sheet.url}`, report);
 }
 
 export function setMonsterSlicerConfigForUrl(
@@ -2493,6 +5090,13 @@ export async function analyzeMonsterSheetPreview(
     !config.cropLeftPct &&
     !config.cropRightPct &&
     !config.removeSolidBg;
+  if (isDefaultCfg) {
+    const { meta, metaUrl } = await fetchSpriteSheetMeta(baseUrl);
+    if (meta) {
+      const metaSheet = buildSheetFromMeta(url, img, 'monster', meta, metaUrl);
+      if (metaSheet) return metaSheet;
+    }
+  }
   if (isDefaultCfg && url.includes(RODA_FROG_SHEET_MARKER)) {
     return buildRodaOrTharaFrogSheetFromImage(url, img);
   }
@@ -2546,28 +5150,98 @@ export function analyzeHeadAtlasUrl(url: string): Promise<AnalyzedSpriteSheet[]>
   const inFlight = headAtlasPendingCache.get(url);
   if (inFlight) return inFlight;
 
-  const promise = loadImageCached(url).then((img) => {
-    headAtlasPendingCache.delete(url);
-    if (!img) return [];
-    const { imgW, imgH, fullBox, rowFrames, totalFrames } =
-      extractRawRowsFromImage(img, 'head');
+  const promise = Promise.all([loadImageCached(url), fetchSpriteSheetMeta(url)]).then(
+    ([img, { meta, metaUrl }]) => {
+      headAtlasPendingCache.delete(url);
+      if (!img) return [];
 
-    const sheets: AnalyzedSpriteSheet[] =
-      rowFrames.length === 0
-        ? [buildSingleSheet(url, 'head', imgW, imgH, fullBox)]
-        : rowFrames.map((row) =>
-            buildHeadSheetFromRow(url, imgW, imgH, row, rowFrames.length, totalFrames),
-          );
+      let sheets: AnalyzedSpriteSheet[] = [];
 
-    headAtlasRowsCache.set(url, sheets);
-    sheets.forEach((sheet, idx) => {
-      analyzedCache.set(makeSheetCacheKey(url, 'head', idx), sheet);
-    });
-    if (sheets[0]) {
-      analyzedCache.set(makeSheetCacheKey(url, 'head'), sheets[0]);
-    }
-    return sheets;
-  });
+      // 1. PRIORITY ONE: Explicit `*.meta.json` fixed regular grid BEFORE any island fallback or buildHeadSheetFromRow
+      if (meta) {
+        const grid = extractFixedGridCells(img, 'head', meta);
+        if (grid && grid.totalFrames > 0) {
+          const isDeterministic15Strip =
+            meta.layout === 'head_strip_15' ||
+            grid.cols === 15 ||
+            Boolean(meta.slots);
+          if (isDeterministic15Strip) {
+            const firstPopulatedRow = grid.cells.find((r) => r.some((c) => c !== null));
+            if (firstPopulatedRow) {
+              sheets = grid.cells.map((rawRow) =>
+                buildHeadStrip15FromGridRow(
+                  url,
+                  grid.imgW,
+                  grid.imgH,
+                  rawRow.some((c) => c !== null) ? rawRow : firstPopulatedRow,
+                  grid.rows,
+                  grid.cols,
+                  grid.totalFrames,
+                  meta,
+                  metaUrl,
+                ),
+              );
+            }
+          } else {
+            const dirOrder: CameraDir8[] =
+              resolveMetaDirections(meta) ??
+              (grid.cols === 8 ? [...CAMERA_DIR8_ORDER] : [...CANONICAL_DIR5_ORDER]);
+            const nonEmptyRows = grid.cells
+              .map((r) => r.filter((c): c is SpriteFrameBox => c !== null))
+              .filter((r) => r.length > 0);
+            sheets = nonEmptyRows.map((row) =>
+              buildHeadSheetFromRow(
+                url,
+                grid.imgW,
+                grid.imgH,
+                row,
+                nonEmptyRows.length,
+                grid.totalFrames,
+                {
+                  meta,
+                  metaUrl,
+                  metaSource: 'meta_json',
+                  directionOrder: dirOrder,
+                  layoutLabel: `Atlas Regular Cabeça ${grid.cols}×${grid.rows} (meta.json)`,
+                },
+              ),
+            );
+          }
+        }
+      }
+
+      // 2. Fallback to row extraction (preserving strict [S, SW, W, NW, N] order)
+      if (sheets.length === 0) {
+        const { imgW, imgH, fullBox, rowFrames, totalFrames } =
+          extractRawRowsFromImage(img, 'head');
+
+        sheets =
+          rowFrames.length === 0
+            ? [buildSingleSheet(url, 'head', imgW, imgH, fullBox)]
+            : rowFrames.map((row) =>
+                buildHeadSheetFromRow(
+                  url,
+                  imgW,
+                  imgH,
+                  row,
+                  rowFrames.length,
+                  totalFrames,
+                  { meta: null, metaUrl },
+                ),
+              );
+      }
+
+      headAtlasRowsCache.set(url, sheets);
+      sheets.forEach((sheet, idx) => {
+        analyzedCache.set(makeSheetCacheKey(url, 'head', idx), sheet);
+      });
+      if (sheets[0]) {
+        analyzedCache.set(makeSheetCacheKey(url, 'head'), sheets[0]);
+        logSpriteSheetDiagnosticsIfRelevant(sheets[0]);
+      }
+      return sheets;
+    },
+  );
 
   headAtlasPendingCache.set(url, promise);
   return promise;
@@ -3956,11 +6630,23 @@ export function analyzeSpriteSheetUrl(
   }
 
   const baseUrl = url.split('#')[0];
-  const promise = loadImageCached(baseUrl).then((img) => {
+  const promise = Promise.all([
+    loadImageCached(baseUrl),
+    fetchSpriteSheetMeta(baseUrl),
+  ]).then(([img, { meta, metaUrl }]) => {
     pendingCache.delete(cacheKey);
     if (!img) return null;
-    const sheet = sliceImagePixels(url, img, mode, rowIndex, customMonsterConfig);
+    const sheet = sliceImagePixels(
+      url,
+      img,
+      mode,
+      rowIndex,
+      customMonsterConfig,
+      meta,
+      metaUrl,
+    );
     analyzedCache.set(cacheKey, sheet);
+    logSpriteSheetDiagnosticsIfRelevant(sheet);
     return sheet;
   });
 

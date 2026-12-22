@@ -432,6 +432,7 @@ export default function App() {
   const {
     arenaRenderMode,
     spriteSmoothing,
+    spriteAnimSpeed,
     version: spriteVersion,
   } = useSpriteStore();
 
@@ -1819,38 +1820,43 @@ export default function App() {
 
   // Sync toggleable 2.5D Billboard Sprite Mode + layered hero body/head & monster sprite sheets into Three.js arena
   useEffect(() => {
-    sceneRef.current?.setSpriteConfig(arenaRenderMode, spriteSmoothing, (u) => {
-      if (u.isEscortNpc) {
-        const npcUrl =
-          spriteManager.resolve('npc:captive_escort').url ??
-          spriteManager.resolve('npc:escort_vip').url ??
-          null;
-        return npcUrl ? { bodyUrl: npcUrl, bodyMode: 'monster' } : null;
-      }
-      if (u.monsterSubclass) {
-        const monsterUrl = spriteManager.resolve(
-          getMonsterSpriteKey(u.monsterSubclass),
-        ).url;
-        return monsterUrl ? { bodyUrl: monsterUrl, bodyMode: 'monster' } : null;
-      }
-      const profId = resolveProfessionId(u.profession);
-      const layers = spriteManager.resolveHeroLayers(
-        profId,
-        u.gender ?? 'male',
-        u.headSpriteId,
-        u.draftId ?? u.id,
-      );
-      if (!layers.bodyUrl) return null;
-      return {
-        bodyUrl: layers.bodyUrl,
-        bodyMode: 'body',
-        headUrl: layers.headUrl,
-        headAtlasRow: layers.headAtlasRow,
-        headOffset: layers.headOffset,
-        headOffsetsByAnim: layers.headOffsetsByAnim,
-      };
-    });
-  }, [arenaRenderMode, spriteSmoothing, spriteVersion, gameState.phase]);
+    sceneRef.current?.setSpriteConfig(
+      arenaRenderMode,
+      spriteSmoothing,
+      (u) => {
+        if (u.isEscortNpc) {
+          const npcUrl =
+            spriteManager.resolve('npc:captive_escort').url ??
+            spriteManager.resolve('npc:escort_vip').url ??
+            null;
+          return npcUrl ? { bodyUrl: npcUrl, bodyMode: 'monster' } : null;
+        }
+        if (u.monsterSubclass) {
+          const monsterUrl = spriteManager.resolve(
+            getMonsterSpriteKey(u.monsterSubclass),
+          ).url;
+          return monsterUrl ? { bodyUrl: monsterUrl, bodyMode: 'monster' } : null;
+        }
+        const profId = resolveProfessionId(u.profession);
+        const layers = spriteManager.resolveHeroLayers(
+          profId,
+          u.gender ?? 'male',
+          u.headSpriteId,
+          u.draftId ?? u.id,
+        );
+        if (!layers.bodyUrl) return null;
+        return {
+          bodyUrl: layers.bodyUrl,
+          bodyMode: 'body',
+          headUrl: layers.headUrl,
+          headAtlasRow: layers.headAtlasRow,
+          headOffset: layers.headOffset,
+          headOffsetsByAnim: layers.headOffsetsByAnim,
+        };
+      },
+      spriteAnimSpeed,
+    );
+  }, [arenaRenderMode, spriteSmoothing, spriteAnimSpeed, spriteVersion, gameState.phase]);
 
   // Keep camera following the inspected unit when camera lock is enabled in real-time combat
   useEffect(() => {

@@ -296,7 +296,6 @@ export function canFootprintFitAt(
   const s = getUnitFootprintSize(unit);
   if (ax < 0 || az < 0 || ax + s > width || az + s > height) return false;
   const forStop = options?.forStop ?? true;
-  const canPassEnemies = Boolean(options?.canPassEnemies);
 
   for (let dz = 0; dz < s; dz++) {
     for (let dx = 0; dx < s; dx++) {
@@ -312,12 +311,11 @@ export function canFootprintFitAt(
       }
 
       const occ = isTileOccupiedByUnit(gx, gz, units, unit.id);
-      if (occ) {
-        if (forStop) return false;
-        if (!unit.incorporeal && (!canPassEnemies || occ.team === unit.team)) {
-          return false;
-        }
+      if (occ && forStop) {
+        return false;
       }
+      // Atravessar caselas ocupadas por qualquer entidade (aliada ou inimiga) é sempre permitido;
+      // apenas PARAR (forStop=true) sobre uma entidade viva é proibido.
       // Heróis abatidos ficam invisíveis e totalmente atravessáveis/ocupáveis (inclusive para parada).
     }
   }

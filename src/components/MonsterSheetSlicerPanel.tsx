@@ -37,7 +37,12 @@ interface MonsterSheetSlicerPanelProps {
 }
 
 const PRESET_OPTIONS: Array<{ id: MonsterSlicerPreset; label: string; hint: string }> = [
-  { id: 'auto', label: 'Automático', hint: 'Detecta layout RO automaticamente' },
+  { id: 'auto', label: 'Automático', hint: 'Detecta layout RO ou 8 linhas rotuladas' },
+  {
+    id: 'ro_8row_labeled',
+    label: '8 Linhas Rotuladas',
+    hint: 'Idle/Walk/Atk (Baixo/Cima) · Cast&Hurt · Dead',
+  },
   { id: 'ro_4row', label: 'RO 4 Linhas', hint: 'Parado · Andar · Ataque · Dano/Morte' },
   { id: 'ro_5row', label: 'RO 5 Linhas', hint: 'Parado · Andar · Ataque · Skill · Dano/Morte' },
   { id: 'ro_3row', label: 'RO 3 Linhas', hint: 'Parado/Andar · Ataque · Dano/Morte' },

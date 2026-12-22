@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "sheetMode": "monster",
+  "layout": "monster_8row_labeled",
+  "stripTextHeaders": true,
+  "mirrorRightViaFlipX": true,
+  "rows": 8,
+  "idleFrontRow": 0,
+  "idleBackRow": 1,
+  "walkFrontRow": 2,
+  "walkBackRow": 3,
+  "attackFrontRow": 4,
+  "attackBackRow": 5,
+  "castHurtRow": 6,
+  "deadRow": 7,
+  "castHurtSplits": {
+    "skillFront": [0, 3],
+    "skillBack": [3, 5],
+    "hitFront": [5, 7],
+    "hitBack": [7, 9]
+  },
+  "deadSplits": {
+    "deadFront": [0, 4],
+    "deadBack": [4, 8]
+  }
+}

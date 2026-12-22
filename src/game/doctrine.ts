@@ -670,8 +670,19 @@ export const DOCTRINE_CONDITIONS: DoctrineOptionMeta<DoctrineConditionId>[] = [
     canonical: true,
     label: 'Aliado sob condição/buff X',
     shortLabel: 'Aliado condição/buff',
-    description: 'Qualquer aliado vivo afetado pelo debuff ou buff escolhido.',
+    description: 'Aliado(s) vivo(s) afetado(s) pelo debuff ou buff escolhido.',
     hasStatusFilter: true,
+    hasQuantifier: true,
+  },
+  {
+    id: 'ally_missing_buff',
+    family: 'ally',
+    canonical: true,
+    label: 'Aliado SEM o buff X (Buffar geral)',
+    shortLabel: 'Aliado sem buff',
+    description: 'Verdadeiro enquanto houver aliado(s) vivo(s) sem o buff escolhido (ideal para buffar o grupo inteiro).',
+    hasStatusFilter: true,
+    hasQuantifier: true,
   },
   {
     id: 'ally_died',
@@ -1418,6 +1429,7 @@ export const DOCTRINE_CONDITIONS: DoctrineOptionMeta<DoctrineConditionId>[] = [
 
 export const DOCTRINE_ACTION_FAMILY_LABELS: Record<DoctrineActionFamily, string> = {
   combat: 'Combate',
+  ally: 'Aliado',
   movement: 'Movimento',
   objective: 'Objetivos & Pacotes',
   tag: 'Tags (Grátis)',
@@ -1464,9 +1476,9 @@ export const DOCTRINE_ACTIONS: DoctrineOptionMeta<DoctrineActionId>[] = [
     id: 'use_buff_or_control_skill',
     family: 'combat',
     canonical: true,
-    label: 'Buffar',
+    label: 'Buffar grupo / aliado',
     shortLabel: 'Buffar',
-    description: 'Aplica buffs ou proteções por tempo em segundos (não em rodadas).',
+    description: 'Aplica buffs disponíveis (ex.: Bênção, Aumentar Agilidade) rotacionando automaticamente entre todos os aliados sem o buff.',
     targetsAlly: true,
   },
   {
@@ -1539,22 +1551,22 @@ export const DOCTRINE_ACTIONS: DoctrineOptionMeta<DoctrineActionId>[] = [
   },
   {
     id: 'escort_ally',
-    family: 'movement',
+    family: 'ally',
     canonical: true,
-    label: 'Seguir aliado ou NPC',
-    shortLabel: 'Seguir aliado',
-    description: 'Acompanha o aliado (ou NPC) escolhido mantendo distância máxima de X caselas.',
+    label: 'Escoltar (ficar a X casas de distância)',
+    shortLabel: 'Escoltar',
+    description: 'Acompanha o aliado (ou NPC) escolhido mantendo distância segura de X casas (aproxima se longe, recua se perto).',
     targetsAlly: true,
     hasActionDistance: true,
-    defaultActionDistance: 2,
+    defaultActionDistance: 3,
   },
   {
     id: 'keep_distance_from_ally',
-    family: 'movement',
-    canonical: true,
+    family: 'ally',
+    canonical: false,
     label: 'Manter distância X do aliado',
     shortLabel: 'Manter distância',
-    description: 'Ajusta a posição para permanecer a X caselas do aliado escolhido (aproxima se longe, recua se perto).',
+    description: 'Compatibilidade: ajusta a posição para permanecer a X casas do aliado escolhido.',
     targetsAlly: true,
     hasActionDistance: true,
     defaultActionDistance: 3,
@@ -1570,11 +1582,11 @@ export const DOCTRINE_ACTIONS: DoctrineOptionMeta<DoctrineActionId>[] = [
   },
   {
     id: 'protect_target',
-    family: 'movement',
+    family: 'ally',
     canonical: true,
-    label: 'Proteger alvo',
+    label: 'Proteger alvo (interceptar ameaça)',
     shortLabel: 'Proteger alvo',
-    description: 'Posiciona-se entre o aliado/NPC protegido e a ameaça mais próxima.',
+    description: 'Posiciona-se entre o aliado/NPC protegido e a ameaça mais próxima para interceptar.',
     targetsAlly: true,
   },
   {
@@ -1605,18 +1617,18 @@ export const DOCTRINE_ACTIONS: DoctrineOptionMeta<DoctrineActionId>[] = [
   },
   {
     id: 'group_up',
-    family: 'movement',
+    family: 'ally',
     canonical: true,
-    label: 'Agrupar',
+    label: 'Agrupar com aliados',
     shortLabel: 'Agrupar',
     description: 'Caminha para perto do aliado mais próximo.',
     noTargetNeeded: true,
   },
   {
     id: 'disperse',
-    family: 'movement',
+    family: 'ally',
     canonical: true,
-    label: 'Dispersar',
+    label: 'Dispersar dos aliados',
     shortLabel: 'Dispersar',
     description: 'Afasta-se de aliados para reduzir densidade em área 3x3.',
     noTargetNeeded: true,
@@ -1809,6 +1821,14 @@ export const DOCTRINE_TARGETS: DoctrineOptionMeta<DoctrineTargetPriority>[] = [
   },
   // Aliados / Suporte
   {
+    id: 'ally_missing_buff',
+    canonical: true,
+    targetsAlly: true,
+    label: 'Aliado sem o buff (Buffar geral)',
+    shortLabel: 'Grupo sem buff',
+    description: 'Rotaciona o buff automaticamente entre todos os aliados vivos (e si mesmo) que ainda não possuem o efeito.',
+  },
+  {
     id: 'lowest_hp_ally',
     canonical: true,
     targetsAlly: true,
@@ -1900,6 +1920,7 @@ function makeBaseRule(
     threshold?: number;
     conditionFilter?: DoctrineStatusFilter;
     skillId?: string;
+    actionDistance?: number;
     breaksCommitment?: boolean;
   },
 ): DoctrineRule {
@@ -1912,6 +1933,7 @@ function makeBaseRule(
     skillId: opts?.skillId,
     action,
     targetPriority,
+    actionDistance: opts?.actionDistance,
     breaksCommitment: opts?.breaksCommitment,
     isOverridden: false,
   };
@@ -2116,22 +2138,22 @@ export function buildClassBaseStances(
       ];
 
     case 'acolyte':
-      // Postura 1 "Sustentação" espelha o Quadro de Exemplo da Bíblia p. 4!
+      // Postura 1 "Sustentação": purifica, cura, buffa o grupo inteiro e escolta a distância segura!
       return [
         makeStance(0, [
           makeBaseRule('ac_0_1', 'ally_has_condition', 'use_heal_skill', 'ally_under_condition', {
             conditionFilter: 'any',
             breaksCommitment: true,
           }),
-          makeBaseRule('ac_0_2', 'ally_hp_below', 'use_heal_skill', 'lowest_hp_ally', { threshold: 40 }),
-          makeBaseRule('ac_0_3', 'skill_ready', 'use_specific_skill', 'vulnerable_element'),
-          makeBaseRule('ac_0_4', 'always', 'basic_attack', 'nearest'),
+          makeBaseRule('ac_0_2', 'ally_hp_below', 'use_heal_skill', 'lowest_hp_ally', { threshold: 50 }),
+          makeBaseRule('ac_0_3', 'skill_ready', 'use_buff_or_control_skill', 'ally_missing_buff'),
+          makeBaseRule('ac_0_4', 'always', 'escort_ally', 'escort_target', { actionDistance: 3 }),
+          makeBaseRule('ac_0_5', 'always', 'basic_attack', 'nearest'),
         ]),
         makeStance(1, [
-          makeBaseRule('ac_1_1', 'ally_hp_below', 'use_heal_skill', 'lowest_hp_ally', { threshold: 60, breaksCommitment: true }),
-          makeBaseRule('ac_1_2', 'skill_ready', 'use_buff_or_control_skill', 'lowest_hp_ally'),
-          makeBaseRule('ac_1_3', 'ally_without_cover', 'protect_target', 'escort_target'),
-          makeBaseRule('ac_1_4', 'always', 'escort_ally', 'escort_target'),
+          makeBaseRule('ac_1_1', 'ally_hp_below', 'use_heal_skill', 'lowest_hp_ally', { threshold: 65, breaksCommitment: true }),
+          makeBaseRule('ac_1_2', 'skill_ready', 'use_buff_or_control_skill', 'ally_missing_buff'),
+          makeBaseRule('ac_1_3', 'always', 'escort_ally', 'escort_target', { actionDistance: 3 }),
         ]),
         makeStance(2, [
           makeBaseRule('ac_2_1', 'ally_hp_below', 'use_heal_skill', 'lowest_hp_ally', { threshold: 35, breaksCommitment: true }),
@@ -2611,10 +2633,10 @@ export function formatDoctrineRuleSummary(
   } else if (rule.action === 'use_specific_skill') {
     actText = 'Melhor habilidade';
   } else if (rule.action === 'keep_distance_from_ally') {
-    actText = `Manter dist. ${rule.actionDistance ?? 3} cas.`;
+    actText = `Escoltar (${rule.actionDistance ?? 3} cas.)`;
   } else if (rule.action === 'escort_ally') {
-    const d = rule.actionDistance ?? 2;
-    actText = `Seguir (≤ ${d} cas.)`;
+    const d = rule.actionDistance ?? 3;
+    actText = `Escoltar (${d} cas. de dist.)`;
   } else if (
     rule.action === 'apply_tag_enemy' ||
     rule.action === 'apply_tag_ally' ||
@@ -2642,7 +2664,8 @@ export function formatDoctrineRuleSummary(
             ? ''
             : ' (Aliado)'
         : '';
-    const prep = rule.action === 'keep_distance_from_ally' ? ' de ' : ' em ';
+    const prep =
+      rule.action === 'keep_distance_from_ally' || rule.action === 'escort_ally' ? ' ' : ' em ';
     tgtText = `${prep}${baseTgtLabel}${sideSuffix}`;
   }
   return `SE ${condText}, ENTÃO ${actText}${tgtText}`;
@@ -2730,11 +2753,18 @@ export function analyzeDoctrineDiagnostics(
         });
       }
 
+      const isPassThroughAction =
+        r.action.startsWith('apply_tag_') ||
+        r.action === 'use_buff_or_control_skill' ||
+        r.action === 'use_heal_skill' ||
+        r.action === 'escort_ally' ||
+        r.action === 'keep_distance_from_ally';
+
       const isUnconditionalAlways =
         r.condition === 'always' &&
         !r.negate &&
         !r.secondaryCondition &&
-        !r.action.startsWith('apply_tag_');
+        !isPassThroughAction;
 
       if (isUnconditionalAlways && !seenUnconditional) {
         seenUnconditional = true;

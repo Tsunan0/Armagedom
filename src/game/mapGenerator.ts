@@ -9,7 +9,6 @@ import {
   ObstacleType,
   TileData,
 } from './types';
-import { computeCanonicalGridSide } from './canonicalCombat';
 import {
   generateThematicArenaGrid,
   isThematicBiome,
@@ -124,31 +123,37 @@ export function getGridDimensions(grid: TileData[][]): MapDimensions {
 }
 
 /**
- * Seção 4.1 — Densidade-Alvo do Tabuleiro (20%):
- * lado = round(sqrt(entidades / 0.20)), com densidade-alvo entre 18% e 22%.
- * Ex.: 14 entidades -> lado 8 (8×8).
+ * Regra de dimensionamento baseada no número de entidades no início do combate (N):
+ * - Lado menor: >= N (nunca menor que o número de entidades iniciais)
+ * - Lado maior: >= 2 * N (pelo menos 2x o número de entidades iniciais)
  */
 export function validateRoomDimensions(
   width: number,
   height: number,
   initialEntityCount: number,
 ): MapDimensions {
-  const canonicalSide = computeCanonicalGridSide(initialEntityCount);
-  const minSide = Math.max(7, canonicalSide - 1);
-  const maxSide = Math.min(20, canonicalSide + 2);
-  let w = Math.max(minSide, Math.min(maxSide, Math.round(width)));
-  let h = Math.max(minSide, Math.min(maxSide, Math.round(height)));
+  const safeEntities = Math.max(4, Math.round(initialEntityCount));
+  const minShort = safeEntities;
+  const minLong = safeEntities * 2;
+  const maxSide = Math.max(48, minLong + 8);
 
-  // Garante proporção tática equilibrada e área próxima da densidade-alvo de 20%
-  if (w * h < Math.ceil(initialEntityCount / 0.25)) {
-    w = Math.max(w, canonicalSide);
-    h = Math.max(h, canonicalSide);
+  let w = Math.max(minShort, Math.min(maxSide, Math.round(width)));
+  let h = Math.max(minShort, Math.min(maxSide, Math.round(height)));
+
+  if (Math.max(w, h) < minLong) {
+    if (w >= h) {
+      w = minLong;
+    } else {
+      h = minLong;
+    }
   }
   return { width: w, height: h };
 }
 
 /**
- * Rola dimensões procedurais seguindo a fórmula canônica de densidade 20% (Seção 4.1).
+ * Rola dimensões procedurais garantindo:
+ * - menor lado >= N (número de entidades no começo do combate)
+ * - maior lado >= 2 * N (pelo menos 2x o número de entidades)
  */
 export function rollProceduralRoomDimensions(
   initialEntityCount: number,
@@ -156,23 +161,26 @@ export function rollProceduralRoomDimensions(
   options?: { minExtra?: number; maxSideCap?: number },
 ): MapDimensions {
   const rng = mulberry32((seed ^ 0x6b2f91a3) >>> 0);
-  const baseSide = computeCanonicalGridSide(initialEntityCount);
-  const extra = Math.min(2, Math.max(0, options?.minExtra ?? 0));
-  const cap = options?.maxSideCap ? Math.min(20, options.maxSideCap) : 18;
-  const targetSide = Math.min(cap, baseSide + extra);
+  const safeEntities = Math.max(4, Math.round(initialEntityCount));
+  const minShort = safeEntities;
+  const minLong = safeEntities * 2;
+  const extra = Math.min(4, Math.max(0, options?.minExtra ?? 0));
+  const cap = Math.max(minLong, options?.maxSideCap ?? Math.max(40, minLong + 6));
 
-  // Varia levemente entre quadrado (SxS) e retangular (S x S+1) preservando ~18%-22% de densidade
-  const roll = rng();
-  let w = targetSide;
-  let h = targetSide;
-  if (roll < 0.3) {
-    w = Math.min(cap, targetSide + 1);
-    h = Math.max(7, targetSide - (targetSide >= 9 ? 1 : 0));
-  } else if (roll < 0.6) {
-    w = Math.max(7, targetSide - (targetSide >= 9 ? 1 : 0));
-    h = Math.min(cap, targetSide + 1);
-  }
-  return validateRoomDimensions(w, h, initialEntityCount);
+  const shortSide = Math.min(
+    cap,
+    minShort + Math.floor(rng() * 3) + Math.floor(extra / 2),
+  );
+  const longSide = Math.min(
+    cap,
+    Math.max(minLong, shortSide * 2) + Math.floor(rng() * 3) + extra,
+  );
+
+  // Favorece ligeiramente arenas horizontais (combate esquerda-direita), permitindo verticais
+  const horizontal = rng() < 0.78;
+  const w = horizontal ? longSide : shortSide;
+  const h = horizontal ? shortSide : longSide;
+  return validateRoomDimensions(w, h, safeEntities);
 }
 
 export function getSpawnZones(
@@ -221,6 +229,8 @@ interface DensityBudget {
   pitTargetCount: number;
   elevPatches: number;
   icePatches: number;
+  /** Orçamento unificado de obstáculos (inclui paredes, pilares, carroças, fossos e caixas/barris quebráveis) */
+  maxTotalObstacles: number;
 }
 
 function getDensityBudget(density: ArenaDensityType, width: number, height: number): DensityBudget {
@@ -230,11 +240,11 @@ function getDensityBudget(density: ArenaDensityType, width: number, height: numb
   const scale =
     rawScale <= 2.2
       ? Math.max(0.7, rawScale)
-      : Math.min(6.2, 2.2 + (rawScale - 2.2) * 0.42);
+      : Math.min(4.6, 2.2 + (rawScale - 2.2) * 0.32);
   const scaled = (smallVal: number, largeVal: number) =>
     isSmall ? smallVal : Math.max(smallVal, Math.round(largeVal * (scale / 2.2)));
 
-  let raw: DensityBudget;
+  let raw: Omit<DensityBudget, 'maxTotalObstacles'>;
   if (density === 'open') {
     raw = {
       cornerChance: isSmall ? 0.15 : 0.25,
@@ -267,54 +277,88 @@ function getDensityBudget(density: ArenaDensityType, width: number, height: numb
     };
   } else if (density === 'closed') {
     raw = {
-      cornerChance: 0.9,
-      cornerArmChance: 0.8,
-      wallClusters: scaled(5, 9),
+      cornerChance: 0.78,
+      cornerArmChance: 0.65,
+      wallClusters: scaled(4, 7),
       wallMaxLen: isSmall ? 3 : 4,
-      carTargetCount: scaled(3, 5),
-      barrelTargetCount: scaled(5, 10),
+      carTargetCount: scaled(2, 4),
+      barrelTargetCount: scaled(4, 8),
       maxExplosiveBarrels: isSmall ? 2 : 3,
-      crateTargetCount: scaled(3, 6),
-      hayTargetCount: scaled(3, 5),
-      pitTargetCount: scaled(2, 4),
+      crateTargetCount: scaled(2, 5),
+      hayTargetCount: scaled(2, 4),
+      pitTargetCount: scaled(1, 3),
       elevPatches: scaled(2, 4),
       icePatches: scaled(2, 4),
     };
   } else {
     // 'mixed' (balanced medium occupation)
     raw = {
-      cornerChance: 0.72,
-      cornerArmChance: 0.6,
-      wallClusters: scaled(3, 6),
+      cornerChance: 0.64,
+      cornerArmChance: 0.52,
+      wallClusters: scaled(2, 5),
       wallMaxLen: isSmall ? 2 : 3,
-      carTargetCount: scaled(2, 4),
-      barrelTargetCount: scaled(4, 8),
+      carTargetCount: scaled(2, 3),
+      barrelTargetCount: scaled(3, 6),
       maxExplosiveBarrels: isSmall ? 1 : 2,
-      crateTargetCount: scaled(2, 4),
-      hayTargetCount: scaled(2, 4),
-      pitTargetCount: scaled(1, 3),
+      crateTargetCount: scaled(2, 3),
+      hayTargetCount: scaled(1, 3),
+      pitTargetCount: scaled(1, 2),
       elevPatches: scaled(2, 4),
       icePatches: scaled(2, 4),
     };
   }
 
-  // -20% global reduction across all arena object and terrain feature budgets
+  // -20% global reduction + redução adicional de 2 itens comuns/obstáculos (incluindo caixas quebráveis)
   const REDUCE_20 = 0.8;
   const trimCount = (v: number) => (v <= 0 ? 0 : Math.round(v * REDUCE_20));
+
+  let wallClusters = trimCount(raw.wallClusters);
+  let carTargetCount = trimCount(raw.carTargetCount);
+  let barrelTargetCount = trimCount(raw.barrelTargetCount);
+  let crateTargetCount = trimCount(raw.crateTargetCount);
+  let hayTargetCount = trimCount(raw.hayTargetCount);
+  const pitTargetCount = trimCount(raw.pitTargetCount);
+
+  // Redução explícita de 2 itens do orçamento procedural (caixas quebráveis contam como obstáculos comuns)
+  let toSubtract = 2;
+  const deductOne = (val: number): [number, boolean] => {
+    if (toSubtract > 0 && val > 0) {
+      toSubtract--;
+      return [val - 1, true];
+    }
+    return [val, false];
+  };
+  [crateTargetCount] = deductOne(crateTargetCount);
+  [barrelTargetCount] = deductOne(barrelTargetCount);
+  [hayTargetCount] = deductOne(hayTargetCount);
+  [carTargetCount] = deductOne(carTargetCount);
+  [wallClusters] = deductOne(wallClusters);
+
+  // Teto unificado de obstáculos (paredes, cantos, carroças, fossos + caixas/barris/fardos quebráveis), já com -2
+  const densityRatio =
+    density === 'open'
+      ? 0.065
+      : density === 'tactical'
+        ? 0.095
+        : density === 'closed'
+          ? 0.155
+          : 0.12;
+  const maxTotalObstacles = Math.max(2, Math.round(area * densityRatio) - 2);
 
   return {
     cornerChance: Number((raw.cornerChance * REDUCE_20).toFixed(2)),
     cornerArmChance: Number((raw.cornerArmChance * REDUCE_20).toFixed(2)),
-    wallClusters: trimCount(raw.wallClusters),
+    wallClusters,
     wallMaxLen: raw.wallMaxLen,
-    carTargetCount: trimCount(raw.carTargetCount),
-    barrelTargetCount: trimCount(raw.barrelTargetCount),
-    maxExplosiveBarrels: trimCount(raw.maxExplosiveBarrels),
-    crateTargetCount: trimCount(raw.crateTargetCount),
-    hayTargetCount: trimCount(raw.hayTargetCount),
-    pitTargetCount: trimCount(raw.pitTargetCount),
+    carTargetCount,
+    barrelTargetCount,
+    maxExplosiveBarrels: Math.min(barrelTargetCount, trimCount(raw.maxExplosiveBarrels)),
+    crateTargetCount,
+    hayTargetCount,
+    pitTargetCount,
     elevPatches: trimCount(raw.elevPatches),
     icePatches: trimCount(raw.icePatches),
+    maxTotalObstacles,
   };
 }
 
@@ -357,6 +401,10 @@ export function generateProceduralMap(
   const isFree = (x: number, z: number) =>
     inBounds(x, z) && grid[z][x].obstacle === 'floor' && !isNearSpawnZone(x, z, width);
 
+  // Contador unificado de obstáculos: caixas quebráveis, barris e fardos contam juntos com paredes/pilares/carroças/fossos
+  let totalObstaclesPlaced = 0;
+  const canAddObstacle = (count = 1) => totalObstaclesPlaced + count <= budget.maxTotalObstacles;
+
   const innerSpanX = Math.max(1, width - 4);
   const innerSpanZ = Math.max(1, height - 2);
 
@@ -386,34 +434,39 @@ export function generateProceduralMap(
   }
 
   for (const c of cornerCandidates) {
+    if (!canAddObstacle(1)) break;
     if (rng() < budget.cornerChance && isFree(c.cx, c.cz)) {
       grid[c.cz][c.cx].obstacle = 'corner';
       grid[c.cz][c.cx].rotation = c.rot;
+      totalObstaclesPlaced++;
 
-      if (rng() < budget.cornerArmChance && isFree(c.cx + c.dx, c.cz)) {
+      if (canAddObstacle(1) && rng() < budget.cornerArmChance && isFree(c.cx + c.dx, c.cz)) {
         grid[c.cz][c.cx + c.dx].obstacle = 'wall';
         grid[c.cz][c.cx + c.dx].rotation = 0;
+        totalObstaclesPlaced++;
       }
-      if (rng() < budget.cornerArmChance * 0.85 && isFree(c.cx, c.cz + c.dz)) {
+      if (canAddObstacle(1) && rng() < budget.cornerArmChance * 0.85 && isFree(c.cx, c.cz + c.dz)) {
         grid[c.cz + c.dz][c.cx].obstacle = 'wall';
         grid[c.cz + c.dz][c.cx].rotation = Math.PI / 2;
+        totalObstaclesPlaced++;
       }
     }
   }
 
   // 2. Interior Walls
-  for (let i = 0; i < budget.wallClusters; i++) {
+  for (let i = 0; i < budget.wallClusters && canAddObstacle(1); i++) {
     const startX = 2 + Math.floor(rng() * innerSpanX);
     const startZ = 1 + Math.floor(rng() * innerSpanZ);
     const horizontal = rng() < 0.5;
     const len = 1 + Math.floor(rng() * budget.wallMaxLen);
 
-    for (let step = 0; step < len; step++) {
+    for (let step = 0; step < len && canAddObstacle(1); step++) {
       const wx = startX + (horizontal ? step : 0);
       const wz = startZ + (horizontal ? 0 : step);
       if (isFree(wx, wz)) {
         grid[wz][wx].obstacle = 'wall';
         grid[wz][wx].rotation = horizontal ? 0 : Math.PI / 2;
+        totalObstaclesPlaced++;
       }
     }
   }
@@ -422,7 +475,7 @@ export function generateProceduralMap(
   let carsPlaced = 0;
   let attempts = 0;
   const maxCarAttempts = Math.max(45, budget.carTargetCount * 14);
-  while (carsPlaced < budget.carTargetCount && attempts < maxCarAttempts) {
+  while (carsPlaced < budget.carTargetCount && attempts < maxCarAttempts && canAddObstacle(1)) {
     attempts++;
     const x = 2 + Math.floor(rng() * innerSpanX);
     const z = 1 + Math.floor(rng() * innerSpanZ);
@@ -430,7 +483,7 @@ export function generateProceduralMap(
     const nx = x + (horizontal ? 1 : 0);
     const nz = z + (horizontal ? 0 : 1);
 
-    if (isFree(x, z) && isFree(nx, nz)) {
+    if (canAddObstacle(2) && isFree(x, z) && isFree(nx, nz)) {
       const groupId = `car_${carsPlaced}_${seed}`;
       const rot = horizontal ? (rng() < 0.5 ? 0 : Math.PI) : rng() < 0.5 ? Math.PI / 2 : -Math.PI / 2;
       grid[z][x].obstacle = 'car';
@@ -443,21 +496,23 @@ export function generateProceduralMap(
       grid[nz][nx].carGroupId = groupId;
       grid[nz][nx].carPart = 'front';
       carsPlaced++;
+      totalObstaclesPlaced += 2;
     } else if (isFree(x, z) && attempts > maxCarAttempts * 0.55) {
       grid[z][x].obstacle = 'car';
       grid[z][x].rotation = rng() * Math.PI * 2;
       grid[z][x].carGroupId = `car_${carsPlaced}_${seed}`;
       grid[z][x].carPart = 'single';
       carsPlaced++;
+      totalObstaclesPlaced++;
     }
   }
 
-  // 4. Barrels (wooden + rare explosive)
+  // 4. Barrels (wooden + rare explosive — contam como obstáculos comuns)
   let explosiveBarrelsPlaced = 0;
   let barrelsPlaced = 0;
   attempts = 0;
   const maxBarrelAttempts = Math.max(80, budget.barrelTargetCount * 10);
-  while (barrelsPlaced < budget.barrelTargetCount && attempts < maxBarrelAttempts) {
+  while (barrelsPlaced < budget.barrelTargetCount && attempts < maxBarrelAttempts && canAddObstacle(1)) {
     attempts++;
     const x = 2 + Math.floor(rng() * innerSpanX);
     const z = Math.floor(rng() * height);
@@ -473,14 +528,15 @@ export function generateProceduralMap(
         explosiveBarrelsPlaced++;
       }
       barrelsPlaced++;
+      totalObstaclesPlaced++;
     }
   }
 
-  // 5. Wooden Crates
+  // 5. Wooden Crates (caixas quebráveis contam como itens/obstáculos comuns)
   let cratesPlaced = 0;
   attempts = 0;
   const maxCrateAttempts = Math.max(60, budget.crateTargetCount * 10);
-  while (cratesPlaced < budget.crateTargetCount && attempts < maxCrateAttempts) {
+  while (cratesPlaced < budget.crateTargetCount && attempts < maxCrateAttempts && canAddObstacle(1)) {
     attempts++;
     const x = 2 + Math.floor(rng() * innerSpanX);
     const z = Math.floor(rng() * height);
@@ -488,14 +544,15 @@ export function generateProceduralMap(
       grid[z][x].obstacle = 'crate';
       grid[z][x].rotation = Math.floor(rng() * 4) * (Math.PI / 2) + (rng() - 0.5) * 0.25;
       cratesPlaced++;
+      totalObstaclesPlaced++;
     }
   }
 
-  // 6. Hay Bales
+  // 6. Hay Bales (contam como obstáculos comuns)
   let hayPlaced = 0;
   attempts = 0;
   const maxHayAttempts = Math.max(60, budget.hayTargetCount * 10);
-  while (hayPlaced < budget.hayTargetCount && attempts < maxHayAttempts) {
+  while (hayPlaced < budget.hayTargetCount && attempts < maxHayAttempts && canAddObstacle(1)) {
     attempts++;
     const x = 2 + Math.floor(rng() * innerSpanX);
     const z = Math.floor(rng() * height);
@@ -503,6 +560,7 @@ export function generateProceduralMap(
       grid[z][x].obstacle = 'hay_bale';
       grid[z][x].rotation = rng() * Math.PI * 2;
       hayPlaced++;
+      totalObstaclesPlaced++;
     }
   }
 
@@ -510,7 +568,7 @@ export function generateProceduralMap(
   let pitsPlaced = 0;
   attempts = 0;
   const maxPitAttempts = Math.max(60, budget.pitTargetCount * 10);
-  while (pitsPlaced < budget.pitTargetCount && attempts < maxPitAttempts) {
+  while (pitsPlaced < budget.pitTargetCount && attempts < maxPitAttempts && canAddObstacle(1)) {
     attempts++;
     const x = 2 + Math.floor(rng() * innerSpanX);
     const z = 1 + Math.floor(rng() * innerSpanZ);
@@ -518,6 +576,7 @@ export function generateProceduralMap(
       grid[z][x].obstacle = 'pit';
       grid[z][x].rotation = Math.floor(rng() * 4) * (Math.PI / 2);
       pitsPlaced++;
+      totalObstaclesPlaced++;
     }
   }
 
@@ -588,10 +647,11 @@ export function generateAct1ArenaGrid(
       isBoss: card.isBossArena,
       denseVariant: card.layoutId === 'payon_fields_dense',
     });
-    const finalDims: MapDimensions = {
-      width: Math.max(shaped.width, maxForcedX + 2),
-      height: Math.max(shaped.height, maxForcedZ + 2),
-    };
+    const finalDims: MapDimensions = validateRoomDimensions(
+      Math.max(shaped.width, maxForcedX + 2),
+      Math.max(shaped.height, maxForcedZ + 2),
+      effectiveEntityCount,
+    );
     const thematicGrid = generateThematicArenaGrid(card.biome, finalDims, seed ^ 0x517cc1b7, {
       contractTheme: card.contractArenaTheme,
       isBoss: card.isBossArena,
@@ -1105,22 +1165,22 @@ export function generateProceduralTowerMap(
     return floorTiles[cursor++];
   };
 
-  // Biome-specific environmental accents
+  // Biome-specific environmental accents (reduzidos para não sobrecarregar obstáculos)
   if (biome === 'snow') {
-    const icePatches = Math.min(12, 3 + Math.floor(avgSide / 3) + Math.floor(tier / 2));
+    const icePatches = Math.min(10, 2 + Math.floor(avgSide / 3) + Math.floor(tier / 2));
     for (let i = 0; i < icePatches; i++) {
       const c = takeTile();
       if (!c) break;
       grid[c.z][c.x].terrainEffect = 'ice';
     }
   } else if (biome === 'volcanic') {
-    const pits = Math.min(6, 1 + Math.floor(tier / 2) + (avgSide >= 12 ? 2 : 0));
+    const pits = Math.max(0, Math.min(4, Math.floor(tier / 2) + (avgSide >= 14 ? 1 : 0)));
     for (let i = 0; i < pits; i++) {
       const c = takeTile();
       if (!c) break;
       grid[c.z][c.x].obstacle = 'pit';
     }
-    const barrels = Math.min(4, 1 + Math.floor(tier / 3));
+    const barrels = Math.max(0, Math.min(2, Math.floor(tier / 3)));
     for (let i = 0; i < barrels; i++) {
       const c = takeTile();
       if (!c) break;
@@ -1129,14 +1189,14 @@ export function generateProceduralTowerMap(
       grid[c.z][c.x].maxObstacleHp = 18;
     }
   } else if (biome === 'cavern') {
-    const pits = Math.min(4, 1 + Math.floor(tier / 3));
+    const pits = Math.max(0, Math.min(2, Math.floor(tier / 3)));
     for (let i = 0; i < pits; i++) {
       const c = takeTile();
       if (!c) break;
       grid[c.z][c.x].obstacle = 'pit';
     }
   } else if (biome === 'forest') {
-    const bushes = Math.min(4, 1 + Math.floor(avgSide / 5));
+    const bushes = Math.max(0, Math.min(2, Math.floor(avgSide / 6)));
     for (let i = 0; i < bushes; i++) {
       const c = takeTile();
       if (!c) break;
@@ -1196,36 +1256,413 @@ export function getConnectedFloorTiles(grid: TileData[][], _size?: MapSize): Gri
   return coords;
 }
 
-function ensureArenaConnectivity(grid: TileData[][], _size?: MapSize): void {
+const ORTH_DIRS: ReadonlyArray<[number, number]> = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+function obstacleCarvePriority(obstacle: ObstacleType): number {
+  switch (obstacle) {
+    case 'crate':
+    case 'hay_bale':
+    case 'barrel':
+      return 1; // Prefer carving breakable/loose props first
+    case 'explosive_barrel':
+    case 'car':
+      return 2;
+    case 'pillar':
+    case 'wall':
+    case 'corner':
+      return 3;
+    case 'pit':
+      return 4;
+    case 'water_canal':
+      return 5; // Converted into bridge
+    default:
+      return 99;
+  }
+}
+
+function carveTileOpen(grid: TileData[][], x: number, z: number, width: number, height: number): void {
+  const tile = grid[z][x];
+  if (tile.obstacle === 'water_canal') {
+    const northPass = z > 0 && isPassableObstacle(grid[z - 1][x].obstacle, grid[z - 1][x].destroyed);
+    const southPass = z < height - 1 && isPassableObstacle(grid[z + 1][x].obstacle, grid[z + 1][x].destroyed);
+    tile.obstacle = 'floor';
+    tile.isBridge = true;
+    tile.propVariant = undefined;
+    tile.obstacleHp = undefined;
+    tile.maxObstacleHp = undefined;
+    tile.destroyed = undefined;
+    tile.rotation = northPass && southPass ? Math.PI / 2 : 0;
+    return;
+  }
+  tile.obstacle = 'floor';
+  tile.propVariant = undefined;
+  tile.carGroupId = undefined;
+  tile.carPart = undefined;
+  tile.obstacleHp = undefined;
+  tile.maxObstacleHp = undefined;
+  tile.destroyed = undefined;
+  if (x < 0 || x >= width || z < 0 || z >= height) return;
+}
+
+function computeOrthogonalReachable(
+  grid: TileData[][],
+  width: number,
+  height: number,
+  starts: GridCoord[],
+  blockedKeys?: Set<string>,
+): Set<string> {
+  const visited = new Set<string>();
+  const queue: GridCoord[] = [];
+  for (const s of starts) {
+    if (s.x < 0 || s.x >= width || s.z < 0 || s.z >= height) continue;
+    const key = `${s.x},${s.z}`;
+    if (visited.has(key) || blockedKeys?.has(key)) continue;
+    const t = grid[s.z][s.x];
+    if (!isPassableObstacle(t.obstacle, t.destroyed)) continue;
+    visited.add(key);
+    queue.push(s);
+  }
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    for (const [dx, dz] of ORTH_DIRS) {
+      const nx = cur.x + dx;
+      const nz = cur.z + dz;
+      if (nx < 0 || nx >= width || nz < 0 || nz >= height) continue;
+      const key = `${nx},${nz}`;
+      if (visited.has(key) || blockedKeys?.has(key)) continue;
+      const t = grid[nz][nx];
+      if (!isPassableObstacle(t.obstacle, t.destroyed)) continue;
+      visited.add(key);
+      queue.push({ x: nx, z: nz });
+    }
+  }
+  return visited;
+}
+
+function findShortestOrthogonalPath(
+  grid: TileData[][],
+  width: number,
+  height: number,
+  starts: GridCoord[],
+  goalKeys: Set<string>,
+  blockedKeys?: Set<string>,
+): GridCoord[] | null {
+  const visited = new Set<string>();
+  const parent = new Map<string, string>();
+  const queue: GridCoord[] = [];
+  for (const s of starts) {
+    const key = `${s.x},${s.z}`;
+    if (visited.has(key) || blockedKeys?.has(key)) continue;
+    const t = grid[s.z]?.[s.x];
+    if (!t || !isPassableObstacle(t.obstacle, t.destroyed)) continue;
+    visited.add(key);
+    queue.push(s);
+  }
+  let foundKey: string | null = null;
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const curKey = `${cur.x},${cur.z}`;
+    if (goalKeys.has(curKey)) {
+      foundKey = curKey;
+      break;
+    }
+    for (const [dx, dz] of ORTH_DIRS) {
+      const nx = cur.x + dx;
+      const nz = cur.z + dz;
+      if (nx < 0 || nx >= width || nz < 0 || nz >= height) continue;
+      const key = `${nx},${nz}`;
+      if (visited.has(key) || blockedKeys?.has(key)) continue;
+      const t = grid[nz][nx];
+      if (!isPassableObstacle(t.obstacle, t.destroyed)) continue;
+      visited.add(key);
+      parent.set(key, curKey);
+      queue.push({ x: nx, z: nz });
+    }
+  }
+  if (!foundKey) return null;
+  const path: GridCoord[] = [];
+  let cursor: string | undefined = foundKey;
+  while (cursor) {
+    const [x, z] = cursor.split(',').map(Number);
+    path.push({ x, z });
+    cursor = parent.get(cursor);
+  }
+  path.reverse();
+  return path;
+}
+
+function findBestBridgingObstacle(
+  grid: TileData[][],
+  width: number,
+  height: number,
+  compA: Set<string>,
+  compB: Set<string>,
+  forbiddenKeys?: Set<string>,
+): GridCoord | null {
+  // 1. Direct single-tile separator bordering both compA and compB
+  let bestDirect: { x: number; z: number; prio: number } | null = null;
+  for (let z = 0; z < height; z++) {
+    for (let x = 0; x < width; x++) {
+      const key = `${x},${z}`;
+      if (forbiddenKeys?.has(key)) continue;
+      const tile = grid[z][x];
+      if (isPassableObstacle(tile.obstacle, tile.destroyed)) continue;
+      let touchesA = false;
+      let touchesB = false;
+      for (const [dx, dz] of ORTH_DIRS) {
+        const nk = `${x + dx},${z + dz}`;
+        if (compA.has(nk)) touchesA = true;
+        if (compB.has(nk)) touchesB = true;
+      }
+      if (touchesA && touchesB) {
+        const prio = obstacleCarvePriority(tile.obstacle);
+        if (!bestDirect || prio < bestDirect.prio) {
+          bestDirect = { x, z, prio };
+        }
+      }
+    }
+  }
+  if (bestDirect) return { x: bestDirect.x, z: bestDirect.z };
+
+  // 2. Otherwise carve the obstacle adjacent to compA closest to compB
+  const bCoords: GridCoord[] = [];
+  for (const k of compB) {
+    const [bx, bz] = k.split(',').map(Number);
+    bCoords.push({ x: bx, z: bz });
+  }
+  if (bCoords.length === 0) return null;
+
+  let bestStep: { x: number; z: number; score: number } | null = null;
+  for (let z = 0; z < height; z++) {
+    for (let x = 0; x < width; x++) {
+      const key = `${x},${z}`;
+      if (forbiddenKeys?.has(key)) continue;
+      const tile = grid[z][x];
+      if (isPassableObstacle(tile.obstacle, tile.destroyed)) continue;
+      let touchesA = false;
+      for (const [dx, dz] of ORTH_DIRS) {
+        if (compA.has(`${x + dx},${z + dz}`)) {
+          touchesA = true;
+          break;
+        }
+      }
+      if (!touchesA) continue;
+      let minDist = Infinity;
+      for (const bc of bCoords) {
+        const d = Math.abs(x - bc.x) + Math.abs(z - bc.z);
+        if (d < minDist) minDist = d;
+      }
+      const score = minDist * 10 + obstacleCarvePriority(tile.obstacle);
+      if (!bestStep || score < bestStep.score) {
+        bestStep = { x, z, score };
+      }
+    }
+  }
+  return bestStep ? { x: bestStep.x, z: bestStep.z } : null;
+}
+
+/**
+ * Garante conectividade ortogonal (4 direções) completa e PELO MENOS 2 SAÍDAS / ROTAS INDEPENDENTES:
+ * 1) Todos os tiles de spawn (azul e vermelho) transitáveis com >= 2 vizinhos livres.
+ * 2) Todos os tiles transitáveis do mapa conectados em um único componente ortogonal.
+ * 3) Pelo menos 2 caminhos ortogonais disjuntos em vértices entre o lado azul e o lado vermelho.
+ * 4) Sem gargalos de 1 única casela (pontos de articulação isolando bolsões/salas com 1 só saída).
+ */
+export function ensureArenaConnectivity(grid: TileData[][], _size?: MapSize): void {
   const { width, height } = getGridDimensions(grid);
+  if (width <= 0 || height <= 0) return;
   const { blue, red } = getSpawnZones(width, height);
-  const start = blue[Math.floor(blue.length / 2)] ?? { x: 0, z: 0 };
-  const targets = [...blue, ...red];
 
-  for (let guard = 0; guard < 30; guard++) {
-    const visited = computeReachableSet(grid, width, height, start);
-    const unreachable = targets.find((t) => !visited.has(`${t.x},${t.z}`));
-    if (!unreachable) return;
+  // 0. Ensure every spawn tile is walkable and has >= 2 orthogonal walkable exits
+  for (const sp of [...blue, ...red]) {
+    if (sp.x < 0 || sp.x >= width || sp.z < 0 || sp.z >= height) continue;
+    if (!isPassableObstacle(grid[sp.z][sp.x].obstacle, grid[sp.z][sp.x].destroyed)) {
+      carveTileOpen(grid, sp.x, sp.z, width, height);
+    }
+  }
+  for (const sp of [...blue, ...red]) {
+    let openNeighbors = 0;
+    const blockedNeighbors: Array<{ x: number; z: number; prio: number }> = [];
+    for (const [dx, dz] of ORTH_DIRS) {
+      const nx = sp.x + dx;
+      const nz = sp.z + dz;
+      if (nx < 0 || nx >= width || nz < 0 || nz >= height) continue;
+      const t = grid[nz][nx];
+      if (isPassableObstacle(t.obstacle, t.destroyed)) {
+        openNeighbors++;
+      } else {
+        blockedNeighbors.push({ x: nx, z: nz, prio: obstacleCarvePriority(t.obstacle) });
+      }
+    }
+    if (openNeighbors < 2 && blockedNeighbors.length > 0) {
+      blockedNeighbors.sort((a, b) => a.prio - b.prio);
+      const needed = 2 - openNeighbors;
+      for (let i = 0; i < Math.min(needed, blockedNeighbors.length); i++) {
+        carveTileOpen(grid, blockedNeighbors[i].x, blockedNeighbors[i].z, width, height);
+      }
+    }
+  }
 
-    let carved = false;
-    const midZ = Math.floor(height / 2);
-    for (let x = 2; x < width - 2 && !carved; x++) {
-      for (const z of [
-        unreachable.z,
-        midZ,
-        Math.max(0, midZ - 1),
-        Math.min(height - 1, midZ + 1),
-      ]) {
-        if (grid[z][x].obstacle !== 'floor') {
-          grid[z][x].obstacle = 'floor';
-          grid[z][x].carGroupId = undefined;
-          grid[z][x].carPart = undefined;
-          carved = true;
+  const startAnchor = blue[Math.floor(blue.length / 2)] ?? { x: 0, z: 0 };
+
+  // 1. Connect ALL walkable tiles into a single 4-connected component
+  for (let guard = 0; guard < 48; guard++) {
+    const mainComp = computeOrthogonalReachable(grid, width, height, [startAnchor]);
+    let isolated: GridCoord | null = null;
+    for (let z = 0; z < height && !isolated; z++) {
+      for (let x = 0; x < width; x++) {
+        const t = grid[z][x];
+        if (isPassableObstacle(t.obstacle, t.destroyed) && !mainComp.has(`${x},${z}`)) {
+          isolated = { x, z };
           break;
         }
       }
     }
-    if (!carved) break;
+    if (!isolated) break;
+
+    const isoComp = computeOrthogonalReachable(grid, width, height, [isolated]);
+    const target = findBestBridgingObstacle(grid, width, height, mainComp, isoComp);
+    if (!target) break;
+    carveTileOpen(grid, target.x, target.z, width, height);
+  }
+
+  // 2. Guarantee at least 2 vertex-disjoint orthogonal routes between Blue Spawn and Red Spawn
+  const redKeys = new Set(red.map((c) => `${c.x},${c.z}`));
+  const spawnBorderKeys = new Set([...blue, ...red].map((c) => `${c.x},${c.z}`));
+  for (let guard = 0; guard < 40; guard++) {
+    const path1 = findShortestOrthogonalPath(grid, width, height, blue, redKeys);
+    if (!path1) break;
+
+    // Block all interior vertices of path1 (excluding spawn tiles) and test for a 2nd independent route
+    const blockedPath1 = new Set<string>();
+    for (const p of path1) {
+      const k = `${p.x},${p.z}`;
+      if (!spawnBorderKeys.has(k)) {
+        blockedPath1.add(k);
+      }
+    }
+    if (blockedPath1.size === 0) break;
+
+    const path2 = findShortestOrthogonalPath(grid, width, height, blue, redKeys, blockedPath1);
+    if (path2) break; // >= 2 vertex-disjoint routes confirmed!
+
+    // Carve an obstacle bridging the Blue-side and Red-side components while path1 is blocked
+    const compBlue = computeOrthogonalReachable(grid, width, height, blue, blockedPath1);
+    const compRed = computeOrthogonalReachable(grid, width, height, red, blockedPath1);
+    const bridge = findBestBridgingObstacle(grid, width, height, compBlue, compRed, blockedPath1);
+    if (!bridge) break;
+    carveTileOpen(grid, bridge.x, bridge.z, width, height);
+  }
+
+  // 3. Eliminate 1-tile chokepoints (articulation points) that trap multi-tile rooms/pockets with only 1 exit
+  for (let guard = 0; guard < 24; guard++) {
+    const walkable: GridCoord[] = [];
+    const indexMap = new Map<string, number>();
+    for (let z = 0; z < height; z++) {
+      for (let x = 0; x < width; x++) {
+        if (isPassableObstacle(grid[z][x].obstacle, grid[z][x].destroyed)) {
+          indexMap.set(`${x},${z}`, walkable.length);
+          walkable.push({ x, z });
+        }
+      }
+    }
+    const n = walkable.length;
+    if (n < 6) break;
+
+    // Iterative Tarjan articulation point finder on 4-way walkable graph
+    const disc = new Int32Array(n).fill(-1);
+    const low = new Int32Array(n).fill(0);
+    const parentIdx = new Int32Array(n).fill(-1);
+    const isArticulation = new Uint8Array(n);
+    let timer = 0;
+
+    const adj: number[][] = Array.from({ length: n }, (_, i) => {
+      const { x, z } = walkable[i];
+      const list: number[] = [];
+      for (const [dx, dz] of ORTH_DIRS) {
+        const ni = indexMap.get(`${x + dx},${z + dz}`);
+        if (ni !== undefined) list.push(ni);
+      }
+      return list;
+    });
+
+    const dfs = (root: number) => {
+      const stack: Array<{ u: number; edgeIdx: number; childCount: number }> = [
+        { u: root, edgeIdx: 0, childCount: 0 },
+      ];
+      disc[root] = low[root] = timer++;
+      while (stack.length > 0) {
+        const frame = stack[stack.length - 1];
+        const u = frame.u;
+        if (frame.edgeIdx < adj[u].length) {
+          const v = adj[u][frame.edgeIdx++];
+          if (disc[v] === -1) {
+            parentIdx[v] = u;
+            frame.childCount++;
+            disc[v] = low[v] = timer++;
+            stack.push({ u: v, edgeIdx: 0, childCount: 0 });
+          } else if (v !== parentIdx[u]) {
+            low[u] = Math.min(low[u], disc[v]);
+          }
+        } else {
+          stack.pop();
+          const p = parentIdx[u];
+          if (p !== -1) {
+            low[p] = Math.min(low[p], low[u]);
+            if (parentIdx[p] !== -1 && low[u] >= disc[p]) {
+              isArticulation[p] = 1;
+            }
+          } else if (frame.childCount > 1) {
+            isArticulation[u] = 1;
+          }
+        }
+      }
+    };
+
+    dfs(0);
+
+    // Check articulation points; if removing one detaches a pocket of >= 2 tiles, carve a 2nd exit!
+    let carvedThisPass = false;
+    for (let i = 0; i < n; i++) {
+      if (!isArticulation[i]) continue;
+      const art = walkable[i];
+      const artKey = `${art.x},${art.z}`;
+      const blocked = new Set<string>([artKey]);
+
+      // Find all resulting components adjacent to `art`
+      const comps: Set<string>[] = [];
+      const seen = new Set<string>([artKey]);
+      for (const ni of adj[i]) {
+        const nb = walkable[ni];
+        const nbKey = `${nb.x},${nb.z}`;
+        if (seen.has(nbKey)) continue;
+        const comp = computeOrthogonalReachable(grid, width, height, [nb], blocked);
+        for (const ck of comp) seen.add(ck);
+        comps.push(comp);
+      }
+      if (comps.length < 2) continue;
+
+      // Sort largest first; check if any secondary pocket has >= 2 tiles (a trapped corridor/room with 1 exit)
+      comps.sort((a, b) => b.size - a.size);
+      const secondary = comps.find((c, idx) => idx > 0 && c.size >= 2);
+      if (!secondary) continue;
+
+      const bridge = findBestBridgingObstacle(grid, width, height, comps[0], secondary, blocked);
+      if (bridge) {
+        carveTileOpen(grid, bridge.x, bridge.z, width, height);
+        carvedThisPass = true;
+        break;
+      }
+    }
+
+    if (!carvedThisPass) break;
   }
 }
 
@@ -1235,44 +1672,5 @@ function computeReachableSet(
   height: number,
   start: GridCoord,
 ): Set<string> {
-  const visited = new Set<string>();
-  const queue: GridCoord[] = [start];
-  visited.add(`${start.x},${start.z}`);
-
-  const dirs = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-    [1, 1],
-    [1, -1],
-    [-1, 1],
-    [-1, -1],
-  ];
-
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    for (const [dx, dz] of dirs) {
-      const nx = cur.x + dx;
-      const nz = cur.z + dz;
-      if (nx < 0 || nx >= width || nz < 0 || nz >= height) continue;
-      const key = `${nx},${nz}`;
-      if (visited.has(key)) continue;
-      const tile = grid[nz][nx];
-      if (!isPassableObstacle(tile.obstacle, tile.destroyed)) continue;
-      if (dx !== 0 && dz !== 0) {
-        const adj1 = grid[cur.z][nx];
-        const adj2 = grid[nz][cur.x];
-        if (
-          !isPassableObstacle(adj1.obstacle, adj1.destroyed) ||
-          !isPassableObstacle(adj2.obstacle, adj2.destroyed)
-        ) {
-          continue;
-        }
-      }
-      visited.add(key);
-      queue.push({ x: nx, z: nz });
-    }
-  }
-  return visited;
+  return computeOrthogonalReachable(grid, width, height, [start]);
 }

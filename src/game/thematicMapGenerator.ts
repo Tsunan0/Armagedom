@@ -155,11 +155,23 @@ export function shapeThematicDimensions(
   baseDims: MapDimensions,
   options?: ThematicArenaOptions,
 ): MapDimensions {
-  const area = Math.max(64, baseDims.width * baseDims.height);
+  const minShort = Math.max(6, Math.min(baseDims.width, baseDims.height));
+  const minLong = Math.max(minShort * 2, Math.max(baseDims.width, baseDims.height));
+  const area = Math.max(minShort * minLong, baseDims.width * baseDims.height);
+  const maxSide = Math.max(48, minLong + 8);
   const clampDim = (v: number, minV: number, maxV: number) =>
     Math.max(minV, Math.min(maxV, Math.round(v)));
+  const finalizeDims = (w: number, h: number): MapDimensions => {
+    let fw = clampDim(w, minShort, maxSide);
+    let fh = clampDim(h, minShort, maxSide);
+    if (Math.max(fw, fh) < minLong) {
+      if (fw >= fh) fw = minLong;
+      else fh = minLong;
+    }
+    return { width: fw, height: fh };
+  };
 
-  // Arena Contract (Prova de Campeão) and open boss/meadow squares tend to a clean square
+  // Arena Contract (Prova de Campeão) and open boss/meadow rooms: amplas respeitando minLong x minShort
   if (
     options?.contractTheme === 'arena' ||
     biome === 'prontera_meadow' ||
@@ -167,29 +179,30 @@ export function shapeThematicDimensions(
     biome === 'climax_profane' ||
     biome === 'payon_clearing'
   ) {
-    const side = clampDim(Math.sqrt(area), 9, 20);
-    return { width: side, height: side };
+    const w = clampDim(Math.max(minLong, Math.sqrt(area * 1.35)), minLong, maxSide);
+    const h = clampDim(Math.max(minShort, area / w), minShort, maxSide);
+    return finalizeDims(w, h);
   }
 
-  // Sewers: tight elongated corridor rectangle (strong horizontal tunnel & chokepoint feel)
+  // Sewers: elongated horizontal corridor respecting minShort x minLong
   if (biome === 'prontera_sewers') {
-    const h = clampDim(Math.sqrt(area / 1.6), 7, 14);
-    const w = clampDim(Math.max(h + 4, area / h), 11, 22);
-    return { width: w, height: h };
+    const h = clampDim(minShort, minShort, maxSide);
+    const w = clampDim(Math.max(minLong, h + 4, area / h), minLong, maxSide);
+    return finalizeDims(w, h);
   }
 
   // Rescue contract benefits from an elongated extraction lane
   if (options?.contractTheme === 'rescue') {
-    const h = clampDim(Math.sqrt(area / 1.4), 8, 16);
-    const w = clampDim(Math.max(h + 3, area / h), 12, 22);
-    return { width: w, height: h };
+    const h = clampDim(minShort, minShort, maxSide);
+    const w = clampDim(Math.max(minLong, h + 3, area / h), minLong, maxSide);
+    return finalizeDims(w, h);
   }
 
   // Dense forests, Payon fields, caves, and temple chambers: medium / asymmetric rectangle
-  const ratio = biome === 'payon_temple' ? 1.25 : 1.22;
-  const h = clampDim(Math.sqrt(area / ratio), 8, 18);
-  const w = clampDim(area / h, 10, 22);
-  return { width: w, height: h };
+  const ratio = biome === 'payon_temple' ? 1.6 : 1.5;
+  const h = clampDim(Math.max(minShort, Math.sqrt(area / ratio)), minShort, maxSide);
+  const w = clampDim(Math.max(minLong, area / h), minLong, maxSide);
+  return finalizeDims(w, h);
 }
 
 function makeEmptyGrid(width: number, height: number): TileData[][] {
@@ -564,10 +577,10 @@ export function generateThematicArenaGrid(
       placeElevPatch(Math.max(2, midX - 1), height - 3, 2, 2, 1);
     }
 
-    const targetObs = Math.max(8, Math.round(totalTiles * (0.105 + rng() * 0.04)));
+    const targetObs = Math.max(4, Math.round(totalTiles * (0.085 + rng() * 0.03)) - 2);
 
-    // 2 to 3 rustic wooden fence segments (2–3 tiles near trails)
-    const fenceSegments = Math.min(3, Math.max(2, Math.floor(targetObs / 5)));
+    // 2 rustic wooden fence segments (caixas/cercas quebráveis contam no orçamento unificado de obstáculos)
+    const fenceSegments = Math.min(2, Math.max(1, Math.floor(targetObs / 5)));
     for (let s = 0; s < fenceSegments && obstacleCount < targetObs; s++) {
       const fx = 2 + Math.floor(rng() * Math.max(1, width - 5));
       const fz = 1 + Math.floor(rng() * Math.max(1, height - 3));
@@ -612,8 +625,8 @@ export function generateThematicArenaGrid(
     placeElevPatch(Math.min(width - 5, Math.floor(width * 0.62)), Math.max(2, height - 3), 3, 2, 1);
 
     const targetObs = isSabotageMap
-      ? Math.max(7, Math.round(totalTiles * (0.105 + rng() * 0.025)))
-      : Math.max(14, Math.round(totalTiles * (0.205 + rng() * 0.045)));
+      ? Math.max(4, Math.round(totalTiles * (0.085 + rng() * 0.02)) - 2)
+      : Math.max(8, Math.round(totalTiles * (0.145 + rng() * 0.03)) - 2);
 
     // 1 to 2 massive 2x2 thick ancient trees (capped at 1 on Sabotage for fluid movement)
     const bigTrees = isSabotageMap ? 1 : totalTiles >= 110 ? 2 : 1;
@@ -904,12 +917,11 @@ export function generateThematicArenaGrid(
     // Ensure every single chamber and flanking branch is 100% reachable
     ensureAllWalkableRoomsConnected();
 
-    // Non-structural clutter props reduced by 30% vs previous open-hall density (~10.5% of grid max),
-    // and further halved (~5.2%) on Sabotage missions to guarantee smooth, unobstructed movement.
+    // Non-structural clutter props (caixas quebráveis e barris contam como obstáculos comuns, com -2 itens)
     const isSabotageMap = options?.contractTheme === 'sabotage';
     const clutterBudget = isSabotageMap
-      ? Math.max(2, Math.round(totalTiles * 0.052))
-      : Math.max(4, Math.round(totalTiles * 0.105));
+      ? Math.max(1, Math.round(totalTiles * 0.04) - 2)
+      : Math.max(2, Math.round(totalTiles * 0.075) - 2);
     let clutterPlaced = 0;
 
     // Sparse iron grates tucked along top/bottom perimeter walls (max 2–3, or 1 on Sabotage)
@@ -1012,7 +1024,7 @@ export function generateThematicArenaGrid(
       placeHalfCover(s.x, s.z, 'barrel', v, 24, 0);
     }
 
-    const targetObs = Math.max(8, Math.round(totalTiles * 0.115));
+    const targetObs = Math.max(5, Math.round(totalTiles * 0.09) - 2);
     let tries = 0;
     while (obstacleCount < targetObs && tries < 60) {
       tries++;
@@ -1049,8 +1061,8 @@ export function generateThematicArenaGrid(
       placeElevPatch(Math.min(width - 5, Math.floor(width * 0.6)), height - 3, 3, 2, 1);
     }
 
-    const densityRatio = isClearing ? 0.14 : isDense ? 0.26 : 0.21;
-    const targetObs = Math.max(10, Math.round(totalTiles * densityRatio));
+    const densityRatio = isClearing ? 0.11 : isDense ? 0.18 : 0.15;
+    const targetObs = Math.max(6, Math.round(totalTiles * densityRatio) - 2);
 
     // Mossy stone low walls (2-3 tiles)
     const wallCount = isClearing ? 2 : 3;
@@ -1120,7 +1132,7 @@ export function generateThematicArenaGrid(
       grid[midZ][altarStartX + 1].elevation = 2;
     }
 
-    const targetObs = Math.max(12, Math.round(totalTiles * (isBossChamber ? 0.19 : 0.22)));
+    const targetObs = Math.max(7, Math.round(totalTiles * (isBossChamber ? 0.13 : 0.155)) - 2);
 
     if (isTemple) {
       // ── TEMPLO / CRIPTA DE PAYON — Architectural Nave, Side Chapels & Cloisters + -30% Clutter ──
@@ -1231,10 +1243,10 @@ export function generateThematicArenaGrid(
 
       ensureAllWalkableRoomsConnected();
 
-      // -30% non-structural loose props (sarcophagi, ceramic urns, moss low-walls), tucked along walls & chapels
+      // Caixas/urnas/sarcófagos quebráveis contam como obstáculos comuns, com redução de -2 itens
       const templeClutterBudget = Math.max(
-        4,
-        Math.round(totalTiles * (isBossChamber ? 0.085 : 0.105)),
+        2,
+        Math.round(totalTiles * (isBossChamber ? 0.065 : 0.08)) - 2,
       );
       let templeClutter = 0;
       let tries = 0;
@@ -1445,5 +1457,6 @@ export function generateThematicArenaGrid(
     }
   }
 
+  ensureAllWalkableRoomsConnected();
   return grid;
 }

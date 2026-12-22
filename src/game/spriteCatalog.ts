@@ -38,7 +38,7 @@ import {
   ProfessionId,
   WeatherType,
 } from './types';
-import { SpriteSheetMode } from './spriteSheetAnalyzer';
+import { getSpriteMetaUrl, SpriteSheetMode } from './spriteSheetAnalyzer';
 import {
   BUILTIN_ACOLYTE_MALE_URL,
   BUILTIN_ARCHER_MALE_URL,
@@ -96,14 +96,11 @@ export const BUILTIN_MONSTER_URLS: Partial<Record<MonsterSubclassId, string>> = 
   rocker: '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Rocker_b35f59cb.png',
   mandragora:
     '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Mandragora_978af73b.png',
-  besouro_ladrao_dourado:
-    '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Golden_Thiefbug_23a0cd02.png',
-  sapo_rodda:
-    '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Roda_Frog_5727c28b.png',
+  besouro_ladrao_dourado: '/assets/aistudio/GOLDEN_THIEFBUG_f4d76509.png',
+  sapo_rodda: '/assets/aistudio/RODA_FROG_82c7de38.png',
   sapo_thara:
     '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Roda_Frog_5727c28b.png#thara',
-  besouro_ladrao:
-    '/assets/aistudio/PC___Computer_-_Ragnarok_Online_-_Enemies_-_Thief_Bug_3ecffb5b.png',
+  besouro_ladrao: '/assets/aistudio/THIEFBUG_5ffdaaca.png',
 };
 
 export type SpriteCategoryId =
@@ -119,8 +116,10 @@ export interface SpriteCatalogEntry {
   category: SpriteCategoryId;
   subcategory: string;
   publicPath: string; // relative to /public, e.g. 'sprites/monsters/poring.png'
+  /** Optional metadata JSON sidecar path relative to /public, e.g. 'sprites/heroes/swordsman_male.meta.json' */
+  metaPath?: string;
   builtinUrl?: string; // optional pre-bundled asset URL already available in the project
-  recommendedSize: string; // e.g. '128×128' or 'Sprite Sheet RO'
+  recommendedSize: string; // e.g. '128×128' or 'Grade Fixa 8 Linhas + *.meta.json'
   aspect: 'square' | 'wide';
   usageHint: string;
   accentHex?: string;
@@ -138,6 +137,8 @@ export interface SpriteCatalogEntry {
   /** Footprint scale hint for 2.5D preview */
   footprintSize?: 1 | 2 | 3;
 }
+
+export { getSpriteMetaUrl };
 
 export const SPRITE_CATEGORY_META: Record<
   SpriteCategoryId,
@@ -446,6 +447,7 @@ export function getFullSpriteCatalog(): SpriteCatalogEntry[] {
       category: 'heroes_npcs',
       subcategory: 'Heróis · Corpo Masculino',
       publicPath: `sprites/heroes/${profId}_male.png`,
+      metaPath: `sprites/heroes/${profId}_male.meta.json`,
       builtinUrl: isSwordsman
         ? BUILTIN_SWORDSMAN_MALE_URL
         : isAcolyte
@@ -463,9 +465,9 @@ export function getFullSpriteCatalog(): SpriteCatalogEntry[] {
                     : isThief
                       ? BUILTIN_THIEF_MALE_URL
                       : undefined,
-      recommendedSize: 'Sprite Sheet RO (PNG RGBA)',
+      recommendedSize: 'Grade Fixa 8 Linhas + *.meta.json (PNG RGBA)',
       aspect: 'square',
-      usageHint: `Folha animada de corpo (sem cabeça) estilo Ragnarok: 8 direções, parado, andando, atacando, dano e caído. ${prof.subtitle}.`,
+      usageHint: `Contrato oficial hero_body: 8 linhas em grade fixa na ordem estrita [S, SW, W, NW, N] (SE/E/NE via flipX), Hurt/Dead com último frame deitado (w/h >= 1.12) e *.meta.json opcional. ${prof.subtitle}.`,
       accentHex: prof.colorHex,
       tags: ['2.5D', 'Corpo M', 'Sheet Animada', prof.defaultElement],
       isBillboard: true,
@@ -479,10 +481,11 @@ export function getFullSpriteCatalog(): SpriteCatalogEntry[] {
       category: 'heroes_npcs',
       subcategory: 'Heróis · Corpo Feminino',
       publicPath: `sprites/heroes/${profId}_female.png`,
+      metaPath: `sprites/heroes/${profId}_female.meta.json`,
       builtinUrl: isSwordsman ? BUILTIN_SWORDSMAN_FEMALE_URL : undefined,
-      recommendedSize: 'Sprite Sheet RO (PNG RGBA)',
+      recommendedSize: 'Grade Fixa 8 Linhas + *.meta.json (PNG RGBA)',
       aspect: 'square',
-      usageHint: `Folha animada de corpo feminino (sem cabeça) estilo Ragnarok: 8 direções e 5 estados de animação. ${prof.subtitle}.`,
+      usageHint: `Contrato oficial hero_body feminino: 8 linhas em grade fixa [S, SW, W, NW, N] (SE/E/NE via flipX), Hurt/Dead deitado (w/h >= 1.12) e *.meta.json opcional. ${prof.subtitle}.`,
       accentHex: prof.colorHex,
       tags: ['2.5D', 'Corpo F', 'Sheet Animada', prof.defaultElement],
       isBillboard: true,
@@ -512,11 +515,12 @@ export function getFullSpriteCatalog(): SpriteCatalogEntry[] {
     category: 'heroes_npcs',
     subcategory: 'Heróis · Atlas de Cabeças',
     publicPath: 'sprites/heads/heads_male_atlas.png',
+    metaPath: 'sprites/heads/heads_male_atlas.meta.json',
     builtinUrl: BUILTIN_HEADS_MALE_ATLAS_URL,
-    recommendedSize: 'Atlas Multi-linha RO (15 poses/linha)',
+    recommendedSize: 'Atlas Multi-linha 15 cols/linha + *.meta.json',
     aspect: 'square',
     usageHint:
-      'Folha completa com 19 cabelos masculinos (15 poses por linha: 8 direções, combate, dano e caído). Extrai automaticamente todos os estilos para qualquer profissão masculina.',
+      'Atlas multi-linha com *.meta.json (15 quadros/linha: 0..4=[S,SW,W,NW,N], 5..8=sit/hit, 9..12=combat/atk, 13..14=dead; SE/E/NE via flipX) ou faixas avulsas head_strip_15 em public/sprites/heads/male_{id}.png.',
     accentHex: '#38bdf8',
     tags: ['Atlas', '19 Estilos', 'Masculino', '2.5D'],
     isBillboard: true,
@@ -533,10 +537,11 @@ export function getFullSpriteCatalog(): SpriteCatalogEntry[] {
     category: 'heroes_npcs',
     subcategory: 'Heróis · Atlas de Cabeças',
     publicPath: 'sprites/heads/heads_female_atlas.png',
-    recommendedSize: 'Atlas Multi-linha RO (15 poses/linha)',
+    metaPath: 'sprites/heads/heads_female_atlas.meta.json',
+    recommendedSize: 'Atlas Multi-linha 15 cols/linha + *.meta.json',
     aspect: 'square',
     usageHint:
-      'Envie a folha completa de cabeças femininas estilo RO aqui para extrair automaticamente todos os estilos para qualquer profissão feminina.',
+      'Atlas feminino com *.meta.json (15 quadros/linha ou grade regular [S,SW,W,NW,N], SE/E/NE via flipX) ou faixas avulsas head_strip_15 em public/sprites/heads/female_{id}.png.',
     accentHex: '#f472b6',
     tags: ['Atlas', 'Multi-linha', 'Feminino', '2.5D'],
     isBillboard: true,
@@ -557,11 +562,12 @@ export function getFullSpriteCatalog(): SpriteCatalogEntry[] {
           ? 'Heróis · Cabeças Masculinas'
           : 'Heróis · Cabeças Femininas',
       publicPath: `sprites/heads/${head.id}.png`,
-      recommendedSize: 'Linha do Atlas ou PNG individual',
+      metaPath: `sprites/heads/${head.id}.meta.json`,
+      recommendedSize: 'Faixa 1×15 (head_strip_15) + *.meta.json',
       aspect: 'square',
-      usageHint: `${head.hint} Também aceita upload individual para substituir apenas este estilo.`,
+      usageHint: `${head.hint} Contrato determinístico head_strip_15 (1×15, slots 0..14) via public/sprites/heads/${head.id}.meta.json com âncoras explícitas (skullTopRatio/headScale/headOffsetX/Y) ou herança do atlas multi-linha.`,
       accentHex: head.accentHex,
-      tags: ['Cabeça', head.gender === 'male' ? 'Masculino' : 'Feminino', '2.5D'],
+      tags: ['Cabeça', '1×15', head.gender === 'male' ? 'Masculino' : 'Feminino', '2.5D'],
       isBillboard: true,
       sheetMode: 'head',
       atlasKey: head.atlasKey,
@@ -668,10 +674,11 @@ export function getFullSpriteCatalog(): SpriteCatalogEntry[] {
       category: 'monsters',
       subcategory: isMvp ? 'Chefes & MVPs' : familyName,
       publicPath: `sprites/monsters/${subId}.png`,
+      metaPath: `sprites/monsters/${subId}.meta.json`,
       builtinUrl: BUILTIN_MONSTER_URLS[subId],
-      recommendedSize: `${sizeLabel} ou Sheet RO`,
+      recommendedSize: `${sizeLabel} ou 8 Linhas Rotuladas + *.meta.json`,
       aspect: 'square',
-      usageHint: `Folha completa (corpo + cabeça) ou PNG único em 2.5D na arena e Bestiário (${sub.roleBadge}).`,
+      usageHint: `Folha completa em 8 linhas rotuladas (monster_8row_labeled com títulos filtrados e flip horizontal automático), grade fixa com *.meta.json ou PNG único em 2.5D na arena e Bestiário (${sub.roleBadge}).`,
       accentHex: ELEMENT_META[sub.element]?.colorHex ?? familyColor,
       tags,
       isBillboard: true,
@@ -992,9 +999,14 @@ export function matchFilenameToSpriteEntry(
   const catalog = getFullSpriteCatalog();
   const normalizedPath = filename.replace(/\\/g, '/').toLowerCase().trim();
   const baseWithExt = normalizedPath.split('/').pop() ?? normalizedPath;
-  const stem = baseWithExt.replace(/\.(png|webp|gif|jpe?g|svg)$/i, '');
+  const stem = baseWithExt
+    .replace(/\.meta\.json$/i, '')
+    .replace(/\.(png|webp|gif|jpe?g|svg)$/i, '');
+  const normalizedNoExt = normalizedPath
+    .replace(/\.meta\.json$/i, '')
+    .replace(/\.\w+$/, '');
 
-  // 1. Exact relative path match (e.g. "sprites/monsters/poring.png" or "monsters/poring.png")
+  // 1. Exact relative path match (e.g. "sprites/monsters/poring.png" or "heroes/swordsman_male.meta.json")
   for (const entry of catalog) {
     const p = entry.publicPath.toLowerCase();
     const pWithoutRoot = p.replace(/^sprites\//, '');
@@ -1005,8 +1017,8 @@ export function matchFilenameToSpriteEntry(
       normalizedPath === pWithoutRoot ||
       normalizedPath.endsWith(`/${p}`) ||
       normalizedPath.endsWith(`/${pWithoutRoot}`) ||
-      normalizedPath.replace(/\.\w+$/, '') === pNoExt ||
-      normalizedPath.replace(/\.\w+$/, '') === pWithoutRootNoExt
+      normalizedNoExt === pNoExt ||
+      normalizedNoExt === pWithoutRootNoExt
     ) {
       return entry;
     }

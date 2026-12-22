@@ -291,6 +291,7 @@ export class TacticalSceneManager {
   // Toggleable 2.5D Ragnarok-style Billboard Sprite Mode (falls back seamlessly to 3D when missing)
   private arenaRenderMode: 'billboard_25d' | 'models_3d' = 'billboard_25d';
   private spriteSmoothing: 'pixelated' | 'smooth' = 'pixelated';
+  private spriteAnimSpeed = 1;
   private spriteResolver: ((unit: CombatUnit) => UnitBillboardSpriteSpec | null) | null = null;
   private spriteTextureLoader = new THREE.TextureLoader();
   private spriteTextureCache = new Map<string, THREE.Texture>();
@@ -1546,10 +1547,12 @@ export class TacticalSceneManager {
     mode: 'billboard_25d' | 'models_3d',
     smoothing: 'pixelated' | 'smooth',
     resolver: (unit: CombatUnit) => UnitBillboardSpriteSpec | null,
+    animSpeed = 1,
   ): void {
     const smoothingChanged = this.spriteSmoothing !== smoothing;
     this.arenaRenderMode = mode;
     this.spriteSmoothing = smoothing;
+    this.spriteAnimSpeed = Math.max(0.1, animSpeed);
     this.spriteResolver = resolver;
 
     if (smoothingChanged) {
@@ -1639,7 +1642,14 @@ export class TacticalSceneManager {
 
     bodyMesh.visible = true;
     const dir = resolveDirectionFromAngles(token.rotation.y, this.camYaw);
-    const { frame, flipX } = selectSpriteSheetFrame(bodySheet, state, dir, animTime, progress01);
+    const effectiveAnimTime = animTime * this.spriteAnimSpeed;
+    const { frame, flipX } = selectSpriteSheetFrame(
+      bodySheet,
+      state,
+      dir,
+      effectiveAnimTime,
+      progress01,
+    );
 
     const baseH = (token.userData.baseBillboardHeight as number | undefined) ?? 0.966;
     const scaleRatio = Math.max(
@@ -1649,7 +1659,13 @@ export class TacticalSceneManager {
     const worldH = baseH * scaleRatio;
     const worldW = worldH * Math.max(0.25, Math.min(2.4, frame.aspect));
 
-    const bodyBottomY = frame.isFallenPose ? -0.11 : -0.06;
+    const bodyAnchors = bodySheet.anchors;
+    const bodyBottomY =
+      !frame.isFallenPose && typeof bodyAnchors?.footYOffset === 'number'
+        ? bodyAnchors.footYOffset
+        : frame.isFallenPose
+          ? -0.11
+          : -0.06;
     const footNorm = flipX ? 1 - frame.footXNorm : frame.footXNorm;
     // Reduce walk lateral foot-sway displacement by 30% for a steadier, centered stride
     const lateralDamp = state === 'walk' ? 0.7 : 1;
@@ -1661,7 +1677,7 @@ export class TacticalSceneManager {
 
     // Subtle idle breathing ONLY when standing still (zero squash during walk/attack/hit/dead)
     if (state === 'idle') {
-      const breath = Math.sin(animTime * 2.4 + breathPhase);
+      const breath = Math.sin(effectiveAnimTime * 2.4 + breathPhase);
       billboardPivot.position.y = Math.max(0, breath) * 0.02;
       billboardPivot.scale.y = 1 + breath * 0.012;
     } else {
@@ -1680,6 +1696,7 @@ export class TacticalSceneManager {
         headMesh.visible = false;
       } else {
         headMesh.visible = true;
+        const headAnchors = headSheet.anchors;
         const offsetsByAnim = token.userData.headOffsetsByAnim as
           | Partial<
               Record<
@@ -1698,23 +1715,58 @@ export class TacticalSceneManager {
           offsetsByAnim?.[state]?.[dir.dir8] ??
           offsetsByAnim?.idle?.[dir.dir8] ??
           fallbackOffset;
-        const headSel = selectSpriteSheetFrame(headSheet, state, dir, animTime, progress01);
+        const headSel = selectSpriteSheetFrame(
+          headSheet,
+          state,
+          dir,
+          effectiveAnimTime,
+          progress01,
+        );
 
-        // Preserve exact Ragnarok pixel-to-pixel scale when head & body share pixel density
-        // (and normalize 2x head atlases cleanly onto 1x native RO body sheets like Archer)
+        const hasExplicitHeadMeta =
+          headSheet.metaSource === 'meta_json' ||
+          typeof headAnchors?.headScale === 'number' ||
+          typeof headAnchors?.skullTopRatio === 'number' ||
+          typeof headAnchors?.headOffsetX === 'number' ||
+          typeof headAnchors?.headOffsetY === 'number';
+        const hasMetaHeadContract =
+          hasExplicitHeadMeta ||
+          typeof bodyAnchors?.headScale === 'number' ||
+          bodySheet.metaSource === 'meta_json';
+
+        const metaHeadScale = headAnchors?.headScale ?? bodyAnchors?.headScale;
+        const metaHeadOffsetX = (headAnchors?.headOffsetX ?? 0) + (bodyAnchors?.headOffsetX ?? 0);
+        const metaHeadOffsetY = (headAnchors?.headOffsetY ?? 0) + (bodyAnchors?.headOffsetY ?? 0);
+        const skullTopRatio =
+          headAnchors?.skullTopRatio ?? bodyAnchors?.skullTopRatio ?? 0.44;
+        const skullTopAboveNeckFactor =
+          headAnchors?.skullTopAboveNeckFactor ??
+          bodyAnchors?.skullTopAboveNeckFactor ??
+          0.8;
+
+        // Honor explicit `*.meta.json` head contract (`headScale`, `skullTopRatio`, `headOffsetX/Y`)
+        // strictly and bypass legacy `is2xHeadOnSmallerBody` compensation whenever present.
         const headBaseH = Math.max(1, headSheet.baseHeightPx || headSel.frame.h);
         const bodyBaseH = Math.max(1, bodySheet.baseHeightPx);
         const rawRatio = headBaseH / bodyBaseH;
         const is2xHeadOnSmallerBody =
-          bodyBaseH <= 142 && headBaseH >= 52 && rawRatio > 0.46;
+          !hasMetaHeadContract &&
+          bodyBaseH <= 142 &&
+          headBaseH >= 52 &&
+          rawRatio > 0.46;
         const isMatchedPixelDensity =
           !is2xHeadOnSmallerBody && rawRatio >= 0.25 && rawRatio <= 0.76;
         const pxToWorld = baseH / bodyBaseH;
-        const headScale = isMatchedPixelDensity
-          ? pxToWorld * headOffset.scale
-          : is2xHeadOnSmallerBody
-            ? (baseH / 166) * headOffset.scale
-            : (baseH * 0.44 * headOffset.scale) / headBaseH;
+        const useExplicitContractScale =
+          hasExplicitHeadMeta || typeof metaHeadScale === 'number';
+        const effectiveMetaScale = metaHeadScale ?? 1;
+        const headScale = useExplicitContractScale
+          ? (baseH * skullTopRatio * effectiveMetaScale * headOffset.scale) / headBaseH
+          : isMatchedPixelDensity
+            ? pxToWorld * headOffset.scale
+            : is2xHeadOnSmallerBody
+              ? (baseH / 166) * headOffset.scale
+              : (baseH * skullTopRatio * headOffset.scale) / headBaseH;
         const rawHeadH = headSel.frame.h * headScale;
         const headH = Math.max(baseH * 0.22, Math.min(baseH * 1.05, rawHeadH));
         const headW = headH * Math.max(0.35, Math.min(2.0, headSel.frame.aspect));
@@ -1723,13 +1775,23 @@ export class TacticalSceneManager {
         const neckLocalX = bodyPosX + (neckNormX - 0.5) * worldW;
         const neckLocalY = bodyBottomY + frame.neckYFromBottomNorm * worldH;
 
-        // Anchor relative to the skull top with 1:1 standing-height screen-space parity with Studio
-        const skullH = Math.min(headH, baseH * 0.44 * headOffset.scale);
-        const headTopY = neckLocalY + skullH * 0.8 + headOffset.y * baseH;
+        // Anchor relative to the skull top (or explicit meta neck/skull anchors) with 1:1 Studio parity
+        const skullH = Math.min(
+          headH,
+          baseH * skullTopRatio * effectiveMetaScale * headOffset.scale,
+        );
+        const signedMetaOffsetX =
+          headSel.flipX && headSheet.mirrorRightViaFlipX !== false
+            ? -metaHeadOffsetX
+            : metaHeadOffsetX;
+        const totalOffsetX = headOffset.x + signedMetaOffsetX;
+        const totalOffsetY = headOffset.y + metaHeadOffsetY;
+        const headTopY =
+          neckLocalY + skullH * skullTopAboveNeckFactor + totalOffsetY * baseH;
         const headPosY = frame.isFallenPose
-          ? bodyBottomY + worldH * 0.62 + headOffset.y * baseH
+          ? bodyBottomY + worldH * 0.62 + totalOffsetY * baseH
           : headTopY - headH * 0.5;
-        const headPosX = neckLocalX + headOffset.x * baseH;
+        const headPosX = neckLocalX + totalOffsetX * baseH;
 
         this.applyFrameToBillboardMesh(headMesh, headSel.frame, headSel.flipX, headW, headH);
         headMesh.position.set(headPosX, headPosY, 0.018);
@@ -1904,6 +1966,7 @@ export class TacticalSceneManager {
         const worldH = resolvedBaseH * Math.max(0.35, Math.min(1.45, f.h / Math.max(1, sheet.baseHeightPx)));
         this.applyFrameToBillboardMesh(spriteMesh, f, false, worldH * f.aspect, worldH);
         spriteMesh.visible = true;
+        this.updateBillboardTokenVisual(root, 'idle', 0, undefined, 0);
       });
     }
 
@@ -1938,7 +2001,9 @@ export class TacticalSceneManager {
       if (cachedHeadSheet) {
         root.userData.headSheet = cachedHeadSheet;
         const hf = cachedHeadSheet.previewFrame;
-        const hScale = baseHeight * 0.42 * (spec.headOffset?.scale ?? 1);
+        const initialRatio = cachedHeadSheet.anchors?.skullTopRatio ?? 0.42;
+        const initialMetaScale = cachedHeadSheet.anchors?.headScale ?? 1;
+        const hScale = baseHeight * initialRatio * initialMetaScale * (spec.headOffset?.scale ?? 1);
         this.applyFrameToBillboardMesh(headMesh, hf, false, hScale * hf.aspect, hScale);
         headMesh.visible = true;
       } else {
@@ -1948,9 +2013,12 @@ export class TacticalSceneManager {
             if (!sheet) return;
             root.userData.headSheet = sheet;
             const hf = sheet.previewFrame;
-            const hScale = baseHeight * 0.42 * (spec.headOffset?.scale ?? 1);
+            const initialRatio = sheet.anchors?.skullTopRatio ?? 0.42;
+            const initialMetaScale = sheet.anchors?.headScale ?? 1;
+            const hScale = baseHeight * initialRatio * initialMetaScale * (spec.headOffset?.scale ?? 1);
             this.applyFrameToBillboardMesh(headMesh, hf, false, hScale * hf.aspect, hScale);
             headMesh.visible = true;
+            this.updateBillboardTokenVisual(root, 'idle', 0, undefined, 0);
           },
         );
       }
