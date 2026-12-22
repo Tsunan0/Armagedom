@@ -1653,11 +1653,11 @@ export class TacticalSceneManager {
 
     const baseH = (token.userData.baseBillboardHeight as number | undefined) ?? 0.966;
     const scaleRatio = Math.max(
-      0.32,
-      Math.min(1.48, frame.h / Math.max(1, bodySheet.baseHeightPx)),
+      0.2,
+      Math.min(2.4, frame.h / Math.max(1, bodySheet.baseHeightPx)),
     );
     const worldH = baseH * scaleRatio;
-    const worldW = worldH * Math.max(0.25, Math.min(2.4, frame.aspect));
+    const worldW = worldH * Math.max(0.2, Math.min(4.0, frame.aspect));
 
     const bodyAnchors = bodySheet.anchors;
     const bodyBottomY =
@@ -1934,7 +1934,7 @@ export class TacticalSceneManager {
     if (cachedBodySheet && bodyTex) {
       root.userData.bodySheet = cachedBodySheet;
       const f = cachedBodySheet.previewFrame;
-      const worldH = baseHeight * Math.max(0.35, Math.min(1.45, f.h / Math.max(1, cachedBodySheet.baseHeightPx)));
+      const worldH = baseHeight * Math.max(0.2, Math.min(2.4, f.h / Math.max(1, cachedBodySheet.baseHeightPx)));
       this.applyFrameToBillboardMesh(spriteMesh, f, false, worldH * f.aspect, worldH);
       spriteMesh.visible = true;
     } else {
@@ -1963,7 +1963,7 @@ export class TacticalSceneManager {
         root.userData.baseBillboardHeight = resolvedBaseH;
         root.userData.bodySheet = sheet;
         const f = sheet.previewFrame;
-        const worldH = resolvedBaseH * Math.max(0.35, Math.min(1.45, f.h / Math.max(1, sheet.baseHeightPx)));
+        const worldH = resolvedBaseH * Math.max(0.2, Math.min(2.4, f.h / Math.max(1, sheet.baseHeightPx)));
         this.applyFrameToBillboardMesh(spriteMesh, f, false, worldH * f.aspect, worldH);
         spriteMesh.visible = true;
         this.updateBillboardTokenVisual(root, 'idle', 0, undefined, 0);

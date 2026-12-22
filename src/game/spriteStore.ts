@@ -16,11 +16,15 @@ import {
   CameraDir8,
   DEFAULT_MONSTER_SLICER_CONFIG,
   getCachedHeadAtlasRowCount,
+  isFrameFlippedInMap,
   MonsterFrontBackMode,
   MonsterSheetSlicerConfig,
   MonsterSlicerPreset,
+  setFrameFlipsForSheet,
   setMonsterSlicerConfigForUrl,
   SpriteAnimState,
+  SpriteFrameFlips,
+  SpriteSheetMode,
 } from './spriteSheetAnalyzer';
 import { HeroGender, ProfessionId } from './types';
 
@@ -99,6 +103,7 @@ const HEAD_OFFSETS_STORAGE_KEY = 'bastion_head_offsets_v3';
 const HEAD_M2_REPLICATE_FLAG_KEY = 'bastion_head_m2_replicate_v1';
 const HEAD_FEMALE_SCALE_125_FLAG_KEY = 'bastion_head_female_scale_125_v1';
 const MONSTER_SLICER_STORAGE_KEY = 'bastion_monster_slicer_v1';
+const FRAME_FLIPS_STORAGE_KEY = 'bastion_sprite_frame_flips_v1';
 const THARA_BUILTIN_MIGRATION_KEY = 'bastion_thara_builtin_v1';
 const THIEF_BUG_BUILTIN_MIGRATION_KEY = 'bastion_thief_bug_builtin_v2';
 const RODA_FROG_GTB_BUILTIN_MIGRATION_KEY = 'bastion_roda_gtb_builtin_v1';
@@ -150,33 +155,124 @@ interface VisualPrefs {
   spriteAnimSpeed: SpriteAnimSpeed;
 }
 
+function sanitizeHeadOffsetsMap(
+  raw: Record<string, unknown> | undefined | null,
+): Record<string, HeadAnimationOffsets> {
+  if (!raw || typeof raw !== 'object') return {};
+  const clean: Record<string, HeadAnimationOffsets> = {};
+  for (const [headKey, animMap] of Object.entries(raw)) {
+    if (!animMap || typeof animMap !== 'object') continue;
+    const animEntry: HeadAnimationOffsets = {};
+    for (const st of VALID_ANIM_STATES) {
+      const dirMap = (animMap as HeadAnimationOffsets)[st];
+      if (!dirMap || typeof dirMap !== 'object') continue;
+      const cleanDirs: HeadDirectionOffsets = {};
+      for (const d of CAMERA_DIR8_ORDER) {
+        if (dirMap[d]) {
+          cleanDirs[d] = sanitizeHeadOffset(dirMap[d]);
+        }
+      }
+      if (Object.keys(cleanDirs).length > 0) {
+        animEntry[st] = cleanDirs;
+      }
+    }
+    if (Object.keys(animEntry).length > 0) {
+      clean[headKey] = animEntry;
+    }
+  }
+  return clean;
+}
+
+export function sanitizeSpriteFrameFlips(raw: unknown): SpriteFrameFlips {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean: SpriteFrameFlips = {};
+  for (const st of VALID_ANIM_STATES) {
+    const dirMap = (raw as Record<string, unknown>)[st];
+    if (!dirMap || typeof dirMap !== 'object' || Array.isArray(dirMap)) continue;
+    const cleanDirs: Partial<Record<CameraDir8, number[]>> = {};
+    for (const d of CAMERA_DIR8_ORDER) {
+      const indices = (dirMap as Record<string, unknown>)[d];
+      if (!Array.isArray(indices)) continue;
+      const uniq = new Set<number>();
+      for (const idx of indices) {
+        if (typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx <= 64) {
+          uniq.add(idx);
+        }
+      }
+      if (uniq.size > 0) {
+        cleanDirs[d] = Array.from(uniq).sort((a, b) => a - b);
+      }
+    }
+    if (Object.keys(cleanDirs).length > 0) {
+      clean[st] = cleanDirs;
+    }
+  }
+  return clean;
+}
+
+function sanitizeFrameFlipsMap(
+  raw: unknown,
+  preserveEmptyEntries = false,
+): Record<string, SpriteFrameFlips> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean: Record<string, SpriteFrameFlips> = {};
+  for (const [spriteKey, flips] of Object.entries(raw as Record<string, unknown>)) {
+    if (!spriteKey || spriteKey === '__proto__' || spriteKey === 'constructor' || spriteKey === 'prototype') {
+      continue;
+    }
+    if (!flips || typeof flips !== 'object' || Array.isArray(flips)) continue;
+    const sanitized = sanitizeSpriteFrameFlips(flips);
+    if (preserveEmptyEntries || Object.keys(sanitized).length > 0) {
+      clean[spriteKey] = sanitized;
+    }
+  }
+  return clean;
+}
+
+function loadFrameFlips(): Record<string, SpriteFrameFlips> {
+  try {
+    const raw = localStorage.getItem(FRAME_FLIPS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return sanitizeFrameFlipsMap(parsed, true);
+  } catch {
+    return {};
+  }
+}
+
+function saveFrameFlips(map: Record<string, SpriteFrameFlips>): void {
+  try {
+    if (Object.keys(map).length === 0) {
+      localStorage.removeItem(FRAME_FLIPS_STORAGE_KEY);
+    } else {
+      localStorage.setItem(FRAME_FLIPS_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function areSpriteFrameFlipsEqual(
+  a: SpriteFrameFlips | undefined,
+  b: SpriteFrameFlips | undefined,
+): boolean {
+  return JSON.stringify(a ?? {}) === JSON.stringify(b ?? {});
+}
+
+function estimateBase64DataUrlBytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) return dataUrl.length;
+  const b64Len = dataUrl.length - commaIdx - 1;
+  return Math.max(0, Math.floor((b64Len * 3) / 4));
+}
+
 function loadHeadOffsets(): Record<string, HeadAnimationOffsets> {
   try {
     const rawV3 = localStorage.getItem(HEAD_OFFSETS_STORAGE_KEY);
     if (rawV3) {
-      const parsed = JSON.parse(rawV3) as Record<string, HeadAnimationOffsets>;
+      const parsed = JSON.parse(rawV3) as Record<string, unknown>;
       if (parsed && typeof parsed === 'object') {
-        const clean: Record<string, HeadAnimationOffsets> = {};
-        for (const [headKey, animMap] of Object.entries(parsed)) {
-          if (!animMap || typeof animMap !== 'object') continue;
-          const animEntry: HeadAnimationOffsets = {};
-          for (const st of VALID_ANIM_STATES) {
-            const dirMap = animMap[st];
-            if (!dirMap || typeof dirMap !== 'object') continue;
-            const cleanDirs: HeadDirectionOffsets = {};
-            for (const d of CAMERA_DIR8_ORDER) {
-              if (dirMap[d]) {
-                cleanDirs[d] = sanitizeHeadOffset(dirMap[d]);
-              }
-            }
-            if (Object.keys(cleanDirs).length > 0) {
-              animEntry[st] = cleanDirs;
-            }
-          }
-          if (Object.keys(animEntry).length > 0) {
-            clean[headKey] = animEntry;
-          }
-        }
+        const clean = sanitizeHeadOffsetsMap(parsed);
         return applyOneTimeFemaleScale125(applyOneTimeMaleM2Replication(clean));
       }
     }
@@ -661,13 +757,38 @@ async function probePublicImageExists(publicPath: string): Promise<boolean> {
   return false;
 }
 
+export interface LocalSpritePublishItem {
+  key: string;
+  name: string;
+  category: string;
+  targetRelativePath: string;
+  dataUrl: string;
+  sizeBytes: number;
+}
+
+export interface LocalSpriteCalibrationSummary {
+  headOffsetKeys: number;
+  monsterSlicerKeys: number;
+  frameFlipKeys: number;
+  hasAny: boolean;
+  effectiveHeadOffsets: Record<string, HeadAnimationOffsets>;
+  effectiveMonsterSlicerConfigs: Record<string, MonsterSheetSlicerConfig>;
+  effectiveFrameFlips: Record<string, SpriteFrameFlips>;
+}
+
 class SpriteManager {
   private localSprites = new Map<string, string>();
   private publicAvailable = new Set<string>(loadPublicPathCache());
+  private publicPathByKey = new Map<string, string>();
+  private publicBustByKey = new Map<string, number>();
   private prefs: VisualPrefs = loadVisualPrefs();
   private headOffsets: Record<string, HeadAnimationOffsets> = loadHeadOffsets();
+  private serverHeadOffsets: Record<string, HeadAnimationOffsets> = {};
   private monsterSlicerConfigs: Record<string, MonsterSheetSlicerConfig> =
     loadMonsterSlicerConfigs();
+  private serverMonsterSlicerConfigs: Record<string, MonsterSheetSlicerConfig> = {};
+  private frameFlips: Record<string, SpriteFrameFlips> = loadFrameFlips();
+  private serverFrameFlips: Record<string, SpriteFrameFlips> = {};
   private listeners = new Set<() => void>();
   private version = 0;
   private initialized = false;
@@ -678,19 +799,84 @@ class SpriteManager {
     if (this.initialized) return;
     this.initialized = true;
     this.syncAllMonsterSlicerOverrides();
+    this.syncAllFrameFlipsOverrides();
     void this.hydrateFromIndexedDb();
     void this.loadPublicManifest();
+  }
+
+  private getSheetModeForKey(key: string): SpriteSheetMode {
+    const entry = getSpriteCatalogEntry(key);
+    if (entry?.sheetMode) return entry.sheetMode;
+    if (key.startsWith('monster:')) return 'monster';
+    if (key.startsWith('hero_head')) return 'head';
+    return 'body';
+  }
+
+  private getEffectiveFrameFlipsForKey(key: string): SpriteFrameFlips {
+    if (key in this.frameFlips) {
+      return this.frameFlips[key] ?? {};
+    }
+    return this.serverFrameFlips[key] ?? {};
+  }
+
+  private syncFrameFlipsOverrideForKey(key: string): void {
+    const res = this.resolveWithoutInit(key);
+    if (!res.url) return;
+    const flips = this.getEffectiveFrameFlipsForKey(key);
+    setFrameFlipsForSheet(
+      res.url,
+      this.getSheetModeForKey(key),
+      res.atlasRow,
+      Object.keys(flips).length > 0 ? flips : null,
+    );
+  }
+
+  private syncAllFrameFlipsOverrides(): void {
+    const allKeys = new Set<string>([
+      ...Object.keys(this.serverFrameFlips),
+      ...Object.keys(this.frameFlips),
+    ]);
+    for (const key of allKeys) {
+      this.syncFrameFlipsOverrideForKey(key);
+    }
+  }
+
+  private getEffectiveMonsterSlicerConfig(key: string): MonsterSheetSlicerConfig | null {
+    return this.monsterSlicerConfigs[key] ?? this.serverMonsterSlicerConfigs[key] ?? null;
+  }
+
+  private getEffectiveHeadOffsetsForKey(headKey: string): HeadAnimationOffsets | undefined {
+    const srv = this.serverHeadOffsets[headKey];
+    const loc = this.headOffsets[headKey];
+    if (!srv && !loc) return undefined;
+    if (!srv) return loc;
+    if (!loc) return srv;
+    const merged: HeadAnimationOffsets = {};
+    for (const st of VALID_ANIM_STATES) {
+      if (srv[st] || loc[st]) {
+        merged[st] = {
+          ...(srv[st] ?? {}),
+          ...(loc[st] ?? {}),
+        };
+      }
+    }
+    return merged;
   }
 
   private syncMonsterSlicerOverrideForKey(key: string): void {
     const res = this.resolveWithoutInit(key);
     if (!res.url) return;
-    const cfg = this.monsterSlicerConfigs[key] ?? null;
+    const cfg = this.getEffectiveMonsterSlicerConfig(key);
     setMonsterSlicerConfigForUrl(res.url, cfg);
   }
 
   private syncAllMonsterSlicerOverrides(): void {
-    for (const [key, cfg] of Object.entries(this.monsterSlicerConfigs)) {
+    const allKeys = new Set<string>([
+      ...Object.keys(this.serverMonsterSlicerConfigs),
+      ...Object.keys(this.monsterSlicerConfigs),
+    ]);
+    for (const key of allKeys) {
+      const cfg = this.getEffectiveMonsterSlicerConfig(key);
       const res = this.resolveWithoutInit(key);
       if (res.url) {
         setMonsterSlicerConfigForUrl(res.url, cfg);
@@ -878,6 +1064,7 @@ class SpriteManager {
       }
     }
     this.syncAllMonsterSlicerOverrides();
+    this.syncAllFrameFlipsOverrides();
     if (changed) this.emit();
   }
 
@@ -887,19 +1074,78 @@ class SpriteManager {
       if (!res.ok) return 0;
       const ct = (res.headers.get('content-type') ?? '').toLowerCase();
       if (!ct.includes('json')) return 0;
-      const data = (await res.json()) as { files?: string[] };
-      if (!Array.isArray(data.files)) return 0;
+      const data = (await res.json()) as {
+        files?: string[];
+        filesByKey?: Record<string, string>;
+        headOffsets?: Record<string, unknown>;
+        monsterSlicerConfigs?: Record<string, Partial<MonsterSheetSlicerConfig>>;
+        frameFlips?: Record<string, unknown>;
+      };
 
       let added = 0;
-      for (const filePath of data.files) {
-        const matched = matchFilenameToSpriteEntry(filePath);
-        if (matched && !this.publicAvailable.has(matched.key)) {
-          this.publicAvailable.add(matched.key);
-          added += 1;
+      let changed = false;
+
+      if (data.filesByKey && typeof data.filesByKey === 'object') {
+        for (const [key, relPath] of Object.entries(data.filesByKey)) {
+          if (typeof relPath !== 'string' || !relPath.trim()) continue;
+          const cleanRel = relPath.replace(/^\/+/, '').replace(/^sprites\//i, '');
+          if (this.publicPathByKey.get(key) !== cleanRel) {
+            this.publicPathByKey.set(key, cleanRel);
+            changed = true;
+          }
+          if (!this.publicAvailable.has(key)) {
+            this.publicAvailable.add(key);
+            added += 1;
+            changed = true;
+          }
         }
       }
-      if (added > 0) {
+
+      if (Array.isArray(data.files)) {
+        for (const filePath of data.files) {
+          if (typeof filePath !== 'string' || !filePath.trim()) continue;
+          const cleanRel = filePath.replace(/^\/+/, '').replace(/^sprites\//i, '');
+          const matched = matchFilenameToSpriteEntry(cleanRel);
+          if (matched) {
+            if (!this.publicPathByKey.has(matched.key)) {
+              this.publicPathByKey.set(matched.key, cleanRel);
+            }
+            if (!this.publicAvailable.has(matched.key)) {
+              this.publicAvailable.add(matched.key);
+              added += 1;
+              changed = true;
+            }
+          }
+        }
+      }
+
+      if (data.headOffsets && typeof data.headOffsets === 'object') {
+        const cleanHeads = sanitizeHeadOffsetsMap(data.headOffsets);
+        this.serverHeadOffsets = cleanHeads;
+        changed = true;
+      }
+
+      if (data.monsterSlicerConfigs && typeof data.monsterSlicerConfigs === 'object') {
+        const cleanSlicers: Record<string, MonsterSheetSlicerConfig> = {};
+        for (const [key, cfg] of Object.entries(data.monsterSlicerConfigs)) {
+          const clean = sanitizeMonsterSlicerConfig(cfg);
+          if (!isDefaultMonsterSlicerConfig(clean)) {
+            cleanSlicers[key] = clean;
+          }
+        }
+        this.serverMonsterSlicerConfigs = cleanSlicers;
+        changed = true;
+      }
+
+      if (data.frameFlips && typeof data.frameFlips === 'object') {
+        this.serverFrameFlips = sanitizeFrameFlipsMap(data.frameFlips, false);
+        changed = true;
+      }
+
+      if (changed) {
         savePublicPathCache(this.publicAvailable);
+        this.syncAllMonsterSlicerOverrides();
+        this.syncAllFrameFlipsOverrides();
         this.emit();
       }
       return added;
@@ -966,8 +1212,11 @@ class SpriteManager {
       };
     }
     if (this.publicAvailable.has(key) && entry) {
+      const exactRel = this.publicPathByKey.get(key);
+      const baseUrl = exactRel ? `/sprites/${exactRel}` : `/${entry.publicPath}`;
+      const bust = this.publicBustByKey.get(key);
       return {
-        url: `/${entry.publicPath}`,
+        url: bust ? `${baseUrl}?v=${bust}` : baseUrl,
         source: 'public',
         atlasRow: entry.isAtlas ? 0 : undefined,
       };
@@ -1002,7 +1251,7 @@ class SpriteManager {
   }
 
   public getHeadAnimationOffsets(headKey: string): HeadAnimationOffsets {
-    const existing = this.headOffsets[headKey];
+    const existing = this.getEffectiveHeadOffsetsForKey(headKey);
     if (!existing) return {};
     const clone: HeadAnimationOffsets = {};
     for (const st of VALID_ANIM_STATES) {
@@ -1018,7 +1267,11 @@ class SpriteManager {
     anim: SpriteAnimState,
     dir8: CameraDir8,
   ): HeadAnchorOffset | null {
-    return this.headOffsets[headKey]?.[anim]?.[dir8] ?? null;
+    return (
+      this.headOffsets[headKey]?.[anim]?.[dir8] ??
+      this.serverHeadOffsets[headKey]?.[anim]?.[dir8] ??
+      null
+    );
   }
 
   public getHeadOffset(
@@ -1027,7 +1280,7 @@ class SpriteManager {
     dir8: CameraDir8 = 'S',
   ): HeadAnchorOffset {
     return resolveHeadOffsetForAnim(
-      this.headOffsets[headKey],
+      this.getEffectiveHeadOffsetsForKey(headKey),
       anim,
       dir8,
       getDefaultHeadOffsetForKey(headKey),
@@ -1121,13 +1374,13 @@ class SpriteManager {
 
   public getMonsterSlicerConfig(key: string): MonsterSheetSlicerConfig {
     this.init();
-    const saved = this.monsterSlicerConfigs[key];
+    const saved = this.getEffectiveMonsterSlicerConfig(key);
     return saved ? { ...saved } : { ...DEFAULT_MONSTER_SLICER_CONFIG };
   }
 
   public hasCustomMonsterSlicerConfig(key: string): boolean {
     this.init();
-    return Boolean(this.monsterSlicerConfigs[key]);
+    return Boolean(this.getEffectiveMonsterSlicerConfig(key));
   }
 
   public setMonsterSlicerConfig(
@@ -1167,6 +1420,112 @@ class SpriteManager {
     }
     if (res.url) setMonsterSlicerConfigForUrl(res.url, null);
     this.emit();
+  }
+
+  public getFrameFlips(key: string): SpriteFrameFlips {
+    this.init();
+    return this.getEffectiveFrameFlipsForKey(key);
+  }
+
+  public isFrameFlipped(
+    key: string,
+    anim: SpriteAnimState,
+    dir8: CameraDir8,
+    frameIndex: number,
+  ): boolean {
+    this.init();
+    return isFrameFlippedInMap(this.getEffectiveFrameFlipsForKey(key), anim, dir8, frameIndex);
+  }
+
+  private commitFrameFlipsForKey(key: string, nextFlips: SpriteFrameFlips): void {
+    const clean = sanitizeSpriteFrameFlips(nextFlips);
+    const serverDefault = this.serverFrameFlips[key] ?? {};
+    if (areSpriteFrameFlipsEqual(clean, serverDefault)) {
+      if (key in this.frameFlips) {
+        const nextMap = { ...this.frameFlips };
+        delete nextMap[key];
+        this.frameFlips = nextMap;
+        saveFrameFlips(this.frameFlips);
+      }
+    } else {
+      this.frameFlips = {
+        ...this.frameFlips,
+        [key]: clean,
+      };
+      saveFrameFlips(this.frameFlips);
+    }
+    this.syncFrameFlipsOverrideForKey(key);
+    this.emit();
+  }
+
+  public toggleFrameFlip(
+    key: string,
+    anim: SpriteAnimState,
+    dir8: CameraDir8,
+    frameIndex: number,
+  ): boolean {
+    this.init();
+    if (!Number.isInteger(frameIndex) || frameIndex < 0 || frameIndex > 64) {
+      return false;
+    }
+    const current = this.getEffectiveFrameFlipsForKey(key);
+    const existingList = current[anim]?.[dir8] ?? [];
+    const wasFlipped = existingList.includes(frameIndex);
+    const nextList = wasFlipped
+      ? existingList.filter((i) => i !== frameIndex)
+      : [...existingList, frameIndex].sort((a, b) => a - b);
+
+    const nextDirs: Partial<Record<CameraDir8, number[]>> = {
+      ...(current[anim] ?? {}),
+    };
+    if (nextList.length > 0) {
+      nextDirs[dir8] = nextList;
+    } else {
+      delete nextDirs[dir8];
+    }
+
+    const nextFlips: SpriteFrameFlips = { ...current };
+    if (Object.keys(nextDirs).length > 0) {
+      nextFlips[anim] = nextDirs;
+    } else {
+      delete nextFlips[anim];
+    }
+
+    this.commitFrameFlipsForKey(key, nextFlips);
+    return !wasFlipped;
+  }
+
+  public clearFrameFlips(
+    key: string,
+    anim?: SpriteAnimState,
+    dir8?: CameraDir8,
+  ): void {
+    this.init();
+    const current = this.getEffectiveFrameFlipsForKey(key);
+    if (Object.keys(current).length === 0) return;
+
+    if (!anim) {
+      this.commitFrameFlipsForKey(key, {});
+      return;
+    }
+
+    const nextFlips: SpriteFrameFlips = { ...current };
+    if (!dir8) {
+      delete nextFlips[anim];
+      this.commitFrameFlipsForKey(key, nextFlips);
+      return;
+    }
+
+    const existingDirs = current[anim];
+    if (!existingDirs || !(dir8 in existingDirs)) return;
+    const nextDirs = { ...existingDirs };
+    delete nextDirs[dir8];
+    if (Object.keys(nextDirs).length > 0) {
+      nextFlips[anim] = nextDirs;
+    } else {
+      delete nextFlips[anim];
+    }
+    this.commitFrameFlipsForKey(key, nextFlips);
   }
 
   public resolveHeroLayers(
@@ -1235,10 +1594,15 @@ class SpriteManager {
   }
 
   public async uploadLocalSprite(key: string, file: File): Promise<string> {
-    const prevUrl = this.resolveWithoutInit(key).url;
+    const prevRes = this.resolveWithoutInit(key);
+    const prevUrl = prevRes.url;
+    const mode = this.getSheetModeForKey(key);
     const dataUrl = await readFileAsDataUrl(file);
     this.localSprites.set(key, dataUrl);
     await idbPutSprite(key, dataUrl);
+    if (prevUrl) {
+      setFrameFlipsForSheet(prevUrl, mode, prevRes.atlasRow, null);
+    }
     // Clear stale manual slicer overrides from a previous sheet layout so the new PNG auto-detects cleanly
     if (key.startsWith('monster:')) {
       if (prevUrl) setMonsterSlicerConfigForUrl(prevUrl, null);
@@ -1252,6 +1616,7 @@ class SpriteManager {
     } else {
       this.syncMonsterSlicerOverrideForKey(key);
     }
+    this.syncFrameFlipsOverrideForKey(key);
     this.emit();
     return dataUrl;
   }
@@ -1280,10 +1645,15 @@ class SpriteManager {
         continue;
       }
       try {
-        const prevUrl = this.resolveWithoutInit(entry.key).url;
+        const prevRes = this.resolveWithoutInit(entry.key);
+        const prevUrl = prevRes.url;
+        const mode = this.getSheetModeForKey(entry.key);
         const dataUrl = await readFileAsDataUrl(file);
         this.localSprites.set(entry.key, dataUrl);
         await idbPutSprite(entry.key, dataUrl);
+        if (prevUrl) {
+          setFrameFlipsForSheet(prevUrl, mode, prevRes.atlasRow, null);
+        }
         if (entry.key.startsWith('monster:')) {
           if (prevUrl) setMonsterSlicerConfigForUrl(prevUrl, null);
           if (entry.key in this.monsterSlicerConfigs) {
@@ -1296,6 +1666,7 @@ class SpriteManager {
         } else {
           this.syncMonsterSlicerOverrideForKey(entry.key);
         }
+        this.syncFrameFlipsOverrideForKey(entry.key);
         matched.push({ fileName: file.name, entry });
       } catch {
         unmatched.push(file.name);
@@ -1311,16 +1682,27 @@ class SpriteManager {
   public async removeLocalSprite(key: string): Promise<void> {
     if (!this.localSprites.has(key)) return;
     const prevUrl = this.localSprites.get(key);
+    const mode = this.getSheetModeForKey(key);
     this.localSprites.delete(key);
     await idbDeleteSprite(key);
-    if (prevUrl) setMonsterSlicerConfigForUrl(prevUrl, null);
+    if (prevUrl) {
+      setMonsterSlicerConfigForUrl(prevUrl, null);
+      setFrameFlipsForSheet(prevUrl, mode, undefined, null);
+    }
     this.syncMonsterSlicerOverrideForKey(key);
+    this.syncFrameFlipsOverrideForKey(key);
     this.emit();
   }
 
   public async clearAllLocalSprites(): Promise<void> {
+    for (const [key, prevUrl] of this.localSprites.entries()) {
+      setMonsterSlicerConfigForUrl(prevUrl, null);
+      setFrameFlipsForSheet(prevUrl, this.getSheetModeForKey(key), undefined, null);
+    }
     this.localSprites.clear();
     await idbClearAllSprites();
+    this.syncAllMonsterSlicerOverrides();
+    this.syncAllFrameFlipsOverrides();
     this.emit();
   }
 
@@ -1358,6 +1740,138 @@ class SpriteManager {
     };
   }
 
+  public getLocalSpriteItems(): LocalSpritePublishItem[] {
+    this.init();
+    const items: LocalSpritePublishItem[] = [];
+    for (const [key, dataUrl] of this.localSprites.entries()) {
+      const entry = getSpriteCatalogEntry(key);
+      const rawRel = entry
+        ? entry.publicPath.replace(/^sprites\//i, '')
+        : `custom/${key.replace(/[^a-z0-9_-]+/gi, '_')}.png`;
+      items.push({
+        key,
+        name: entry?.name ?? key,
+        category: entry?.subcategory ?? entry?.category ?? 'Sprite',
+        targetRelativePath: rawRel,
+        dataUrl,
+        sizeBytes: estimateBase64DataUrlBytes(dataUrl),
+      });
+    }
+    items.sort((a, b) => a.targetRelativePath.localeCompare(b.targetRelativePath));
+    return items;
+  }
+
+  public getLocalCalibrationSummary(): LocalSpriteCalibrationSummary {
+    this.init();
+    const localHeadKeys = Object.keys(this.headOffsets);
+    const localSlicerKeys = Object.keys(this.monsterSlicerConfigs);
+    const localFrameFlipKeys = Object.keys(this.frameFlips);
+
+    const allHeadKeys = new Set<string>([
+      ...Object.keys(this.serverHeadOffsets),
+      ...localHeadKeys,
+    ]);
+    const effectiveHeadOffsets: Record<string, HeadAnimationOffsets> = {};
+    for (const hk of allHeadKeys) {
+      const merged = this.getEffectiveHeadOffsetsForKey(hk);
+      if (merged && Object.keys(merged).length > 0) {
+        effectiveHeadOffsets[hk] = merged;
+      }
+    }
+
+    const effectiveMonsterSlicerConfigs: Record<string, MonsterSheetSlicerConfig> = {
+      ...this.serverMonsterSlicerConfigs,
+      ...this.monsterSlicerConfigs,
+    };
+
+    const allFrameFlipKeys = new Set<string>([
+      ...Object.keys(this.serverFrameFlips),
+      ...localFrameFlipKeys,
+    ]);
+    const effectiveFrameFlips: Record<string, SpriteFrameFlips> = {};
+    for (const fk of allFrameFlipKeys) {
+      const eff = this.getEffectiveFrameFlipsForKey(fk);
+      if (Object.keys(eff).length > 0) {
+        effectiveFrameFlips[fk] = eff;
+      }
+    }
+
+    const headChanged =
+      localHeadKeys.length > 0 &&
+      JSON.stringify(effectiveHeadOffsets) !== JSON.stringify(this.serverHeadOffsets);
+    const slicerChanged =
+      localSlicerKeys.length > 0 &&
+      JSON.stringify(effectiveMonsterSlicerConfigs) !==
+        JSON.stringify(this.serverMonsterSlicerConfigs);
+    const frameFlipsChanged =
+      localFrameFlipKeys.length > 0 &&
+      JSON.stringify(effectiveFrameFlips) !== JSON.stringify(this.serverFrameFlips);
+
+    return {
+      headOffsetKeys: headChanged ? localHeadKeys.length : 0,
+      monsterSlicerKeys: slicerChanged ? localSlicerKeys.length : 0,
+      frameFlipKeys: frameFlipsChanged ? localFrameFlipKeys.length : 0,
+      hasAny: headChanged || slicerChanged || frameFlipsChanged,
+      effectiveHeadOffsets,
+      effectiveMonsterSlicerConfigs,
+      effectiveFrameFlips,
+    };
+  }
+
+  public async markSpritePublishedAndClearLocal(
+    key: string,
+    relativePath: string,
+  ): Promise<void> {
+    const cleanRel = relativePath.replace(/^\/+/, '').replace(/^sprites\//i, '');
+    const mode = this.getSheetModeForKey(key);
+    this.publicAvailable.add(key);
+    this.publicPathByKey.set(key, cleanRel);
+    this.publicBustByKey.set(key, Date.now());
+    savePublicPathCache(this.publicAvailable);
+
+    const prevLocalUrl = this.localSprites.get(key);
+    if (prevLocalUrl) {
+      setMonsterSlicerConfigForUrl(prevLocalUrl, null);
+      setFrameFlipsForSheet(prevLocalUrl, mode, undefined, null);
+      this.localSprites.delete(key);
+    }
+    await idbDeleteSprite(key);
+    this.syncMonsterSlicerOverrideForKey(key);
+    this.syncFrameFlipsOverrideForKey(key);
+    this.emit();
+  }
+
+  public markCalibrationsPublished(
+    headOffsets: Record<string, HeadAnimationOffsets>,
+    monsterSlicerConfigs: Record<string, MonsterSheetSlicerConfig>,
+    frameFlips?: Record<string, SpriteFrameFlips>,
+  ): void {
+    this.serverHeadOffsets = sanitizeHeadOffsetsMap(headOffsets);
+    const cleanSlicers: Record<string, MonsterSheetSlicerConfig> = {};
+    for (const [key, cfg] of Object.entries(monsterSlicerConfigs)) {
+      const clean = sanitizeMonsterSlicerConfig(cfg);
+      if (!isDefaultMonsterSlicerConfig(clean)) {
+        cleanSlicers[key] = clean;
+      }
+    }
+    this.serverMonsterSlicerConfigs = cleanSlicers;
+    if (frameFlips !== undefined) {
+      this.serverFrameFlips = sanitizeFrameFlipsMap(frameFlips, false);
+    }
+
+    // Clear redundant local calibration overrides now that server defaults hold them
+    this.headOffsets = {};
+    this.monsterSlicerConfigs = {};
+    this.frameFlips = {};
+    saveHeadOffsets(this.headOffsets);
+    saveMonsterSlicerConfigs(this.monsterSlicerConfigs);
+    saveFrameFlips(this.frameFlips);
+
+    this.syncAllMonsterSlicerOverrides();
+    this.syncAllFrameFlipsOverrides();
+    this.emit();
+  }
+
   public exportLocalPackJson(): string {
     const payload = {
       schema: 'bastion_sprite_pack_v1',
@@ -1365,6 +1879,7 @@ class SpriteManager {
       count: this.localSprites.size,
       sprites: Object.fromEntries(this.localSprites.entries()),
       monsterSlicerConfigs: this.monsterSlicerConfigs,
+      frameFlips: this.frameFlips,
     };
     return JSON.stringify(payload, null, 2);
   }
@@ -1373,6 +1888,7 @@ class SpriteManager {
     const parsed = JSON.parse(jsonText) as {
       sprites?: Record<string, string>;
       monsterSlicerConfigs?: Record<string, Partial<MonsterSheetSlicerConfig>>;
+      frameFlips?: Record<string, unknown>;
     };
     if (!parsed || typeof parsed.sprites !== 'object' || !parsed.sprites) {
       throw new Error('Arquivo JSON inválido (campo "sprites" não encontrado).');
@@ -1403,8 +1919,21 @@ class SpriteManager {
         saveMonsterSlicerConfigs(this.monsterSlicerConfigs);
       }
     }
+    let flipsChanged = false;
+    if (parsed.frameFlips && typeof parsed.frameFlips === 'object') {
+      const cleanFlips = sanitizeFrameFlipsMap(parsed.frameFlips, true);
+      if (Object.keys(cleanFlips).length > 0) {
+        this.frameFlips = {
+          ...this.frameFlips,
+          ...cleanFlips,
+        };
+        saveFrameFlips(this.frameFlips);
+        flipsChanged = true;
+      }
+    }
     this.syncAllMonsterSlicerOverrides();
-    if (imported > 0 || slicerChanged) this.emit();
+    this.syncAllFrameFlipsOverrides();
+    if (imported > 0 || slicerChanged || flipsChanged) this.emit();
     return imported;
   }
 
@@ -1512,6 +2041,24 @@ export function useSpriteStore() {
       ) => spriteManager.setMonsterSlicerConfig(key, config),
       resetMonsterSlicerConfig: (key: string) =>
         spriteManager.resetMonsterSlicerConfig(key),
+      getFrameFlips: (key: string) => spriteManager.getFrameFlips(key),
+      isFrameFlipped: (
+        key: string,
+        anim: SpriteAnimState,
+        dir8: CameraDir8,
+        frameIndex: number,
+      ) => spriteManager.isFrameFlipped(key, anim, dir8, frameIndex),
+      toggleFrameFlip: (
+        key: string,
+        anim: SpriteAnimState,
+        dir8: CameraDir8,
+        frameIndex: number,
+      ) => spriteManager.toggleFrameFlip(key, anim, dir8, frameIndex),
+      clearFrameFlips: (
+        key: string,
+        anim?: SpriteAnimState,
+        dir8?: CameraDir8,
+      ) => spriteManager.clearFrameFlips(key, anim, dir8),
       hasSprite: (key: string) => spriteManager.hasSprite(key),
       arenaRenderMode: spriteManager.getArenaRenderMode(),
       setArenaRenderMode: (m: ArenaRenderMode) => spriteManager.setArenaRenderMode(m),

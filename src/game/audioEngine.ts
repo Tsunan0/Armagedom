@@ -131,12 +131,19 @@ class TacticalAudioEngine {
     return buffer;
   }
 
+  private buildAudioCacheId(key: SoundCatalogKey, audioUrl: string): string {
+    if (audioUrl.startsWith('data:')) {
+      return `${key}:${audioUrl.length}:${audioUrl.slice(-16)}`;
+    }
+    return `${key}:${audioUrl}`;
+  }
+
   private async decodeCustomSfx(
     ctx: AudioContext,
     key: SoundCatalogKey,
-    dataUrl: string,
+    audioUrl: string,
   ): Promise<AudioBuffer | null> {
-    const cacheId = `${key}:${dataUrl.length}:${dataUrl.slice(-16)}`;
+    const cacheId = this.buildAudioCacheId(key, audioUrl);
     const cached = this.bufferCache.get(cacheId);
     if (cached) return cached;
 
@@ -145,7 +152,14 @@ class TacticalAudioEngine {
 
     const promise = (async () => {
       try {
-        const arrBuf = dataUrlToArrayBuffer(dataUrl);
+        let arrBuf: ArrayBuffer;
+        if (audioUrl.startsWith('data:')) {
+          arrBuf = dataUrlToArrayBuffer(audioUrl);
+        } else {
+          const res = await fetch(audioUrl);
+          if (!res.ok) return null;
+          arrBuf = await res.arrayBuffer();
+        }
         const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
         this.bufferCache.set(cacheId, decoded);
         return decoded;
@@ -163,13 +177,13 @@ class TacticalAudioEngine {
   private playCustomSfxAudio(
     ctx: AudioContext,
     resolvedKey: SoundCatalogKey,
-    dataUrl: string,
+    audioUrl: string,
     gainLevel: number,
   ): void {
     const clampedGain = Math.max(0, Math.min(2.0, gainLevel));
     if (clampedGain <= 0.001) return;
 
-    const cacheId = `${resolvedKey}:${dataUrl.length}:${dataUrl.slice(-16)}`;
+    const cacheId = this.buildAudioCacheId(resolvedKey, audioUrl);
     const cached = this.bufferCache.get(cacheId);
     if (cached) {
       const src = ctx.createBufferSource();
@@ -181,7 +195,7 @@ class TacticalAudioEngine {
       return;
     }
 
-    void this.decodeCustomSfx(ctx, resolvedKey, dataUrl).then((decoded) => {
+    void this.decodeCustomSfx(ctx, resolvedKey, audioUrl).then((decoded) => {
       if (decoded) {
         const src = ctx.createBufferSource();
         src.buffer = decoded;
@@ -191,7 +205,7 @@ class TacticalAudioEngine {
         src.start(ctx.currentTime);
       } else {
         // Fallback to HTMLAudioElement if Web Audio decodeAudioData fails on a codec
-        const el = new Audio(dataUrl);
+        const el = new Audio(audioUrl);
         el.volume = Math.max(0, Math.min(1, clampedGain));
         void el.play().catch(() => {});
       }

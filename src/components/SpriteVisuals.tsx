@@ -42,6 +42,7 @@ import {
   cameraDir8ToResolved,
   getCachedAnalyzedSheet,
   getCachedLoadedImage,
+  getSpriteSheetEnvelope,
   selectSpriteSheetFrame,
   SpriteAnimState,
   SpriteSheetMode,
@@ -152,6 +153,9 @@ export const CroppedSpriteCanvas: React.FC<{
   dir8?: CameraDir8;
   animated?: boolean;
   animSpeed?: number;
+  pinnedFrameIndex?: number | null;
+  pinTarget?: 'body' | 'head';
+  onFrameChange?: (frameIndex: number, frameCount: number) => void;
   pixelated?: boolean;
   canvasSize?: number;
   className?: string;
@@ -169,17 +173,30 @@ export const CroppedSpriteCanvas: React.FC<{
   dir8 = 'S',
   animated = false,
   animSpeed = 1,
+  pinnedFrameIndex = null,
+  pinTarget = 'body',
+  onFrameChange,
   pixelated = true,
   canvasSize = 160,
   className = 'w-full h-full',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const startTimeRef = useRef<number>(performance.now());
+  const lastReportedRef = useRef<{ idx: number; count: number }>({ idx: -1, count: -1 });
+  const onFrameChangeRef = useRef(onFrameChange);
+  onFrameChangeRef.current = onFrameChange;
+
+  const storeVersion = useSpriteStoreVersion();
   const analyzedBodySheet = useAnalyzedSpriteSheet(bodyUrl, bodyMode, bodyRowIndex);
   const bodySheet = overrideSheet ?? analyzedBodySheet;
   const headSheet = useAnalyzedSpriteSheet(headUrl, 'head', headRowIndex);
   const effectiveHeadOffset =
     headOffset ??
     resolveHeadOffsetForAnim(headOffsetsByAnim, animState, dir8, fallbackHeadOffset);
+
+  useEffect(() => {
+    startTimeRef.current = performance.now();
+  }, [bodyUrl, animState, dir8]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -196,14 +213,22 @@ export const CroppedSpriteCanvas: React.FC<{
 
     const dir = cameraDir8ToResolved(dir8);
 
+    const isPinned = pinnedFrameIndex !== null && pinnedFrameIndex !== undefined;
+    const bodyForcedIndex = isPinned ? pinnedFrameIndex : undefined;
+    const headForcedIndex = isPinned ? pinnedFrameIndex : undefined;
+
     const drawAt = (tSec: number) => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.imageSmoothingEnabled = !pixelated;
 
-      const bodyPick = selectSpriteSheetFrame(bodySheet, animState, dir, tSec);
+      const bodyPick = selectSpriteSheetFrame(bodySheet, animState, dir, tSec, undefined, {
+        forcedFrameIndex: bodyForcedIndex,
+      });
       const bf = bodyPick.frame;
 
-      // Keep vertical proportion consistent with standing height so dead/crouch poses don't zoom up
+      // Single uniform scale across the entire sprite sheet so wide leap/attack/cast frames
+      // never shrink relative to standing frames (consistent for all monsters and heroes).
+      const sheetEnvelope = getSpriteSheetEnvelope(bodySheet);
       const padBottom = Math.round(canvas.height * 0.08);
       const padTop =
         bodyMode === 'head'
@@ -212,9 +237,10 @@ export const CroppedSpriteCanvas: React.FC<{
             ? Math.round(canvas.height * 0.28)
             : Math.round(canvas.height * 0.08);
       const availH = Math.max(16, canvas.height - padBottom - padTop);
-      const scaleByStanding = availH / Math.max(1, bodySheet.baseHeightPx);
-      const maxWidthScale = (canvas.width * 0.84) / Math.max(1, bf.w);
-      const scale = Math.min(scaleByStanding, maxWidthScale);
+      const availW = Math.max(16, canvas.width * 0.88);
+      const scaleBySheetH = availH / Math.max(1, sheetEnvelope.maxHeightPx);
+      const scaleBySheetW = availW / Math.max(1, sheetEnvelope.maxWidthPx);
+      const scale = Math.min(scaleBySheetH, scaleBySheetW);
 
       const drawW = bf.w * scale;
       const drawH = bf.h * scale;
@@ -225,7 +251,10 @@ export const CroppedSpriteCanvas: React.FC<{
         bodyMode === 'head'
           ? 0
           : (0.5 - bf.footXNorm) * drawW * (bodyPick.flipX ? -1 : 1) * lateralDamp;
-      const drawX = (canvas.width - drawW) / 2 + footOffsetX;
+      const centeredX = (canvas.width - drawW) / 2;
+      const minDrawX = Math.min(2, centeredX);
+      const maxDrawX = Math.max(canvas.width - drawW - 2, centeredX);
+      const drawX = Math.max(minDrawX, Math.min(maxDrawX, centeredX + footOffsetX));
       const drawY =
         bodyMode === 'head'
           ? (canvas.height - drawH) / 2
@@ -241,10 +270,19 @@ export const CroppedSpriteCanvas: React.FC<{
       }
       ctx.restore();
 
+      let reportedIdx = bodyPick.frameIndex;
+      let reportedCount = bodyPick.frameCount;
+
       // Composite Head/Hair layer anchored onto the body's collar/neck
       const headHasFallen = headSheet ? headSheet.deadFront[0] !== headSheet.previewFrame : false;
       if (headSheet && headDrawable && bodyMode === 'body' && (!bf.isFallenPose || headHasFallen)) {
-        const headPick = selectSpriteSheetFrame(headSheet, animState, dir, tSec);
+        const headPick = selectSpriteSheetFrame(headSheet, animState, dir, tSec, undefined, {
+          forcedFrameIndex: headForcedIndex,
+        });
+        if (pinTarget === 'head') {
+          reportedIdx = headPick.frameIndex;
+          reportedCount = headPick.frameCount;
+        }
         const hf = headPick.frame;
         const bodyAnchors = bodySheet.anchors;
         const headAnchors = headSheet.anchors;
@@ -324,19 +362,33 @@ export const CroppedSpriteCanvas: React.FC<{
           ctx.drawImage(headDrawable, hf.x, hf.y, hf.w, hf.h, hx, hy, hDrawW, hDrawH);
         }
         ctx.restore();
+      } else if (pinTarget === 'head' && headSheet) {
+        const headPick = selectSpriteSheetFrame(headSheet, animState, dir, tSec, undefined, {
+          forcedFrameIndex: headForcedIndex,
+        });
+        reportedIdx = headPick.frameIndex;
+        reportedCount = headPick.frameCount;
+      }
+
+      if (
+        onFrameChangeRef.current &&
+        (lastReportedRef.current.idx !== reportedIdx ||
+          lastReportedRef.current.count !== reportedCount)
+      ) {
+        lastReportedRef.current = { idx: reportedIdx, count: reportedCount };
+        onFrameChangeRef.current(reportedIdx, reportedCount);
       }
     };
 
-    if (!animated) {
+    if (!animated || isPinned) {
       drawAt(0);
       return;
     }
 
     let rafId = 0;
-    const start = performance.now();
     const safeSpeed = Math.max(0.05, animSpeed);
     const loop = (now: number) => {
-      drawAt(((now - start) / 1000) * safeSpeed);
+      drawAt(((now - startTimeRef.current) / 1000) * safeSpeed);
       rafId = requestAnimationFrame(loop);
     };
     rafId = requestAnimationFrame(loop);
@@ -354,7 +406,10 @@ export const CroppedSpriteCanvas: React.FC<{
     dir8,
     animated,
     animSpeed,
+    pinnedFrameIndex,
+    pinTarget,
     pixelated,
+    storeVersion,
   ]);
 
   return (

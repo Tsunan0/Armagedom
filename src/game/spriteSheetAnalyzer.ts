@@ -20,6 +20,14 @@ export type CameraDir8 = 'S' | 'SW' | 'W' | 'NW' | 'N' | 'NE' | 'E' | 'SE';
 
 export type SpriteSheetMode = 'body' | 'monster' | 'head';
 
+/**
+ * Sparse map of 0-based frame indices horizontally inverted for a specific
+ * animation state and exact 8-way camera direction (e.g. `{ hit: { NW: [1] } }`).
+ */
+export type SpriteFrameFlips = Partial<
+  Record<SpriteAnimState, Partial<Record<CameraDir8, number[]>>>
+>;
+
 export interface SpriteFrameBox {
   x: number;
   y: number;
@@ -438,6 +446,8 @@ export interface AnalyzedSpriteSheet {
   directionOrder?: CameraDir8[];
   /** Whether right-facing directions (SE, E, NE) mirror SW, W, NW via flipX */
   mirrorRightViaFlipX?: boolean;
+  /** Row index inside a multi-row head atlas (undefined for standalone sheets) */
+  atlasRowIndex?: number;
   /** Resolved deterministic slot mapping for `head_strip_15` / 15-col head sheets */
   headStripSlots?: ResolvedHeadStrip15Slots;
   /** Optional extra single-frame poses preserved from 15-frame head strip (5=sit/hurt_S, 8=sit/hurt_N, 9=combat_S, 12=combat_N) */
@@ -517,29 +527,53 @@ export function resolveDirectionFromAngles(
   return cameraDir8ToResolved('SE');
 }
 
+export function isFrameFlippedInMap(
+  flips: SpriteFrameFlips | null | undefined,
+  state: SpriteAnimState,
+  dir8: CameraDir8,
+  frameIndex: number,
+): boolean {
+  if (!flips) return false;
+  const list = flips[state]?.[dir8];
+  if (!list || list.length === 0) return false;
+  return list.includes(frameIndex);
+}
+
 /**
- * Picks the exact frame box for a given animation state, 8-dir orientation, and time.
+ * Resolves the ordered frame sequence, default base horizontal flip, and playback FPS
+ * for a given animation state and 8-way camera direction.
  */
-export function selectSpriteSheetFrame(
+export function getSpriteSheetClip(
   sheet: AnalyzedSpriteSheet,
   state: SpriteAnimState,
   dir: ResolvedDirection8,
-  animTimeSec: number,
-  animProgress01?: number,
-): { frame: SpriteFrameBox; flipX: boolean } {
+): { frames: SpriteFrameBox[]; baseFlipX: boolean; fps: number } {
+  const fps =
+    state === 'walk'
+      ? 11
+      : state === 'attack'
+        ? 11
+        : state === 'skill'
+          ? 10
+          : state === 'hit'
+            ? 8
+            : state === 'dead'
+              ? 4
+              : 4;
+
   if (sheet.kind === 'single') {
-    const flip = sheet.flipHorizontal ? !dir.flipX : dir.flipX;
-    return { frame: sheet.previewFrame, flipX: flip };
+    const baseFlipX = sheet.flipHorizontal ? !dir.flipX : dir.flipX;
+    return { frames: [sheet.previewFrame], baseFlipX, fps };
   }
 
   let clip: SpriteFrameBox[] | undefined;
-  let flipX = sheet.mirrorRightViaFlipX === false ? false : dir.flipX;
+  let baseFlipX = sheet.mirrorRightViaFlipX === false ? false : dir.flipX;
 
   // 1. Native 8-direction clips (e.g. regular 5x8 directional sheets or 8-col head atlases)
   const nativeDir8Clip = sheet.dir8Clips?.[state]?.[dir.dir8];
   if (nativeDir8Clip && nativeDir8Clip.length > 0) {
     clip = nativeDir8Clip;
-    flipX = false;
+    baseFlipX = false;
   } else if (state === 'walk') {
     clip = sheet.walk[dir.dir5];
   } else if (state === 'attack') {
@@ -549,7 +583,7 @@ export function selectSpriteSheetFrame(
       clip = dir.isBack ? sheet.attackBack : sheet.attackFront;
       // Front/back diagonal attack clips face screen-left natively; mirror when facing right
       if (dir.dir8 === 'S' || dir.dir8 === 'N') {
-        flipX = false;
+        baseFlipX = false;
       }
     }
   } else if (state === 'skill') {
@@ -558,7 +592,7 @@ export function selectSpriteSheetFrame(
     } else {
       clip = dir.isBack ? sheet.skillBack : sheet.skillFront;
       if (dir.dir8 === 'S' || dir.dir8 === 'N') {
-        flipX = false;
+        baseFlipX = false;
       }
     }
   } else if (state === 'hit') {
@@ -578,44 +612,140 @@ export function selectSpriteSheetFrame(
   }
 
   if (sheet.flipHorizontal) {
-    flipX = !flipX;
+    baseFlipX = !baseFlipX;
   }
 
   if (!clip || clip.length === 0) {
-    return { frame: sheet.previewFrame, flipX };
+    return { frames: [sheet.previewFrame], baseFlipX, fps };
   }
 
-  if (clip.length === 1) {
-    return { frame: clip[0], flipX };
-  }
+  return { frames: clip, baseFlipX, fps };
+}
 
-  // Non-looping one-shot clips (attack, skill, hit, dead) use progress01 when provided
-  if (
+/**
+ * Picks the exact frame box for a given animation state, 8-dir orientation, and time,
+ * applying any exact-direction per-frame horizontal flip overrides.
+ */
+export function selectSpriteSheetFrame(
+  sheet: AnalyzedSpriteSheet,
+  state: SpriteAnimState,
+  dir: ResolvedDirection8,
+  animTimeSec: number,
+  animProgress01?: number,
+  options?: {
+    forcedFrameIndex?: number;
+    frameFlips?: SpriteFrameFlips | null;
+  },
+): {
+  frame: SpriteFrameBox;
+  flipX: boolean;
+  frameIndex: number;
+  frameCount: number;
+  isCustomFlipped: boolean;
+} {
+  const { frames, baseFlipX, fps } = getSpriteSheetClip(sheet, state, dir);
+  const frameCount = frames.length;
+
+  let idx = 0;
+  if (options?.forcedFrameIndex !== undefined && frameCount > 0) {
+    const raw = Math.floor(options.forcedFrameIndex);
+    idx = ((raw % frameCount) + frameCount) % frameCount;
+  } else if (frameCount <= 1) {
+    idx = 0;
+  } else if (
     animProgress01 !== undefined &&
     (state === 'attack' || state === 'skill' || state === 'hit' || state === 'dead')
   ) {
+    // Non-looping one-shot clips (attack, skill, hit, dead) use progress01 when provided
     const clamped = Math.max(0, Math.min(0.999, animProgress01));
-    const idx = Math.floor(clamped * clip.length);
-    return { frame: clip[idx], flipX };
+    idx = Math.floor(clamped * frameCount);
+  } else {
+    idx =
+      state === 'dead'
+        ? frameCount - 1
+        : Math.floor(Math.max(0, animTimeSec) * fps) % frameCount;
   }
 
-  const fps =
-    state === 'walk'
-      ? 11
-      : state === 'attack'
-        ? 11
-        : state === 'skill'
-          ? 10
-          : state === 'hit'
-            ? 8
-            : state === 'dead'
-              ? 4
-              : 4;
-  const idx =
-    state === 'dead'
-      ? clip.length - 1
-      : Math.floor(Math.max(0, animTimeSec) * fps) % clip.length;
-  return { frame: clip[idx], flipX };
+  const effectiveFlips =
+    options?.frameFlips !== undefined
+      ? options.frameFlips
+      : getFrameFlipsForSheet(sheet.url, sheet.mode, sheet.atlasRowIndex);
+  const isCustomFlipped = isFrameFlippedInMap(effectiveFlips, state, dir.dir8, idx);
+  const flipX = isCustomFlipped ? !baseFlipX : baseFlipX;
+
+  return {
+    frame: frames[idx] ?? sheet.previewFrame,
+    flipX,
+    frameIndex: idx,
+    frameCount,
+    isCustomFlipped,
+  };
+}
+
+export interface SpriteSheetEnvelope {
+  maxWidthPx: number;
+  maxHeightPx: number;
+}
+
+const sheetEnvelopeCache = new WeakMap<AnalyzedSpriteSheet, SpriteSheetEnvelope>();
+
+/**
+ * Computes the global maximum frame bounding envelope across ALL animation clips
+ * of an analyzed sprite sheet (cached per sheet object).
+ * Used by 2D preview canvases so every frame of a sprite renders at the exact same
+ * pixel scale without shrinking wide leap/lunge frames relative to idle frames.
+ */
+export function getSpriteSheetEnvelope(
+  sheet: AnalyzedSpriteSheet,
+): SpriteSheetEnvelope {
+  const cached = sheetEnvelopeCache.get(sheet);
+  if (cached) return cached;
+
+  let maxW = Math.max(1, sheet.previewFrame?.w ?? 1);
+  let maxH = Math.max(1, sheet.baseHeightPx || 1, sheet.previewFrame?.h ?? 1);
+
+  const scanList = (frames?: SpriteFrameBox[]) => {
+    if (!frames) return;
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (!f) continue;
+      if (f.w > maxW) maxW = f.w;
+      if (f.h > maxH) maxH = f.h;
+    }
+  };
+
+  for (let d = 0; d < 5; d++) {
+    scanList(sheet.idle[d]);
+    scanList(sheet.walk[d]);
+    if (sheet.attackByDir5) scanList(sheet.attackByDir5[d]);
+    if (sheet.skillByDir5) scanList(sheet.skillByDir5[d]);
+    if (sheet.hitByDir5) scanList(sheet.hitByDir5[d]);
+    if (sheet.deadByDir5) scanList(sheet.deadByDir5[d]);
+  }
+  scanList(sheet.attackFront);
+  scanList(sheet.attackBack);
+  scanList(sheet.skillFront);
+  scanList(sheet.skillBack);
+  scanList(sheet.hitFront);
+  scanList(sheet.hitBack);
+  scanList(sheet.deadFront);
+  scanList(sheet.deadBack);
+
+  if (sheet.dir8Clips) {
+    for (const dirMap of Object.values(sheet.dir8Clips)) {
+      if (!dirMap) continue;
+      for (const frames of Object.values(dirMap)) {
+        scanList(frames);
+      }
+    }
+  }
+
+  const envelope: SpriteSheetEnvelope = {
+    maxWidthPx: maxW,
+    maxHeightPx: maxH,
+  };
+  sheetEnvelopeCache.set(sheet, envelope);
+  return envelope;
 }
 
 function makeFrameBox(
@@ -962,12 +1092,414 @@ function isMonochromeTextBox(
 }
 
 /**
+ * Automatically detects and erases embedded black/dark-gray notation text headers
+ * (e.g. "IDLE - DOWNWARD", "SKILL / CAST", "ATTACK", "HURT / DEAD") from monster
+ * sprite sheet buffers so labels above rows can never bleed into tall Skill/Cast frames.
+ *
+ * Pass 1: Finds isolated small 8-connected monochrome-dark glyph components (<= 56x52px)
+ *         and groups them into horizontal text lines (>= 3 glyphs on a shared baseline).
+ *         Any dark pixel connected to a colored monster body is skipped automatically.
+ * Pass 2: Along each confirmed text baseline [rMinY..rMaxY], also breaks translucent-aura
+ *         bridges (alpha <= 80) so black letters sitting directly above a glowing Cast/Skill
+ *         aura at 0px gap are cleanly removed while solid colored bodies stay untouched.
+ */
+function sanitizeBlackTextHeadersInBuffer(
+  data: Uint8ClampedArray,
+  imgW: number,
+  imgH: number,
+): number {
+  const total = imgW * imgH;
+  if (total <= 0) return 0;
+
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+
+  interface DarkGlyphCandidate {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    w: number;
+    h: number;
+    yMid: number;
+    count: number;
+    lowSat: number;
+    dark: number;
+    pixels: number[];
+  }
+
+  const candidates: DarkGlyphCandidate[] = [];
+
+  for (let y = 0; y < imgH; y++) {
+    const rowOff = y * imgW;
+    for (let x = 0; x < imgW; x++) {
+      const startIdx = rowOff + x;
+      if (visited[startIdx]) continue;
+      if (data[startIdx * 4 + 3] <= 12) continue;
+
+      visited[startIdx] = 1;
+      let qHead = 0;
+      let qTail = 0;
+      queue[qTail++] = startIdx;
+
+      let minX = x;
+      let maxX = x;
+      let minY = y;
+      let maxY = y;
+      let count = 0;
+      let lowSat = 0;
+      let dark = 0;
+      let tooLarge = false;
+      const compPixels: number[] = [];
+
+      while (qHead < qTail) {
+        const idx = queue[qHead++];
+        const cx = idx % imgW;
+        const cy = (idx - cx) / imgW;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+        count++;
+
+        if (!tooLarge) {
+          if (count > 2400 || maxX - minX + 1 > 60 || maxY - minY + 1 > 54) {
+            tooLarge = true;
+            compPixels.length = 0;
+          } else {
+            compPixels.push(idx);
+            const o = idx * 4;
+            const r = data[o];
+            const g = data[o + 1];
+            const b = data[o + 2];
+            const mx = Math.max(r, g, b);
+            const mn = Math.min(r, g, b);
+            if (mx - mn <= 22) {
+              lowSat++;
+              if (mx <= 128) dark++;
+            }
+          }
+        }
+
+        const x0 = cx > 0 ? cx - 1 : cx;
+        const x1 = cx < imgW - 1 ? cx + 1 : cx;
+        const y0 = cy > 0 ? cy - 1 : cy;
+        const y1 = cy < imgH - 1 ? cy + 1 : cy;
+        for (let ny = y0; ny <= y1; ny++) {
+          const nRow = ny * imgW;
+          for (let nx = x0; nx <= x1; nx++) {
+            const nIdx = nRow + nx;
+            if (!visited[nIdx] && data[nIdx * 4 + 3] > 12) {
+              visited[nIdx] = 1;
+              queue[qTail++] = nIdx;
+            }
+          }
+        }
+      }
+
+      if (tooLarge || count < 3) continue;
+      const w = maxX - minX + 1;
+      const h = maxY - minY + 1;
+      if (w > 56 || h > 52) continue;
+      if (lowSat / count < 0.88) continue;
+      if (dark / count < 0.65) continue;
+
+      candidates.push({
+        minX,
+        maxX,
+        minY,
+        maxY,
+        w,
+        h,
+        yMid: (minY + maxY) * 0.5,
+        count,
+        lowSat,
+        dark,
+        pixels: compPixels,
+      });
+    }
+  }
+
+  if (candidates.length < 3) return 0;
+
+  // Group candidate glyphs into horizontal baseline bands
+  candidates.sort((a, b) => a.yMid - b.yMid);
+  interface YLineBucket {
+    items: DarkGlyphCandidate[];
+    minY: number;
+    maxY: number;
+    yMidSum: number;
+    medH: number;
+  }
+  const yLines: YLineBucket[] = [];
+  for (const c of candidates) {
+    let placed = false;
+    for (let i = yLines.length - 1; i >= 0; i--) {
+      const line = yLines[i];
+      const avgY = line.yMidSum / line.items.length;
+      if (c.yMid - avgY > 60) break;
+      const nextMinY = Math.min(line.minY, c.minY);
+      const nextMaxY = Math.max(line.maxY, c.maxY);
+      const tol = Math.max(14, line.medH * 0.8);
+      if (Math.abs(c.yMid - avgY) <= tol && nextMaxY - nextMinY + 1 <= 58) {
+        line.items.push(c);
+        line.minY = nextMinY;
+        line.maxY = nextMaxY;
+        line.yMidSum += c.yMid;
+        const hs = line.items.map((g) => g.h).sort((u, v) => u - v);
+        line.medH = hs[Math.floor(hs.length / 2)] || c.h;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      yLines.push({
+        items: [c],
+        minY: c.minY,
+        maxY: c.maxY,
+        yMidSum: c.yMid,
+        medH: c.h,
+      });
+    }
+  }
+
+  interface ConfirmedTextRun {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    h: number;
+  }
+  const confirmedRuns: ConfirmedTextRun[] = [];
+  let erasedPixels = 0;
+
+  for (const line of yLines) {
+    const items = line.items.sort((a, b) => a.minX - b.minX);
+    const runs: DarkGlyphCandidate[][] = [];
+    for (const g of items) {
+      const last = runs[runs.length - 1];
+      if (!last) {
+        runs.push([g]);
+      } else {
+        let prevMaxX = -1;
+        for (const it of last) {
+          if (it.maxX > prevMaxX) prevMaxX = it.maxX;
+        }
+        const maxGap = Math.max(54, line.medH * 3.5);
+        if (g.minX - prevMaxX <= maxGap) {
+          last.push(g);
+        } else {
+          runs.push([g]);
+        }
+      }
+    }
+
+    for (const run of runs) {
+      const letters = run.filter((g) => g.h >= 5);
+      if (letters.length < 3) continue;
+
+      let rMinX = imgW;
+      let rMaxX = -1;
+      let rMinY = imgH;
+      let rMaxY = -1;
+      let totPx = 0;
+      let totLowSat = 0;
+      let totDark = 0;
+      for (const g of run) {
+        if (g.minX < rMinX) rMinX = g.minX;
+        if (g.maxX > rMaxX) rMaxX = g.maxX;
+        if (g.minY < rMinY) rMinY = g.minY;
+        if (g.maxY > rMaxY) rMaxY = g.maxY;
+        totPx += g.count;
+        totLowSat += g.lowSat;
+        totDark += g.dark;
+      }
+
+      const rW = rMaxX - rMinX + 1;
+      const rH = rMaxY - rMinY + 1;
+      if (rH < 6 || rH > 56) continue;
+      if (rW < Math.max(18, rH * 1.2)) continue;
+      if (totPx / Math.max(1, rW * rH) > 0.56) continue;
+      if (totLowSat / totPx < 0.9 || totDark / totPx < 0.68) continue;
+
+      const lHs = letters.map((g) => g.h).sort((a, b) => a - b);
+      const medLH = lHs[Math.floor(lHs.length / 2)] || 0;
+      if (medLH < 5 || medLH > 46) continue;
+      const consistent = letters.filter(
+        (g) => g.h >= medLH * 0.4 && g.h <= medLH * 1.6,
+      ).length;
+      if (consistent / letters.length < 0.6) continue;
+
+      const hasBigSolid = letters.some(
+        (g) => g.w > 34 && g.h > 34 && g.count / Math.max(1, g.w * g.h) > 0.55,
+      );
+      if (hasBigSolid) continue;
+
+      confirmedRuns.push({
+        minX: rMinX,
+        maxX: rMaxX,
+        minY: rMinY,
+        maxY: rMaxY,
+        h: rH,
+      });
+
+      for (const g of run) {
+        for (const pIdx of g.pixels) {
+          if (data[pIdx * 4 + 3] !== 0) {
+            data[pIdx * 4 + 3] = 0;
+            erasedPixels++;
+          }
+        }
+      }
+    }
+  }
+
+  // Pass 2: Break translucent-aura bridges on confirmed text baselines.
+  // If a black letter next to/inside a confirmed header run was bridged to a tall Skill/Cast
+  // sprite ONLY by a soft translucent aura (alpha <= 80), erase that solid dark glyph safely
+  // without touching any dark outline connected to solid colored sprite pixels.
+  if (confirmedRuns.length > 0) {
+    const isSolidDarkGlyphPx = (o: number): boolean => {
+      if (data[o + 3] <= 80) return false;
+      const r = data[o];
+      const g = data[o + 1];
+      const b = data[o + 2];
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      return mx - mn <= 22 && mx <= 120;
+    };
+    const isSolidColoredPx = (o: number): boolean => {
+      if (data[o + 3] <= 80) return false;
+      const r = data[o];
+      const g = data[o + 1];
+      const b = data[o + 2];
+      return Math.max(r, g, b) - Math.min(r, g, b) > 26;
+    };
+
+    for (const run of confirmedRuns) {
+      const sy0 = Math.max(0, run.minY - 2);
+      const sy1 = Math.min(imgH - 1, run.maxY + 2);
+      const sx0 = Math.max(0, run.minX - Math.max(64, run.h * 4));
+      const sx1 = Math.min(imgW - 1, run.maxX + Math.max(64, run.h * 4));
+      const bandW = sx1 - sx0 + 1;
+      const bandH = sy1 - sy0 + 1;
+      const subVis = new Uint8Array(bandW * bandH);
+      const subQ = new Int32Array(bandW * bandH);
+
+      for (let y = sy0; y <= sy1; y++) {
+        for (let x = sx0; x <= sx1; x++) {
+          const sIdx = (y - sy0) * bandW + (x - sx0);
+          if (subVis[sIdx]) continue;
+          if (!isSolidDarkGlyphPx((y * imgW + x) * 4)) continue;
+
+          subVis[sIdx] = 1;
+          let qH = 0;
+          let qT = 0;
+          subQ[qT++] = sIdx;
+          let cMinX = x;
+          let cMaxX = x;
+          let cMinY = y;
+          let cMaxY = y;
+          let touchesColored = false;
+          let overflowsBand = false;
+          const glyphCoords: number[] = [];
+
+          while (qH < qT) {
+            const cur = subQ[qH++];
+            const lx = cur % bandW;
+            const ly = (cur - lx) / bandW;
+            const gx = sx0 + lx;
+            const gy = sy0 + ly;
+            if (gx < cMinX) cMinX = gx;
+            if (gx > cMaxX) cMaxX = gx;
+            if (gy < cMinY) cMinY = gy;
+            if (gy > cMaxY) cMaxY = gy;
+            glyphCoords.push(gy * imgW + gx);
+
+            if (gy === sy0 || gy === sy1) {
+              // Check if dark stroke continues past the text baseline into a sprite body below
+              const nextY = gy === sy1 ? gy + 1 : gy - 1;
+              if (nextY >= 0 && nextY < imgH && isSolidDarkGlyphPx((nextY * imgW + gx) * 4)) {
+                overflowsBand = true;
+              }
+            }
+
+            for (let dy = -1; dy <= 1; dy++) {
+              const ny = gy + dy;
+              if (ny < 0 || ny >= imgH) continue;
+              for (let dx = -1; dx <= 1; dx++) {
+                const nx = gx + dx;
+                if (nx < 0 || nx >= imgW) continue;
+                const no = (ny * imgW + nx) * 4;
+                if (isSolidColoredPx(no)) {
+                  touchesColored = true;
+                }
+                if (ny >= sy0 && ny <= sy1 && nx >= sx0 && nx <= sx1) {
+                  const nSub = (ny - sy0) * bandW + (nx - sx0);
+                  if (!subVis[nSub] && isSolidDarkGlyphPx(no)) {
+                    subVis[nSub] = 1;
+                    subQ[qT++] = nSub;
+                  }
+                }
+              }
+            }
+          }
+
+          const cw = cMaxX - cMinX + 1;
+          const ch = cMaxY - cMinY + 1;
+          if (
+            !touchesColored &&
+            !overflowsBand &&
+            glyphCoords.length >= 4 &&
+            cw <= 52 &&
+            ch <= run.h + 4
+          ) {
+            for (const gIdx of glyphCoords) {
+              const gx = gIdx % imgW;
+              const gy = (gIdx - gx) / imgW;
+              if (data[gIdx * 4 + 3] !== 0) {
+                data[gIdx * 4 + 3] = 0;
+                erasedPixels++;
+              }
+              // Clean 1px monochrome dark anti-aliased fringe around the erased glyph
+              for (let dy = -1; dy <= 1; dy++) {
+                const ny = gy + dy;
+                if (ny < sy0 || ny > sy1) continue;
+                for (let dx = -1; dx <= 1; dx++) {
+                  const nx = gx + dx;
+                  if (nx < sx0 || nx > sx1) continue;
+                  const fo = (ny * imgW + nx) * 4;
+                  if (data[fo + 3] > 0) {
+                    const fr = data[fo];
+                    const fg = data[fo + 1];
+                    const fb = data[fo + 2];
+                    const fmx = Math.max(fr, fg, fb);
+                    const fmn = Math.min(fr, fg, fb);
+                    if (fmx - fmn <= 22 && fmx <= 145) {
+                      data[fo + 3] = 0;
+                      erasedPixels++;
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return erasedPixels;
+}
+
+/**
  * Checks whether a monster sheet has an opaque solid background and optionally keys it out
- * into a transparent canvas + pixel buffer.
+ * into a transparent canvas + pixel buffer, and automatically sanitizes embedded black text headers.
  */
 function prepareMonsterPixelBuffer(
   img: HTMLImageElement,
   config?: MonsterSheetSlicerConfig,
+  stripTextHeaders = true,
 ): {
   imgW: number;
   imgH: number;
@@ -1030,6 +1562,7 @@ function prepareMonsterPixelBuffer(
     }
   }
 
+  let modified = false;
   if (shouldKeyBg) {
     for (let i = 0; i < imgW * imgH; i++) {
       const o = i * 4;
@@ -1042,6 +1575,17 @@ function prepareMonsterPixelBuffer(
         data[o + 3] = 0;
       }
     }
+    modified = true;
+  }
+
+  if (stripTextHeaders) {
+    const erasedTextPx = sanitizeBlackTextHeadersInBuffer(data, imgW, imgH);
+    if (erasedTextPx > 0) {
+      modified = true;
+    }
+  }
+
+  if (modified) {
     ctx.putImageData(imgData, 0, 0);
     return { imgW, imgH, data, processedCanvas: canvas };
   }
@@ -1188,6 +1732,174 @@ function isMonochromeTextHeaderBand(
   }
   if (opaque === 0) return true;
   return lowSat / opaque >= 0.85;
+}
+
+/**
+ * Layer 1 (Strict 1px Pre-Merge Row Separation):
+ * Detects atomic horizontal bands separated by even a single transparent scanline,
+ * discards thin monochrome text header bands FIRST, and only then merges adjacent
+ * sprite sub-bands within `minRowGap`. Prevents a black header 1–6px above a tall
+ * Skill/Cast sprite from ever fusing with the animation row.
+ */
+function detectMonsterRowBands(
+  rgba: Uint8ClampedArray,
+  imgW: number,
+  cropX0: number,
+  cropX1: number,
+  cropY0: number,
+  cropY1: number,
+  minRowGap: number,
+  minRowHeight: number,
+  stripHeaders: boolean,
+): Array<[number, number]> {
+  const cropH = Math.max(1, cropY1 - cropY0 + 1);
+  const rowHas = new Uint8Array(cropH);
+  for (let y = cropY0; y <= cropY1; y++) {
+    const rowOff = y * imgW;
+    for (let x = cropX0; x <= cropX1; x++) {
+      if (rgba[(rowOff + x) * 4 + 3] > 12) {
+        rowHas[y - cropY0] = 1;
+        break;
+      }
+    }
+  }
+
+  // Step 1: Collect strict 0px-gap atomic vertical sub-bands
+  const atomicBands: Array<[number, number]> = [];
+  let inBand = false;
+  let bStart = cropY0;
+  for (let yi = 0; yi <= cropH; yi++) {
+    const has = yi < cropH ? rowHas[yi] === 1 : false;
+    const y = cropY0 + yi;
+    if (has) {
+      if (!inBand) {
+        inBand = true;
+        bStart = y;
+      }
+    } else if (inBand) {
+      atomicBands.push([bStart, y - 1]);
+      inBand = false;
+    }
+  }
+  if (atomicBands.length === 0) return [];
+
+  // Step 2: Strip monochrome text header sub-bands BEFORE merging adjacent sprite sub-bands
+  const tallHeights = atomicBands
+    .map(([y0, y1]) => y1 - y0 + 1)
+    .filter((h) => h >= 48)
+    .sort((a, b) => a - b);
+  const medTallH =
+    tallHeights.length >= 4
+      ? tallHeights[Math.floor(tallHeights.length / 2)]
+      : 0;
+
+  const nonTextBands: Array<[number, number]> = [];
+  for (const [y0, y1] of atomicBands) {
+    const bh = y1 - y0 + 1;
+    if (
+      stripHeaders &&
+      bh >= 5 &&
+      bh <= 54 &&
+      (medTallH === 0 ? bh <= 42 : bh < medTallH * 0.42 || bh <= 42) &&
+      isMonochromeTextHeaderBand(rgba, imgW, cropX0, cropX1, y0, y1)
+    ) {
+      continue;
+    }
+    nonTextBands.push([y0, y1]);
+  }
+  if (nonTextBands.length === 0) return [];
+
+  // Step 3: Merge remaining sprite sub-bands separated by <= minRowGap
+  const merged: Array<[number, number]> = [];
+  for (const [y0, y1] of nonTextBands) {
+    const prev = merged[merged.length - 1];
+    if (prev && y0 - prev[1] - 1 <= minRowGap) {
+      prev[1] = y1;
+    } else {
+      merged.push([y0, y1]);
+    }
+  }
+
+  return merged.filter(([y0, y1]) => y1 - y0 + 1 >= minRowHeight);
+}
+
+/**
+ * Layer 3 (Per-Column Detached Monochrome Text-Cap Trimmer):
+ * If a tall sprite in another column of the same row bridged the global vertical gap
+ * to a header label, inspect `[c0..c1, y0..y1]` individually and trim any detached
+ * monochrome dark text cap sitting at the top of the column above the monster body.
+ */
+function trimDetachedTextCapFromColumn(
+  rgba: Uint8ClampedArray,
+  imgW: number,
+  c0: number,
+  c1: number,
+  y0: number,
+  y1: number,
+): number {
+  const segs: Array<[number, number]> = [];
+  let inSeg = false;
+  let sStart = y0;
+  for (let y = y0; y <= y1 + 1; y++) {
+    let has = false;
+    if (y <= y1) {
+      const rowOff = y * imgW;
+      for (let x = c0; x <= c1; x++) {
+        if (rgba[(rowOff + x) * 4 + 3] > 12) {
+          has = true;
+          break;
+        }
+      }
+    }
+    if (has) {
+      if (!inSeg) {
+        inSeg = true;
+        sStart = y;
+      }
+    } else if (inSeg) {
+      segs.push([sStart, y - 1]);
+      inSeg = false;
+    }
+  }
+
+  if (segs.length < 2) return y0;
+
+  let topIdx = 0;
+  while (topIdx < segs.length - 1) {
+    const [sy0, sy1] = segs[topIdx];
+    const segH = sy1 - sy0 + 1;
+    const remBodyH = segs[segs.length - 1][1] - segs[topIdx + 1][0] + 1;
+    if (segH > 48 || remBodyH < Math.max(24, segH * 1.15)) break;
+
+    let opaque = 0;
+    let lowSat = 0;
+    let dark = 0;
+    for (let y = sy0; y <= sy1; y++) {
+      const rowOff = y * imgW;
+      for (let x = c0; x <= c1; x++) {
+        const o = (rowOff + x) * 4;
+        if (rgba[o + 3] > 12) {
+          opaque++;
+          const r = rgba[o];
+          const g = rgba[o + 1];
+          const b = rgba[o + 2];
+          const mx = Math.max(r, g, b);
+          const mn = Math.min(r, g, b);
+          if (mx - mn <= 22) {
+            lowSat++;
+            if (mx <= 128) dark++;
+          }
+        }
+      }
+    }
+    if (opaque > 0 && lowSat / opaque >= 0.88 && dark / opaque >= 0.7) {
+      topIdx++;
+    } else {
+      break;
+    }
+  }
+
+  return segs[topIdx][0];
 }
 
 function sliceRowRangeSafe(
@@ -1422,115 +2134,61 @@ function extractLabeledMonsterRows(
   rows: DetectedSheetRowInfo[];
   processedCanvas?: HTMLCanvasElement;
 } {
-  const { imgW, imgH, data, processedCanvas } = prepareMonsterPixelBuffer(img, options?.config);
+  const stripHeaders = options?.stripTextHeaders !== false;
+  const { imgW, imgH, data, processedCanvas } = prepareMonsterPixelBuffer(
+    img,
+    options?.config,
+    stripHeaders,
+  );
   if (!data) return { imgW, imgH, rows: [], processedCanvas };
 
-  const rowHas = new Uint8Array(imgH);
-  for (let y = 0; y < imgH; y++) {
-    const rowOff = y * imgW;
-    for (let x = 0; x < imgW; x++) {
-      if (data[(rowOff + x) * 4 + 3] > 12) {
-        rowHas[y] = 1;
-        break;
-      }
-    }
-  }
-
-  const rawBands: Array<[number, number]> = [];
-  let inRow = false;
-  let rStart = 0;
-  // Tight gap threshold (3..6px) keeps embedded text headers cleanly separated from sprite rows
+  // Tight gap threshold (3..6px) with Layer 1 pre-merge header removal keeps embedded text headers cleanly separated
   const minRowGap = Math.max(3, Math.min(6, Math.floor(imgH * 0.0025)));
   const minRowHeight = Math.max(8, Math.floor(imgH * 0.008));
-  let gapCount = 0;
-  for (let y = 0; y <= imgH; y++) {
-    const has = y < imgH ? rowHas[y] === 1 : false;
-    if (has) {
-      if (!inRow) {
-        inRow = true;
-        rStart = y;
-      }
-      gapCount = 0;
-    } else if (inRow) {
-      gapCount++;
-      if (gapCount > minRowGap || y === imgH) {
-        const rEnd = y - gapCount;
-        if (rEnd - rStart + 1 >= minRowHeight) {
-          rawBands.push([rStart, rEnd]);
-        }
-        inRow = false;
-        gapCount = 0;
-      }
-    }
-  }
+  const rawBands = detectMonsterRowBands(
+    data,
+    imgW,
+    0,
+    imgW - 1,
+    0,
+    imgH - 1,
+    minRowGap,
+    minRowHeight,
+    stripHeaders,
+  );
 
-  const stripHeaders = options?.stripTextHeaders !== false;
-  const tallHeights = rawBands
-    .map(([y0, y1]) => y1 - y0 + 1)
-    .filter((h) => h >= 48)
-    .sort((a, b) => a - b);
-  const medTallH =
-    tallHeights.length >= 4
-      ? tallHeights[Math.floor(tallHeights.length / 2)]
-      : 0;
+  const bandData: Array<{
+    y0: number;
+    y1: number;
+    colSpans: Array<[number, number]>;
+  }> = rawBands.map(([y0, y1]) => ({
+    y0,
+    y1,
+    colSpans: scanMonsterBandColumnSpans(data, imgW, 0, imgW - 1, y0, y1, 8),
+  }));
+  const sheetRefW = computeCrossRowRefFrameWidth(bandData);
 
   const spriteRows: DetectedSheetRowInfo[] = [];
-  for (const [y0, y1] of rawBands) {
-    const bandH = y1 - y0 + 1;
-    if (stripHeaders) {
-      if (medTallH > 0 && bandH < medTallH * 0.36 && isMonochromeTextHeaderBand(data, imgW, 0, imgW - 1, y0, y1)) {
-        continue;
-      }
-      if (bandH <= 42 && isMonochromeTextHeaderBand(data, imgW, 0, imgW - 1, y0, y1)) {
-        continue;
-      }
-    }
+  for (const { y0, y1, colSpans } of bandData) {
+    const refinedSpans = splitGlowBridgedColumnSpans(
+      data,
+      imgW,
+      y0,
+      y1,
+      colSpans,
+      sheetRefW,
+    );
 
-    const colHas = new Uint8Array(imgW);
-    for (let x = 0; x < imgW; x++) {
-      for (let y = y0; y <= y1; y++) {
-        if (data[(y * imgW + x) * 4 + 3] > 12) {
-          colHas[x] = 1;
-          break;
-        }
-      }
-    }
-
-    const colSpans: Array<[number, number]> = [];
-    let inCol = false;
-    let cStart = 0;
-    const minColGap = Math.max(2, Math.floor(bandH * 0.03));
-    let cGap = 0;
-    for (let x = 0; x <= imgW; x++) {
-      const has = x < imgW ? colHas[x] === 1 : false;
-      if (has) {
-        if (!inCol) {
-          inCol = true;
-          cStart = x;
-        }
-        cGap = 0;
-      } else if (inCol) {
-        cGap++;
-        if (cGap > minColGap || x === imgW) {
-          const cEnd = x - cGap;
-          if (cEnd - cStart + 1 >= 8) {
-            colSpans.push([cStart, cEnd]);
-          }
-          inCol = false;
-          cGap = 0;
-        }
-      }
-    }
-
-    const refinedSpans = splitGlowBridgedColumnSpans(data, imgW, y0, y1, colSpans);
-
-    let boxes = refinedSpans.map(([c0, c1]) =>
-      makeFrameBox(data, imgW, imgH, c0, y0, c1, y1, 'monster', {
+    let boxes = refinedSpans.map(([c0, c1]) => {
+      const cleanY0 = stripHeaders
+        ? trimDetachedTextCapFromColumn(data, imgW, c0, c1, y0, y1)
+        : y0;
+      return makeFrameBox(data, imgW, imgH, c0, cleanY0, c1, y1, 'monster', {
         trimCells: true,
         anchors: options?.anchors,
         fallenAspectThreshold: options?.fallenAspectThreshold,
-      }),
-    );
+      });
+    });
 
     boxes = boxes.filter((b) => {
       if (b.w < 10 && b.h < 10) return false;
@@ -1551,10 +2209,97 @@ function extractLabeledMonsterRows(
 }
 
 /**
- * Splits abnormally wide column spans where soft translucent auras/glows (e.g. Golden Thief Bug Cast wings)
- * bridge horizontally across adjacent frames at alpha > 12.
- * Re-scans suspect spans using progressive higher alpha thresholds (48 -> 80 -> 128) to locate
- * solid sprite bodies, then cuts cleanly at the midpoints between bodies so every frame retains its full glow.
+ * Scans initial horizontal column spans inside a detected monster row band [y0..y1].
+ */
+function scanMonsterBandColumnSpans(
+  rgba: Uint8ClampedArray,
+  imgW: number,
+  cropX0: number,
+  cropX1: number,
+  y0: number,
+  y1: number,
+  minSpanW: number,
+): Array<[number, number]> {
+  const cropW = Math.max(1, cropX1 - cropX0 + 1);
+  const colHas = new Uint8Array(cropW);
+  for (let x = cropX0; x <= cropX1; x++) {
+    for (let y = y0; y <= y1; y++) {
+      if (rgba[(y * imgW + x) * 4 + 3] > 12) {
+        colHas[x - cropX0] = 1;
+        break;
+      }
+    }
+  }
+
+  const colSpans: Array<[number, number]> = [];
+  let inCol = false;
+  let cStart = cropX0;
+  const bandH = Math.max(1, y1 - y0 + 1);
+  const minColGap = Math.max(2, Math.floor(bandH * 0.03));
+  let cGap = 0;
+  for (let xi = 0; xi <= cropW; xi++) {
+    const has = xi < cropW ? colHas[xi] === 1 : false;
+    const x = cropX0 + xi;
+    if (has) {
+      if (!inCol) {
+        inCol = true;
+        cStart = x;
+      }
+      cGap = 0;
+    } else if (inCol) {
+      cGap++;
+      if (cGap > minColGap || xi === cropW) {
+        const cEnd = x - cGap;
+        if (cEnd - cStart + 1 >= minSpanW) {
+          colSpans.push([cStart, cEnd]);
+        }
+        inCol = false;
+        cGap = 0;
+      }
+    }
+  }
+  return colSpans;
+}
+
+/**
+ * Estimates the typical single-frame horizontal width across all rows of a monster sheet.
+ * Uses the 40th-percentile of substantial span widths across rows so even if multiple pairs
+ * merged inside one Walk row (e.g. long slithering snakes), the remaining rows still supply
+ * an accurate single-frame width reference.
+ */
+function computeCrossRowRefFrameWidth(
+  bandData: Array<{ y0: number; y1: number; colSpans: Array<[number, number]> }>,
+): number {
+  const widths: number[] = [];
+  for (const { y0, y1, colSpans } of bandData) {
+    const bandH = Math.max(1, y1 - y0 + 1);
+    if (bandH < 24) continue;
+    const minValidW = Math.max(16, Math.floor(bandH * 0.35));
+    for (const [c0, c1] of colSpans) {
+      const w = c1 - c0 + 1;
+      if (w >= minValidW) widths.push(w);
+    }
+  }
+  if (widths.length < 3) return 0;
+  widths.sort((a, b) => a - b);
+  return widths[Math.floor(widths.length * 0.4)] ?? 0;
+}
+
+/**
+ * 3-stage automatic horizontal splitter for abnormally wide monster column spans:
+ *
+ * Stage 1 (Strict 1px Transparent Column Split):
+ *   Splits any suspect wide span along 1px+ completely transparent columns (alpha <= 12)
+ *   whenever every resulting sub-span is a substantial full sprite body (fixes tight 1–6px
+ *   gaps bridged by initial `minColGap`, e.g. elongated slithering snakes like Boa/Jiboia).
+ * Stage 2 (Progressive Translucent Bridge Break):
+ *   Re-scans suspect spans at higher alpha thresholds (48 -> 80 -> 128) with 1px gap
+ *   sensitivity to separate frames bridged by soft translucent auras/shadows (e.g. GTB Cast).
+ * Stage 3 (Direct Solid-Pixel Touch / Pinch-Point Valley Split):
+ *   When two adjacent sprites literally touch by a few pixels (0px gap, e.g. tail tip
+ *   grazing the next snake's head), locates the minimum vertical-thickness pinch valley
+ *   near the expected frame boundary and splits only if vertical thickness drops to <= 28%
+ *   of both adjacent bodies and every resulting partition is a full-sized sprite body.
  */
 function splitGlowBridgedColumnSpans(
   rgba: Uint8ClampedArray,
@@ -1562,104 +2307,265 @@ function splitGlowBridgedColumnSpans(
   y0: number,
   y1: number,
   colSpans: Array<[number, number]>,
+  sheetRefW = 0,
 ): Array<[number, number]> {
   if (colSpans.length === 0) return colSpans;
   const bandH = Math.max(1, y1 - y0 + 1);
-  const widths = colSpans.map(([c0, c1]) => c1 - c0 + 1).sort((a, b) => a - b);
-  const medSpanW =
-    widths.length >= 2 ? widths[Math.floor(widths.length / 2)] : 0;
-  const minSubGap = Math.max(2, Math.floor(bandH * 0.02));
+  const computeRefWidth = (spans: Array<[number, number]>): number => {
+    const widths = spans.map(([c0, c1]) => c1 - c0 + 1).sort((a, b) => a - b);
+    const rowMedW =
+      widths.length >= 2 ? widths[Math.floor(widths.length * 0.4)] : 0;
+    return sheetRefW > 0 && rowMedW > 0
+      ? Math.min(rowMedW, sheetRefW * 1.18)
+      : sheetRefW > 0
+        ? sheetRefW
+        : rowMedW;
+  };
+  let refW = computeRefWidth(colSpans);
   const minBodySize = Math.max(24, Math.floor(bandH * 0.35));
 
-  const out: Array<[number, number]> = [];
-  for (const [c0, c1] of colSpans) {
-    const spanW = c1 - c0 + 1;
-    const isSuspectWide =
-      spanW > bandH * 1.95 ||
-      (medSpanW > 0 && spanW > medSpanW * 1.85 && spanW > bandH * 1.35);
-
-    if (!isSuspectWide) {
-      out.push([c0, c1]);
-      continue;
-    }
-
-    let splitParts: Array<[number, number]> | null = null;
-    for (const alphaThresh of [48, 80, 128]) {
-      const subSpans: Array<[number, number]> = [];
-      let inSub = false;
-      let sStart = c0;
-      let sGap = 0;
-
-      for (let x = c0; x <= c1 + 1; x++) {
-        let hasSolid = false;
-        if (x <= c1) {
-          for (let y = y0; y <= y1; y++) {
-            if (rgba[(y * imgW + x) * 4 + 3] > alphaThresh) {
-              hasSolid = true;
-              break;
-            }
-          }
+  const measureBodyStats = (
+    x0: number,
+    x1: number,
+    alphaThresh: number,
+  ): { h: number; opaqueCount: number } => {
+    let minY = y1;
+    let maxY = y0;
+    let opaqueCount = 0;
+    for (let sy = y0; sy <= y1; sy++) {
+      const rowOff = sy * imgW;
+      for (let sx = x0; sx <= x1; sx++) {
+        if (rgba[(rowOff + sx) * 4 + 3] > alphaThresh) {
+          opaqueCount++;
+          if (sy < minY) minY = sy;
+          if (sy > maxY) maxY = sy;
         }
-        if (hasSolid) {
-          if (!inSub) {
-            inSub = true;
-            sStart = x;
-          }
-          sGap = 0;
-        } else if (inSub) {
-          sGap++;
-          if (sGap > minSubGap || x > c1) {
-            const sEnd = x - sGap;
-            if (sEnd - sStart + 1 >= minBodySize) {
-              // Confirm vertical height is also substantial (not a thin floating tip/speck)
-              let minY = y1;
-              let maxY = y0;
-              for (let sy = y0; sy <= y1; sy++) {
-                const rowOff = sy * imgW;
-                for (let sx = sStart; sx <= sEnd; sx++) {
-                  if (rgba[(rowOff + sx) * 4 + 3] > alphaThresh) {
-                    if (sy < minY) minY = sy;
-                    if (sy > maxY) maxY = sy;
-                  }
-                }
-              }
-              if (maxY - minY + 1 >= minBodySize) {
-                subSpans.push([sStart, sEnd]);
-              }
-            }
-            inSub = false;
-            sGap = 0;
+      }
+    }
+    return {
+      h: opaqueCount > 0 ? maxY - minY + 1 : 0,
+      opaqueCount,
+    };
+  };
+
+  const tryThresholdGapSplit = (
+    c0: number,
+    c1: number,
+    alphaThresh: number,
+    minSubGap = 0,
+  ): Array<[number, number]> | null => {
+    const subSpans: Array<[number, number]> = [];
+    let inSub = false;
+    let sStart = c0;
+    let gap = 0;
+
+    for (let x = c0; x <= c1 + 1; x++) {
+      let hasSolid = false;
+      if (x <= c1) {
+        for (let y = y0; y <= y1; y++) {
+          if (rgba[(y * imgW + x) * 4 + 3] > alphaThresh) {
+            hasSolid = true;
+            break;
           }
         }
       }
+      if (hasSolid) {
+        if (!inSub) {
+          inSub = true;
+          sStart = x;
+        }
+        gap = 0;
+      } else if (inSub) {
+        gap++;
+        if (gap > minSubGap || x > c1) {
+          const sEnd = x - gap;
+          if (sEnd - sStart + 1 >= minBodySize) {
+            const stats = measureBodyStats(sStart, sEnd, alphaThresh);
+            if (stats.h >= minBodySize) {
+              subSpans.push([sStart, sEnd]);
+            }
+          }
+          inSub = false;
+          gap = 0;
+        }
+      }
+    }
 
-      if (subSpans.length >= 2) {
-        const partitions: Array<[number, number]> = [];
-        for (let i = 0; i < subSpans.length; i++) {
-          const leftBound =
-            i === 0
-              ? c0
-              : Math.floor((subSpans[i - 1][1] + subSpans[i][0]) / 2) + 1;
-          const rightBound =
-            i === subSpans.length - 1
-              ? c1
-              : Math.floor((subSpans[i][1] + subSpans[i + 1][0]) / 2);
-          if (rightBound >= leftBound) {
-            partitions.push([leftBound, rightBound]);
+    if (subSpans.length < 2) return null;
+    const partitions: Array<[number, number]> = [];
+    for (let i = 0; i < subSpans.length; i++) {
+      const leftBound =
+        i === 0
+          ? c0
+          : Math.floor((subSpans[i - 1][1] + subSpans[i][0]) / 2) + 1;
+      const rightBound =
+        i === subSpans.length - 1
+          ? c1
+          : Math.floor((subSpans[i][1] + subSpans[i + 1][0]) / 2);
+      if (rightBound >= leftBound) {
+        partitions.push([leftBound, rightBound]);
+      }
+    }
+    return partitions.length >= 2 ? partitions : null;
+  };
+
+  const tryPinchValleySplit = (
+    c0: number,
+    c1: number,
+  ): Array<[number, number]> | null => {
+    const spanW = c1 - c0 + 1;
+    const baseRef = refW > 0 ? refW : bandH;
+    const maxK = Math.max(2, Math.min(4, Math.round(spanW / Math.max(1, baseRef))));
+    if (maxK < 2) return null;
+
+    const colThick = new Int32Array(spanW);
+    for (let xi = 0; xi < spanW; xi++) {
+      const x = c0 + xi;
+      let cnt = 0;
+      for (let y = y0; y <= y1; y++) {
+        if (rgba[(y * imgW + x) * 4 + 3] > 24) cnt++;
+      }
+      colThick[xi] = cnt;
+    }
+
+    const minPinchBodyH = Math.max(minBodySize, Math.floor(bandH * 0.52));
+
+    for (let k = maxK; k >= 2; k--) {
+      const expectedPartW = spanW / k;
+      if (expectedPartW < minBodySize * 1.15) continue;
+      const searchRadius = Math.max(6, Math.round(expectedPartW * 0.24));
+
+      const cutXs: number[] = [];
+      let validCuts = true;
+      for (let i = 1; i < k; i++) {
+        const targetXi = Math.round(i * expectedPartW);
+        const s0 = Math.max(1, targetXi - searchRadius);
+        const s1 = Math.min(spanW - 2, targetXi + searchRadius);
+        let bestXi = -1;
+        let bestThick = Infinity;
+        let bestDist = Infinity;
+        for (let xi = s0; xi <= s1; xi++) {
+          const t = colThick[xi];
+          const dist = Math.abs(xi - targetXi);
+          if (t < bestThick || (t === bestThick && dist < bestDist)) {
+            bestThick = t;
+            bestDist = dist;
+            bestXi = xi;
           }
         }
-        if (partitions.length >= 2) {
-          splitParts = partitions;
+        if (bestXi < 0 || bestThick > bandH * 0.22) {
+          validCuts = false;
+          break;
+        }
+        cutXs.push(c0 + bestXi);
+      }
+      if (!validCuts || cutXs.length !== k - 1) continue;
+
+      const partitions: Array<[number, number]> = [];
+      for (let i = 0; i < k; i++) {
+        const left = i === 0 ? c0 : cutXs[i - 1] + 1;
+        const right = i === k - 1 ? c1 : cutXs[i];
+        if (right - left + 1 < Math.max(minBodySize, expectedPartW * 0.52)) {
+          validCuts = false;
+          break;
+        }
+        partitions.push([left, right]);
+      }
+      if (!validCuts) continue;
+
+      // Verify every cut sits in a genuine thin valley between two thick, full-sized sprite bodies
+      const partPeaks: number[] = [];
+      const partAreas: number[] = [];
+      for (const [p0, p1] of partitions) {
+        let peak = 0;
+        for (let x = p0; x <= p1; x++) {
+          const t = colThick[x - c0];
+          if (t > peak) peak = t;
+        }
+        const stats = measureBodyStats(p0, p1, 24);
+        if (stats.h < minPinchBodyH || peak < minBodySize * 0.6) {
+          validCuts = false;
+          break;
+        }
+        partPeaks.push(peak);
+        partAreas.push(stats.opaqueCount);
+      }
+      if (!validCuts) continue;
+
+      for (let i = 0; i < cutXs.length; i++) {
+        const cutThick = colThick[cutXs[i] - c0];
+        const minAdjPeak = Math.min(partPeaks[i], partPeaks[i + 1]);
+        if (cutThick > minAdjPeak * 0.28) {
+          validCuts = false;
           break;
         }
       }
+      if (!validCuts) continue;
+
+      const minArea = Math.min(...partAreas);
+      const maxArea = Math.max(...partAreas);
+      if (maxArea <= 0 || minArea / maxArea < 0.36) continue;
+
+      return partitions;
     }
 
-    if (splitParts) {
-      out.push(...splitParts);
-    } else {
-      out.push([c0, c1]);
+    return null;
+  };
+
+  const isSuspectWideSpan = (spanW: number): boolean =>
+    spanW > bandH * 1.62 ||
+    (refW > 0 && spanW >= refW * 1.52 && spanW > bandH * 1.15);
+
+  // Pass 1 (Stage 1): Strict 1px transparent column split (separates tight 1–6px gaps cleanly)
+  const afterStage1: Array<[number, number]> = [];
+  for (const [c0, c1] of colSpans) {
+    if (isSuspectWideSpan(c1 - c0 + 1)) {
+      const splitParts = tryThresholdGapSplit(c0, c1, 12, 0);
+      if (splitParts) {
+        afterStage1.push(...splitParts);
+        continue;
+      }
     }
+    afterStage1.push([c0, c1]);
+  }
+  refW = computeRefWidth(afterStage1);
+
+  // Pass 2 (Stage 2): Progressive translucent aura/shadow bridge break on any span still suspect-wide
+  const softSubGap = Math.max(2, Math.floor(bandH * 0.02));
+  const afterStage2: Array<[number, number]> = [];
+  for (const [c0, c1] of afterStage1) {
+    if (isSuspectWideSpan(c1 - c0 + 1)) {
+      let splitParts: Array<[number, number]> | null = null;
+      for (const alphaThresh of [48, 80, 128]) {
+        splitParts =
+          tryThresholdGapSplit(c0, c1, alphaThresh, softSubGap) ??
+          tryThresholdGapSplit(c0, c1, alphaThresh, 0);
+        if (splitParts) break;
+      }
+      if (splitParts) {
+        afterStage2.push(...splitParts);
+        continue;
+      }
+    }
+    afterStage2.push([c0, c1]);
+  }
+  refW = computeRefWidth(afterStage2);
+
+  // Pass 3 (Stage 3): Direct solid-pixel touch / pinch-point valley split on any span still merged
+  const out: Array<[number, number]> = [];
+  for (const [c0, c1] of afterStage2) {
+    const spanW = c1 - c0 + 1;
+    const strongMergedCandidate =
+      (refW > 0 && spanW >= refW * 1.68 && spanW > bandH * 1.45) ||
+      (refW === 0 && spanW > bandH * 2.15);
+    if (strongMergedCandidate) {
+      const splitParts = tryPinchValleySplit(c0, c1);
+      if (splitParts) {
+        out.push(...splitParts);
+        continue;
+      }
+    }
+    out.push([c0, c1]);
   }
   return out;
 }
@@ -1753,109 +2659,49 @@ function buildSmartMonsterSheet(
     }
   }
 
-  // Scan horizontal row bands inside [cropY0..cropY1]
-  const rowHas = new Uint8Array(cropH);
-  for (let y = cropY0; y <= cropY1; y++) {
-    const rowOff = y * imgW;
-    for (let x = cropX0; x <= cropX1; x++) {
-      if (scanData[(rowOff + x) * 4 + 3] > 12) {
-        rowHas[y - cropY0] = 1;
-        break;
-      }
-    }
-  }
-
-  const rawBands: Array<[number, number]> = [];
-  let inRow = false;
-  let rStart = cropY0;
+  // Scan horizontal row bands inside [cropY0..cropY1] with Layer 1 strict 1px pre-merge text header removal
   const minRowGap = Math.max(3, Math.min(6, Math.floor(cropH * 0.003)));
   const minRowHeight = Math.max(8, Math.floor(cropH * 0.01));
-  let gapCount = 0;
-  for (let yi = 0; yi <= cropH; yi++) {
-    const has = yi < cropH ? rowHas[yi] === 1 : false;
-    const y = cropY0 + yi;
-    if (has) {
-      if (!inRow) {
-        inRow = true;
-        rStart = y;
-      }
-      gapCount = 0;
-    } else if (inRow) {
-      gapCount++;
-      if (gapCount > minRowGap || yi === cropH) {
-        const rEnd = y - gapCount;
-        if (rEnd - rStart + 1 >= minRowHeight) {
-          rawBands.push([rStart, rEnd]);
-        }
-        inRow = false;
-        gapCount = 0;
-      }
-    }
-  }
+  const rawBands = detectMonsterRowBands(
+    scanData,
+    imgW,
+    cropX0,
+    cropX1,
+    cropY0,
+    cropY1,
+    minRowGap,
+    minRowHeight,
+    true,
+  );
 
-  // Filter out monochrome text header bands (e.g. "IDLE - DOWNWARD / PARA BAIXO") before frame extraction
-  const tallBandHeights = rawBands
-    .map(([y0, y1]) => y1 - y0 + 1)
-    .filter((h) => h >= 48)
-    .sort((a, b) => a - b);
-  const medTallBandH =
-    tallBandHeights.length >= 4
-      ? tallBandHeights[Math.floor(tallBandHeights.length / 2)]
-      : 0;
+  // Pre-scan horizontal spans across all bands to compute a cross-row single-frame reference width
+  const smartBandData: Array<{
+    y0: number;
+    y1: number;
+    colSpans: Array<[number, number]>;
+  }> = rawBands.map(([y0, y1]) => ({
+    y0,
+    y1,
+    colSpans: scanMonsterBandColumnSpans(scanData, imgW, cropX0, cropX1, y0, y1, 6),
+  }));
+  const smartSheetRefW = computeCrossRowRefFrameWidth(smartBandData);
 
   // Extract frames per row band, discarding right-side & header text labels
   const detectedRowsAll: DetectedSheetRowInfo[] = [];
-  for (const [y0, y1] of rawBands) {
-    const bandH = y1 - y0 + 1;
-    if (
-      medTallBandH > 0 &&
-      bandH < medTallBandH * 0.36 &&
-      isMonochromeTextHeaderBand(scanData, imgW, cropX0, cropX1, y0, y1)
-    ) {
-      continue;
-    }
-    const colHas = new Uint8Array(cropW);
-    for (let x = cropX0; x <= cropX1; x++) {
-      for (let y = y0; y <= y1; y++) {
-        if (scanData[(y * imgW + x) * 4 + 3] > 12) {
-          colHas[x - cropX0] = 1;
-          break;
-        }
-      }
-    }
-
-    const colSpans: Array<[number, number]> = [];
-    let inCol = false;
-    let cStart = cropX0;
-    const minColGap = Math.max(2, Math.floor((y1 - y0 + 1) * 0.03));
-    let cGap = 0;
-    for (let xi = 0; xi <= cropW; xi++) {
-      const has = xi < cropW ? colHas[xi] === 1 : false;
-      const x = cropX0 + xi;
-      if (has) {
-        if (!inCol) {
-          inCol = true;
-          cStart = x;
-        }
-        cGap = 0;
-      } else if (inCol) {
-        cGap++;
-        if (cGap > minColGap || xi === cropW) {
-          const cEnd = x - cGap;
-          if (cEnd - cStart + 1 >= 6) {
-            colSpans.push([cStart, cEnd]);
-          }
-          inCol = false;
-          cGap = 0;
-        }
-      }
-    }
-
-    const refinedSpans = splitGlowBridgedColumnSpans(scanData, imgW, y0, y1, colSpans);
-
-    let boxes = refinedSpans.map(([c0, c1]) =>
-      makeFrameBox(scanData, imgW, imgH, c0, y0, c1, y1, 'monster'),
+  for (const { y0, y1, colSpans } of smartBandData) {
+    const refinedSpans = splitGlowBridgedColumnSpans(
+      scanData,
+      imgW,
+      y0,
+      y1,
+      colSpans,
+      smartSheetRefW,
     );
+
+    let boxes = refinedSpans.map(([c0, c1]) => {
+      const cleanY0 = trimDetachedTextCapFromColumn(scanData, imgW, c0, c1, y0, y1);
+      return makeFrameBox(scanData, imgW, imgH, c0, cleanY0, c1, y1, 'monster');
+    });
 
     // Filter out tiny specks and Spriters Resource text labels
     boxes = boxes.filter((b) => {
@@ -4307,6 +5153,19 @@ function tryBuildRegular8RowHeroSheet(
   if (!r1 || !r2 || !r3 || !r4 || !r5) return null;
   if (r2.length < 4 || r3.length < 4 || r4.length < 4 || r5.length < 4) return null;
 
+  // Reject classic Ragnarok 8-row sheets (e.g. Acolyte Male) that have multiple horizontal
+  // pose islands on walk rows 2..5 (walk + right-side cast/attack clips) or classic Row 0/1
+  // idle+sit+pickup+hurt blocks (3+ groups or 12+ frames on Row 0). Those must fall through
+  // to Priority Three (Legacy RO multi-group slicer) so walk[1..4] only use rowGroups[2..5][0].
+  const hasMultiGroupWalkRows = [2, 3, 4, 5].some(
+    (idx) => (rowGroups[idx]?.length ?? 0) >= 2,
+  );
+  const hasClassicRow01Layout =
+    r0.length >= 12 ||
+    (rowGroups[0]?.length ?? 0) >= 3 ||
+    (rowGroups[1]?.length ?? 0) >= 3;
+  if (hasMultiGroupWalkRows || hasClassicRow01Layout) return null;
+
   // Verify Row 0 ends with a fallen/dead pose (w/h >= 1.12)
   const r0Last = r0[r0.length - 1];
   if (!r0Last || (!r0Last.isFallenPose && r0Last.aspect < 1.12)) return null;
@@ -4596,7 +5455,7 @@ function sliceImagePixels(
             : [idle5[1]];
     const deadFront =
       hurtFrontGroup.length >= 1
-        ? [hurtFrontGroup[hurtFrontGroup.length - 1]]
+        ? markFallenFrames([hurtFrontGroup[hurtFrontGroup.length - 1]])
         : [idle5[1]];
 
     const hitBack =
@@ -4609,7 +5468,7 @@ function sliceImagePixels(
             : [idle5[3]];
     const deadBack =
       hurtBackGroup.length >= 1
-        ? [hurtBackGroup[hurtBackGroup.length - 1]]
+        ? markFallenFrames([hurtBackGroup[hurtBackGroup.length - 1]])
         : [idle5[3]];
 
     const walk0 = rowGroups[1][0];
@@ -4871,6 +5730,7 @@ const loggedDiagnosticKeys = new Set<string>();
 const headAtlasRowsCache = new Map<string, AnalyzedSpriteSheet[]>();
 const headAtlasPendingCache = new Map<string, Promise<AnalyzedSpriteSheet[]>>();
 const monsterSlicerOverrides = new Map<string, MonsterSheetSlicerConfig>();
+const frameFlipsOverrides = new Map<string, SpriteFrameFlips>();
 
 function makeSheetCacheKey(
   url: string,
@@ -4880,6 +5740,30 @@ function makeSheetCacheKey(
   return mode === 'head' && rowIndex !== undefined
     ? `${mode}|${url}#row=${rowIndex}`
     : `${mode}|${url}`;
+}
+
+export function setFrameFlipsForSheet(
+  url: string,
+  mode: SpriteSheetMode,
+  rowIndex: number | undefined,
+  flips: SpriteFrameFlips | null,
+): void {
+  if (!url) return;
+  const key = makeSheetCacheKey(url, mode, rowIndex);
+  if (!flips || Object.keys(flips).length === 0) {
+    frameFlipsOverrides.delete(key);
+    return;
+  }
+  frameFlipsOverrides.set(key, flips);
+}
+
+export function getFrameFlipsForSheet(
+  url: string,
+  mode: SpriteSheetMode,
+  rowIndex?: number,
+): SpriteFrameFlips | undefined {
+  if (!url) return undefined;
+  return frameFlipsOverrides.get(makeSheetCacheKey(url, mode, rowIndex));
 }
 
 export function clearAnalyzedCacheForUrl(url: string): void {
@@ -5233,6 +6117,7 @@ export function analyzeHeadAtlasUrl(url: string): Promise<AnalyzedSpriteSheet[]>
 
       headAtlasRowsCache.set(url, sheets);
       sheets.forEach((sheet, idx) => {
+        sheet.atlasRowIndex = idx;
         analyzedCache.set(makeSheetCacheKey(url, 'head', idx), sheet);
       });
       if (sheets[0]) {

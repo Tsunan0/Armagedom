@@ -7,12 +7,30 @@ import {
 } from './soundCatalog';
 import { SoundCatalogKey } from './types';
 
+export type SoundResolutionSource = 'local' | 'public' | 'none';
+
 export interface StoredCustomSound {
   dataUrl: string;
   fileName: string;
   mimeType: string;
   sizeBytes: number;
   updatedAt: number;
+  source?: 'local' | 'public';
+}
+
+export interface LocalSoundPublishItem {
+  key: SoundCatalogKey;
+  name: string;
+  kind: 'sfx' | 'bgm';
+  category: string;
+  targetRelativePath: string;
+  record: StoredCustomSound;
+}
+
+export interface LocalSoundPrefsSummary {
+  hasChanges: boolean;
+  customVolumeKeysCount: number;
+  effectivePrefs: SoundPrefs;
 }
 
 export interface SoundPrefs {
@@ -38,23 +56,60 @@ function clampVolume(v: unknown, fallback = 1.0): number {
   return Math.round(Math.max(0, Math.min(1.5, v)) * 100) / 100;
 }
 
+function sanitizeSoundPrefs(parsed?: Partial<SoundPrefs> | null): SoundPrefs {
+  if (!parsed || typeof parsed !== 'object') {
+    return { ...DEFAULT_PREFS, volumesByKey: {} };
+  }
+  const cleanVols: Partial<Record<SoundCatalogKey, number>> = {};
+  if (parsed.volumesByKey && typeof parsed.volumesByKey === 'object') {
+    for (const [k, val] of Object.entries(parsed.volumesByKey)) {
+      const clamped = clampVolume(val, 1.0);
+      if (Math.abs(clamped - 1.0) >= 0.005) {
+        cleanVols[k as SoundCatalogKey] = clamped;
+      }
+    }
+  }
+  return {
+    masterSfxVolume: clampVolume(parsed.masterSfxVolume, DEFAULT_PREFS.masterSfxVolume),
+    masterBgmVolume: clampVolume(parsed.masterBgmVolume, DEFAULT_PREFS.masterBgmVolume),
+    bgmEnabled: typeof parsed.bgmEnabled === 'boolean' ? parsed.bgmEnabled : true,
+    volumesByKey: cleanVols,
+  };
+}
+
+function areSoundPrefsEqual(a: SoundPrefs, b: SoundPrefs): boolean {
+  if (
+    Math.abs(a.masterSfxVolume - b.masterSfxVolume) >= 0.005 ||
+    Math.abs(a.masterBgmVolume - b.masterBgmVolume) >= 0.005 ||
+    a.bgmEnabled !== b.bgmEnabled
+  ) {
+    return false;
+  }
+  const keysA = Object.keys(a.volumesByKey);
+  const keysB = Object.keys(b.volumesByKey);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    const va = a.volumesByKey[k as SoundCatalogKey] ?? 1.0;
+    const vb = b.volumesByKey[k as SoundCatalogKey] ?? 1.0;
+    if (Math.abs(va - vb) >= 0.005) return false;
+  }
+  return true;
+}
+
+function hasStoredLocalSoundPrefs(): boolean {
+  try {
+    return Boolean(localStorage.getItem(PREFS_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 function loadSoundPrefs(): SoundPrefs {
   try {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PREFS, volumesByKey: {} };
     const parsed = JSON.parse(raw) as Partial<SoundPrefs>;
-    const cleanVols: Partial<Record<SoundCatalogKey, number>> = {};
-    if (parsed.volumesByKey && typeof parsed.volumesByKey === 'object') {
-      for (const [k, val] of Object.entries(parsed.volumesByKey)) {
-        cleanVols[k as SoundCatalogKey] = clampVolume(val, 1.0);
-      }
-    }
-    return {
-      masterSfxVolume: clampVolume(parsed.masterSfxVolume, DEFAULT_PREFS.masterSfxVolume),
-      masterBgmVolume: clampVolume(parsed.masterBgmVolume, DEFAULT_PREFS.masterBgmVolume),
-      bgmEnabled: typeof parsed.bgmEnabled === 'boolean' ? parsed.bgmEnabled : true,
-      volumesByKey: cleanVols,
-    };
+    return sanitizeSoundPrefs(parsed);
   } catch {
     return { ...DEFAULT_PREFS, volumesByKey: {} };
   }
@@ -63,6 +118,14 @@ function loadSoundPrefs(): SoundPrefs {
 function saveSoundPrefs(prefs: SoundPrefs): void {
   try {
     localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearStoredLocalSoundPrefs(): void {
+  try {
+    localStorage.removeItem(PREFS_STORAGE_KEY);
   } catch {
     // ignore storage errors
   }
@@ -209,7 +272,10 @@ function readAudioFileAsDataUrl(file: File): Promise<string> {
 
 class SoundManager {
   private customSounds = new Map<SoundCatalogKey, StoredCustomSound>();
+  private publicSounds = new Map<SoundCatalogKey, StoredCustomSound>();
   private prefs: SoundPrefs = loadSoundPrefs();
+  private serverPrefs: SoundPrefs | null = null;
+  private hasLocalPrefsOverride = hasStoredLocalSoundPrefs();
   private listeners = new Set<() => void>();
   private keyChangeListeners = new Set<(key: SoundCatalogKey | '*') => void>();
   private version = 0;
@@ -219,6 +285,7 @@ class SoundManager {
     if (this.initialized) return;
     this.initialized = true;
     void this.hydrateFromIndexedDb();
+    void this.loadPublicManifest();
   }
 
   private emit(changedKey: SoundCatalogKey | '*' = '*'): void {
@@ -256,22 +323,96 @@ class SoundManager {
     let changed = false;
     for (const [key, rec] of Object.entries(stored)) {
       const k = key as SoundCatalogKey;
-      if (this.customSounds.get(k)?.dataUrl !== rec.dataUrl) {
-        this.customSounds.set(k, rec);
+      const withSource: StoredCustomSound = { ...rec, source: 'local' };
+      if (this.customSounds.get(k)?.dataUrl !== withSource.dataUrl) {
+        this.customSounds.set(k, withSource);
         changed = true;
       }
     }
     if (changed) this.emit('*');
   }
 
+  public async loadPublicManifest(): Promise<number> {
+    try {
+      const res = await fetch('/sounds/manifest.json', { cache: 'no-cache' });
+      if (!res.ok) return 0;
+      const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+      if (!ct.includes('json')) return 0;
+      const data = (await res.json()) as {
+        files?: Record<
+          string,
+          {
+            path?: string;
+            fileName?: string;
+            mimeType?: string;
+            sizeBytes?: number;
+            updatedAt?: number;
+          }
+        >;
+        prefs?: Partial<SoundPrefs>;
+      };
+
+      let added = 0;
+      let changed = false;
+
+      if (data.files && typeof data.files === 'object') {
+        for (const [rawKey, entry] of Object.entries(data.files)) {
+          const key = rawKey as SoundCatalogKey;
+          if (!getSoundCatalogEntry(key)) continue;
+          if (!entry || typeof entry.path !== 'string' || !entry.path.trim()) continue;
+          const cleanRel = entry.path.replace(/^\/+/, '').replace(/^sounds\//i, '');
+          const publicUrl = `/sounds/${cleanRel}`;
+          const rec: StoredCustomSound = {
+            dataUrl: publicUrl,
+            fileName:
+              typeof entry.fileName === 'string' && entry.fileName.trim()
+                ? entry.fileName
+                : cleanRel.split('/').pop() ?? `${key}.mp3`,
+            mimeType: typeof entry.mimeType === 'string' ? entry.mimeType : 'audio/mpeg',
+            sizeBytes: typeof entry.sizeBytes === 'number' ? entry.sizeBytes : 0,
+            updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now(),
+            source: 'public',
+          };
+          const prev = this.publicSounds.get(key);
+          if (!prev || prev.dataUrl !== rec.dataUrl || prev.updatedAt !== rec.updatedAt) {
+            this.publicSounds.set(key, rec);
+            added += 1;
+            changed = true;
+          }
+        }
+      }
+
+      if (data.prefs && typeof data.prefs === 'object') {
+        const cleanServerPrefs = sanitizeSoundPrefs(data.prefs);
+        this.serverPrefs = cleanServerPrefs;
+        if (!this.hasLocalPrefsOverride) {
+          this.prefs = sanitizeSoundPrefs(cleanServerPrefs);
+          changed = true;
+        }
+      }
+
+      if (changed) this.emit('*');
+      return added;
+    } catch {
+      return 0;
+    }
+  }
+
+  public getSoundSource(key: SoundCatalogKey): SoundResolutionSource {
+    this.init();
+    if (this.customSounds.has(key)) return 'local';
+    if (this.publicSounds.has(key)) return 'public';
+    return 'none';
+  }
+
   public getCustomSound(key: SoundCatalogKey): StoredCustomSound | null {
     this.init();
-    return this.customSounds.get(key) ?? null;
+    return this.customSounds.get(key) ?? this.publicSounds.get(key) ?? null;
   }
 
   public hasCustomSound(key: SoundCatalogKey): boolean {
     this.init();
-    return this.customSounds.has(key);
+    return this.customSounds.has(key) || this.publicSounds.has(key);
   }
 
   /**
@@ -282,14 +423,14 @@ class SoundManager {
     key: SoundCatalogKey,
   ): { key: SoundCatalogKey; sound: StoredCustomSound } | null {
     this.init();
-    const direct = this.customSounds.get(key);
+    const direct = this.getCustomSound(key);
     if (direct) return { key, sound: direct };
 
     const visited = new Set<SoundCatalogKey>([key]);
     let cursor = getSoundCatalogEntry(key)?.fallbackKey;
     while (cursor && !visited.has(cursor)) {
       visited.add(cursor);
-      const found = this.customSounds.get(cursor);
+      const found = this.getCustomSound(cursor);
       if (found) return { key: cursor, sound: found };
       cursor = getSoundCatalogEntry(cursor)?.fallbackKey;
     }
@@ -310,6 +451,7 @@ class SoundManager {
       nextVols[key] = clamped;
     }
     this.prefs = { ...this.prefs, volumesByKey: nextVols };
+    this.hasLocalPrefsOverride = true;
     saveSoundPrefs(this.prefs);
     this.emit(key);
   }
@@ -319,6 +461,7 @@ class SoundManager {
     const nextVols = { ...this.prefs.volumesByKey };
     delete nextVols[key];
     this.prefs = { ...this.prefs, volumesByKey: nextVols };
+    this.hasLocalPrefsOverride = true;
     saveSoundPrefs(this.prefs);
     this.emit(key);
   }
@@ -331,6 +474,7 @@ class SoundManager {
     const clamped = clampVolume(volume, 1.0);
     if (this.prefs.masterSfxVolume === clamped) return;
     this.prefs = { ...this.prefs, masterSfxVolume: clamped };
+    this.hasLocalPrefsOverride = true;
     saveSoundPrefs(this.prefs);
     this.emit('*');
   }
@@ -343,6 +487,7 @@ class SoundManager {
     const clamped = clampVolume(volume, 0.65);
     if (this.prefs.masterBgmVolume === clamped) return;
     this.prefs = { ...this.prefs, masterBgmVolume: clamped };
+    this.hasLocalPrefsOverride = true;
     saveSoundPrefs(this.prefs);
     this.emit('*');
   }
@@ -354,6 +499,7 @@ class SoundManager {
   public setBgmEnabled(enabled: boolean): void {
     if (this.prefs.bgmEnabled === enabled) return;
     this.prefs = { ...this.prefs, bgmEnabled: enabled };
+    this.hasLocalPrefsOverride = true;
     saveSoundPrefs(this.prefs);
     this.emit('*');
   }
@@ -372,6 +518,7 @@ class SoundManager {
       mimeType: file.type || 'audio/mpeg',
       sizeBytes: file.size,
       updatedAt: Date.now(),
+      source: 'local',
     };
     this.customSounds.set(key, record);
     await idbPutSound(key, record);
@@ -405,6 +552,7 @@ class SoundManager {
           mimeType: file.type || 'audio/mpeg',
           sizeBytes: file.size,
           updatedAt: Date.now(),
+          source: 'local',
         };
         this.customSounds.set(entry.key, record);
         await idbPutSound(entry.key, record);
@@ -432,6 +580,7 @@ class SoundManager {
       const nextVols = { ...this.prefs.volumesByKey };
       delete nextVols[key];
       this.prefs = { ...this.prefs, volumesByKey: nextVols };
+      this.hasLocalPrefsOverride = true;
       saveSoundPrefs(this.prefs);
     }
     this.emit(key);
@@ -439,41 +588,122 @@ class SoundManager {
 
   public async clearAllLocalSounds(): Promise<void> {
     this.customSounds.clear();
-    this.prefs = { ...DEFAULT_PREFS, volumesByKey: {} };
-    saveSoundPrefs(this.prefs);
+    this.prefs = this.serverPrefs
+      ? sanitizeSoundPrefs(this.serverPrefs)
+      : { ...DEFAULT_PREFS, volumesByKey: {} };
+    this.hasLocalPrefsOverride = false;
+    clearStoredLocalSoundPrefs();
     await idbClearAllSounds();
+    this.emit('*');
+  }
+
+  public getLocalSoundItems(): LocalSoundPublishItem[] {
+    this.init();
+    const items: LocalSoundPublishItem[] = [];
+    for (const [key, record] of this.customSounds.entries()) {
+      const entry = getSoundCatalogEntry(key);
+      if (!entry) continue;
+      const extMatch = record.fileName.match(/\.([a-z0-9]+)$/i);
+      const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.mp3';
+      items.push({
+        key,
+        name: entry.name,
+        kind: entry.kind,
+        category: entry.category,
+        targetRelativePath: `${entry.kind}/${key}${ext}`,
+        record,
+      });
+    }
+    items.sort((a, b) => a.targetRelativePath.localeCompare(b.targetRelativePath));
+    return items;
+  }
+
+  public getLocalSoundPrefsSummary(): LocalSoundPrefsSummary {
+    this.init();
+    const baseline = this.serverPrefs ?? DEFAULT_PREFS;
+    const hasChanges = !areSoundPrefsEqual(this.prefs, baseline);
+    return {
+      hasChanges,
+      customVolumeKeysCount: Object.keys(this.prefs.volumesByKey).length,
+      effectivePrefs: sanitizeSoundPrefs(this.prefs),
+    };
+  }
+
+  public async markSoundPublishedAndClearLocal(
+    key: SoundCatalogKey,
+    published: {
+      publicUrl: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+      updatedAt: number;
+    },
+  ): Promise<void> {
+    this.publicSounds.set(key, {
+      dataUrl: `${published.publicUrl}?v=${published.updatedAt}`,
+      fileName: published.fileName,
+      mimeType: published.mimeType,
+      sizeBytes: published.sizeBytes,
+      updatedAt: published.updatedAt,
+      source: 'public',
+    });
+    this.customSounds.delete(key);
+    await idbDeleteSound(key);
+    this.emit(key);
+  }
+
+  public markSoundPrefsPublished(prefs: SoundPrefs): void {
+    const clean = sanitizeSoundPrefs(prefs);
+    this.serverPrefs = clean;
+    this.prefs = sanitizeSoundPrefs(clean);
+    this.hasLocalPrefsOverride = false;
+    clearStoredLocalSoundPrefs();
     this.emit('*');
   }
 
   public getStats(): {
     total: number;
     customCount: number;
+    localCount: number;
+    publicCount: number;
     sfxTotal: number;
     sfxCustom: number;
     bgmTotal: number;
     bgmCustom: number;
     totalBytes: number;
+    localBytes: number;
   } {
     this.init();
     let sfxTotal = 0;
     let sfxCustom = 0;
     let bgmTotal = 0;
     let bgmCustom = 0;
+    let localCount = 0;
+    let publicCount = 0;
     let totalBytes = 0;
+    let localBytes = 0;
 
     for (const entry of SOUND_CATALOG) {
-      const rec = this.customSounds.get(entry.key);
+      const localRec = this.customSounds.get(entry.key);
+      const publicRec = this.publicSounds.get(entry.key);
+      const activeRec = localRec ?? publicRec;
+      if (localRec) {
+        localCount += 1;
+        localBytes += localRec.sizeBytes;
+      } else if (publicRec) {
+        publicCount += 1;
+      }
       if (entry.kind === 'bgm') {
         bgmTotal += 1;
-        if (rec) {
+        if (activeRec) {
           bgmCustom += 1;
-          totalBytes += rec.sizeBytes;
+          totalBytes += activeRec.sizeBytes;
         }
       } else {
         sfxTotal += 1;
-        if (rec) {
+        if (activeRec) {
           sfxCustom += 1;
-          totalBytes += rec.sizeBytes;
+          totalBytes += activeRec.sizeBytes;
         }
       }
     }
@@ -481,11 +711,14 @@ class SoundManager {
     return {
       total: SOUND_CATALOG.length,
       customCount: sfxCustom + bgmCustom,
+      localCount,
+      publicCount,
       sfxTotal,
       sfxCustom,
       bgmTotal,
       bgmCustom,
       totalBytes,
+      localBytes,
     };
   }
 
@@ -613,6 +846,7 @@ export function useSoundStore() {
   return useMemo(
     () => ({
       getCustomSound: (key: SoundCatalogKey) => soundManager.getCustomSound(key),
+      getSoundSource: (key: SoundCatalogKey) => soundManager.getSoundSource(key),
       hasCustomSound: (key: SoundCatalogKey) => soundManager.hasCustomSound(key),
       getSoundVolume: (key: SoundCatalogKey) => soundManager.getSoundVolume(key),
       setSoundVolume: (key: SoundCatalogKey, vol: number) => soundManager.setSoundVolume(key, vol),

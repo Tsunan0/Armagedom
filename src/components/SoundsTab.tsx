@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  CloudUpload,
   Copy,
   Download,
   FileSpreadsheet,
@@ -15,6 +16,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { collectPendingLocalAssets } from '../game/assetServerPublisher';
 import { audioEngine } from '../game/audioEngine';
 import {
   SOUND_CATALOG,
@@ -24,7 +26,9 @@ import {
   SoundCategoryId,
 } from '../game/soundCatalog';
 import { soundManager, useSoundStore } from '../game/soundStore';
+import { useSpriteStoreVersion } from '../game/spriteStore';
 import { SoundCatalogKey } from '../game/types';
+import { PublishAssetsModal } from './PublishAssetsModal';
 
 function triggerDownload(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -47,6 +51,7 @@ function formatBytes(bytes: number): string {
 export const SoundsTab: React.FC = () => {
   const {
     getCustomSound,
+    getSoundSource,
     hasCustomSound,
     getSoundVolume,
     setSoundVolume,
@@ -61,7 +66,9 @@ export const SoundsTab: React.FC = () => {
     removeLocalSound,
     clearAllLocalSounds,
     stats,
+    version: soundStoreVersion,
   } = useSoundStore();
+  const spriteStoreVersion = useSpriteStoreVersion();
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | SoundCategoryId>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'custom' | 'original'>('all');
@@ -69,6 +76,7 @@ export const SoundsTab: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const [batchDragActive, setBatchDragActive] = useState<boolean>(false);
+  const [publishModalOpen, setPublishModalOpen] = useState<boolean>(false);
   const [previewingKey, setPreviewingKey] = useState<SoundCatalogKey | null>(() =>
     audioEngine.getPreviewingKey(),
   );
@@ -77,6 +85,11 @@ export const SoundsTab: React.FC = () => {
     kind: 'success' | 'info' | 'error';
     text: string;
   } | null>(null);
+
+  const pendingServerCount = useMemo(
+    () => collectPendingLocalAssets().totalPendingItems,
+    [spriteStoreVersion, soundStoreVersion],
+  );
 
   const batchInputRef = useRef<HTMLInputElement>(null);
   const packImportInputRef = useRef<HTMLInputElement>(null);
@@ -261,13 +274,17 @@ export const SoundsTab: React.FC = () => {
               Personalização de Sons &amp; Trilhas Musicais
             </h2>
             <p className="text-xs text-[#b5cde8] max-w-2xl leading-relaxed">
-              Substitua qualquer efeito de combate, magia elemental, item ou trilha de mapa por arquivos próprios (MP3, WAV, OGG, WebM ou M4A) ou mantenha o som original do jogo. Tudo fica salvo localmente no seu navegador.
+              Substitua qualquer efeito de combate, magia elemental, item ou trilha de mapa por arquivos próprios (MP3, WAV, OGG, WebM ou M4A) ou mantenha o som original do jogo. Envie no navegador para testar e clique em Publicar no Servidor para gravar permanentemente em <code className="font-mono text-[#f4cc6c]">public/sounds/</code>.
             </p>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#9ab7dc] font-mono tabular-nums pt-0.5">
               <span>{stats.total} momentos mapeados</span>
               <span aria-hidden="true">·</span>
               <span className="text-emerald-300 font-semibold">
-                {stats.customCount} personalizado(s)
+                {stats.customCount} ativo(s)
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Local: {stats.localCount} · Servidor: {stats.publicCount}
               </span>
               <span aria-hidden="true">·</span>
               <span>
@@ -280,14 +297,31 @@ export const SoundsTab: React.FC = () => {
               {stats.totalBytes > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>Armazenado: {formatBytes(stats.totalBytes)}</span>
+                  <span>Tamanho: {formatBytes(stats.totalBytes)}</span>
                 </>
               )}
             </div>
           </div>
 
-          {/* Pack Export / Import / CSV / Clear Actions */}
+          {/* Pack Export / Import / CSV / Publish / Clear Actions */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPublishModalOpen(true)}
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                pendingServerCount > 0
+                  ? 'border-emerald-400/70 bg-gradient-to-b from-emerald-600 to-emerald-700 text-white hover:brightness-110'
+                  : 'border-emerald-400/40 bg-emerald-950/35 text-emerald-200 hover:bg-emerald-900/45'
+              }`}
+              title="Publicar todos os sons, sprites e calibrações salvos no navegador diretamente no servidor"
+            >
+              <CloudUpload className="w-3.5 h-3.5" />
+              <span className="font-mono tabular-nums">
+                {pendingServerCount > 0
+                  ? `Publicar no Servidor (${pendingServerCount})`
+                  : 'Publicar no Servidor'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={handleExportPack}
@@ -611,6 +645,7 @@ export const SoundsTab: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {filteredEntries.map((entry) => {
             const custom = getCustomSound(entry.key);
+            const soundSource = getSoundSource(entry.key);
             const isCustom = Boolean(custom);
             const vol = getSoundVolume(entry.key);
             const volPct = Math.round(vol * 100);
@@ -638,9 +673,11 @@ export const SoundsTab: React.FC = () => {
                 className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition ${
                   isDragOver
                     ? 'border-[#f4cc6c] bg-[#1e3766]'
-                    : isCustom
-                      ? 'border-emerald-400/50 bg-[#10243d]/92'
-                      : 'border-[#2f4b7a] bg-[#0e1c36]/90 hover:border-[#496ea8]'
+                    : soundSource === 'public'
+                      ? 'border-sky-400/50 bg-[#10223d]/92'
+                      : soundSource === 'local'
+                        ? 'border-emerald-400/50 bg-[#10243d]/92'
+                        : 'border-[#2f4b7a] bg-[#0e1c36]/90 hover:border-[#496ea8]'
                 }`}
               >
                 {/* Top: Title, Unboxed Metadata & Description */}
@@ -672,18 +709,22 @@ export const SoundsTab: React.FC = () => {
                     <span aria-hidden="true">·</span>
                     <span
                       className={
-                        isCustom
-                          ? 'text-emerald-300 font-semibold'
-                          : entry.hasOriginalProcedural
-                            ? 'text-[#f4cc6c]'
-                            : 'text-[#8ba6ca]'
+                        soundSource === 'public'
+                          ? 'text-sky-300 font-semibold'
+                          : soundSource === 'local'
+                            ? 'text-emerald-300 font-semibold'
+                            : entry.hasOriginalProcedural
+                              ? 'text-[#f4cc6c]'
+                              : 'text-[#8ba6ca]'
                       }
                     >
-                      {isCustom
-                        ? 'Personalizado'
-                        : entry.hasOriginalProcedural
-                          ? 'Original'
-                          : 'Silêncio padrão'}
+                      {soundSource === 'public'
+                        ? 'Servidor (público)'
+                        : soundSource === 'local'
+                          ? 'Local (navegador)'
+                          : entry.hasOriginalProcedural
+                            ? 'Original'
+                            : 'Silêncio padrão'}
                     </span>
                   </div>
 
@@ -787,6 +828,22 @@ export const SoundsTab: React.FC = () => {
           })}
         </div>
       )}
+
+      <PublishAssetsModal
+        open={publishModalOpen}
+        onClose={() => setPublishModalOpen(false)}
+        onPublished={(summary) => {
+          if (summary.succeededCount > 0) {
+            setFeedbackBanner({
+              kind: summary.failedCount === 0 ? 'success' : 'info',
+              text:
+                summary.failedCount === 0
+                  ? `Publicado no servidor: ${summary.spritesPublished} sprite(s), ${summary.soundsPublished} som(ns)${summary.calibrationsPublished ? ' e calibrações' : ''}. Cópias locais limpas.`
+                  : `Publicação parcial: ${summary.succeededCount} enviado(s) e ${summary.failedCount} mantido(s) localmente.`,
+            });
+          }
+        }}
+      />
     </div>
   );
 };

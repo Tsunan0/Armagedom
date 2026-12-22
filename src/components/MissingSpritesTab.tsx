@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Check,
+  CloudUpload,
   Copy,
   Download,
+  FlipHorizontal2,
   FolderOpen,
   Gauge,
   ImagePlus,
@@ -38,10 +40,14 @@ import {
   analyzeMonsterSheetPreview,
   CAMERA_DIR8_ORDER,
   CameraDir8,
+  cameraDir8ToResolved,
   DEFAULT_MONSTER_SLICER_CONFIG,
+  getSpriteSheetClip,
   MonsterSheetSlicerConfig,
   SpriteAnimState,
 } from '../game/spriteSheetAnalyzer';
+import { collectPendingLocalAssets } from '../game/assetServerPublisher';
+import { useSoundStore } from '../game/soundStore';
 import {
   DEFAULT_HEAD_OFFSET,
   HeadAnchorOffset,
@@ -50,7 +56,9 @@ import {
   useSpriteStore,
 } from '../game/spriteStore';
 import { MonsterSheetSlicerPanel } from './MonsterSheetSlicerPanel';
+import { PublishAssetsModal } from './PublishAssetsModal';
 import { CroppedSpriteCanvas, useAnalyzedSpriteSheet } from './SpriteVisuals';
+import { StudioFrameSequenceStrip } from './StudioFrameSequenceStrip';
 
 /** Redução de 50% na velocidade de transição dos sprites dentro da aba "Sprites em falta" */
 const MISSING_SPRITES_TRANSITION_FACTOR = 0.5;
@@ -85,6 +93,9 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
     hasCustomMonsterSlicerConfig,
     setMonsterSlicerConfig,
     resetMonsterSlicerConfig,
+    getFrameFlips,
+    toggleFrameFlip,
+    clearFrameFlips,
     arenaRenderMode,
     setArenaRenderMode,
     spriteSmoothing,
@@ -114,6 +125,14 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
   const [studioAnim, setStudioAnim] = useState<SpriteAnimState>('walk');
   const [studioDir, setStudioDir] = useState<CameraDir8>('SW');
   const [studioAutoSpin, setStudioAutoSpin] = useState<boolean>(false);
+  const [studioPinnedFrame, setStudioPinnedFrame] = useState<number | null>(null);
+  const [studioLiveFrame, setStudioLiveFrame] = useState<{ index: number; count: number }>({
+    index: 0,
+    count: 0,
+  });
+  const [studioFlipTarget, setStudioFlipTarget] = useState<'body' | 'head'>('body');
+  const [studioFlipNotice, setStudioFlipNotice] = useState<string | null>(null);
+  const flipNoticeTimerRef = useRef<number | null>(null);
   const [studioHeadId, setStudioHeadId] = useState<string>('');
   const [studioDraftOffset, setStudioDraftOffset] = useState<HeadAnchorOffset>(
     DEFAULT_HEAD_OFFSET,
@@ -126,10 +145,17 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
   const [studioMonsterSaveNotice, setStudioMonsterSaveNotice] = useState<string | null>(
     null,
   );
+  const { version: soundStoreVersion } = useSoundStore();
+  const [publishModalOpen, setPublishModalOpen] = useState<boolean>(false);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     kind: 'success' | 'info' | 'error';
     text: string;
   } | null>(null);
+
+  const pendingServerCount = useMemo(
+    () => collectPendingLocalAssets().totalPendingItems,
+    [spriteStoreVersion, soundStoreVersion],
+  );
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -444,6 +470,11 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
       ? getHeroHeadSpriteKey(studioHeadId)
       : null;
   const studioHeadResolved = studioHeadKey ? resolve(studioHeadKey) : null;
+  const studioHeadAnalyzed = useAnalyzedSpriteSheet(
+    studioHeadResolved?.url ?? null,
+    'head',
+    studioHeadResolved?.atlasRow,
+  );
   const studioSavedEffectiveOffset = studioHeadKey
     ? getHeadOffset(studioHeadKey, studioAnim, studioDir)
     : DEFAULT_HEAD_OFFSET;
@@ -460,6 +491,82 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
       studioAnim !== 'idle' &&
       getSavedHeadOffsetExact(studioHeadKey, 'idle', studioDir),
   );
+
+  const studioHasEquippedHead = Boolean(
+    studioEntry?.sheetMode === 'body' && studioHeadKey && studioHeadResolved?.url,
+  );
+  const activeStudioFlipTarget: 'body' | 'head' =
+    studioFlipTarget === 'head' && studioHasEquippedHead ? 'head' : 'body';
+  const studioFlipTargetKey =
+    activeStudioFlipTarget === 'head' && studioHeadKey
+      ? studioHeadKey
+      : (studioEntry?.key ?? '');
+  const studioEquippedHeadName = studioHeadId
+    ? HERO_HEAD_STYLES.find((h) => h.id === studioHeadId)?.name ?? studioHeadId
+    : undefined;
+  const studioFlipTargetName =
+    activeStudioFlipTarget === 'head'
+      ? (studioEquippedHeadName ?? 'Cabeça')
+      : (studioEntry?.name ?? '');
+  const studioFlipTargetSheet =
+    activeStudioFlipTarget === 'head' ? studioHeadAnalyzed : studioActiveAnalyzed;
+  const studioFlipTargetUrl =
+    activeStudioFlipTarget === 'head'
+      ? (studioHeadResolved?.url ?? null)
+      : (studioResolved?.url ?? null);
+
+  const studioTargetFrameFlips = useMemo(
+    () => (studioFlipTargetKey ? getFrameFlips(studioFlipTargetKey) : {}),
+    [studioFlipTargetKey, getFrameFlips, spriteStoreVersion],
+  );
+  const studioFlippedIndicesCurrentDir =
+    studioTargetFrameFlips[studioAnim]?.[studioDir] ?? [];
+  const studioTotalSpriteFlippedCount = useMemo(() => {
+    let total = 0;
+    for (const dirMap of Object.values(studioTargetFrameFlips)) {
+      if (!dirMap) continue;
+      for (const list of Object.values(dirMap)) {
+        if (Array.isArray(list)) total += list.length;
+      }
+    }
+    return total;
+  }, [studioTargetFrameFlips]);
+
+  // Reset frame pin & flip target when opening a different sprite
+  useEffect(() => {
+    setStudioPinnedFrame(null);
+    setStudioFlipTarget('body');
+    setStudioFlipNotice(null);
+  }, [studioEntryKey]);
+
+  // Reset flip target back to body if the equipped head is cleared
+  useEffect(() => {
+    if (!studioHasEquippedHead && studioFlipTarget === 'head') {
+      setStudioFlipTarget('body');
+    }
+  }, [studioHasEquippedHead, studioFlipTarget]);
+
+  // Clamp pinned frame index cleanly when switching animation, direction, or target sheet
+  useEffect(() => {
+    if (studioPinnedFrame === null || !studioFlipTargetSheet) return;
+    const clip = getSpriteSheetClip(
+      studioFlipTargetSheet,
+      studioAnim,
+      cameraDir8ToResolved(studioDir),
+    );
+    const maxIdx = Math.max(0, clip.frames.length - 1);
+    if (studioPinnedFrame > maxIdx) {
+      setStudioPinnedFrame(maxIdx);
+    }
+  }, [studioPinnedFrame, studioFlipTargetSheet, studioAnim, studioDir]);
+
+  useEffect(() => {
+    return () => {
+      if (flipNoticeTimerRef.current !== null) {
+        window.clearTimeout(flipNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Sync draft sliders whenever the selected head, animation state, direction, or saved value changes
   useEffect(() => {
@@ -537,6 +644,61 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
     window.setTimeout(() => {
       setStudioSaveNotice(null);
     }, 2200);
+  };
+
+  const showStudioFlipNotice = (text: string) => {
+    setStudioFlipNotice(text);
+    if (flipNoticeTimerRef.current !== null) {
+      window.clearTimeout(flipNoticeTimerRef.current);
+    }
+    flipNoticeTimerRef.current = window.setTimeout(() => {
+      setStudioFlipNotice(null);
+      flipNoticeTimerRef.current = null;
+    }, 2800);
+  };
+
+  const handleStudioPinFrame = (frameIndex: number) => {
+    setStudioAutoSpin(false);
+    setStudioPinnedFrame(frameIndex);
+  };
+
+  const handleStudioTogglePlayPause = (currentIndex: number) => {
+    setStudioAutoSpin(false);
+    setStudioPinnedFrame((prev) => (prev === null ? currentIndex : null));
+  };
+
+  const handleStudioStepFrame = (
+    delta: -1 | 1,
+    frameCount: number,
+    currentIndex: number,
+  ) => {
+    if (frameCount <= 0) return;
+    setStudioAutoSpin(false);
+    const nextIdx = (((currentIndex + delta) % frameCount) + frameCount) % frameCount;
+    setStudioPinnedFrame(nextIdx);
+  };
+
+  const handleStudioToggleFlipFrame = (frameIndex: number) => {
+    if (!studioFlipTargetKey) return;
+    const nowFlipped = toggleFrameFlip(
+      studioFlipTargetKey,
+      studioAnim,
+      studioDir,
+      frameIndex,
+    );
+    showStudioFlipNotice(
+      nowFlipped
+        ? `Quadro #${frameIndex + 1} invertido em ${STUDIO_ANIM_LABELS[studioAnim]} · ${studioDir} (salvo localmente)`
+        : `Quadro #${frameIndex + 1} restaurado ao normal em ${STUDIO_ANIM_LABELS[studioAnim]} · ${studioDir}`,
+    );
+  };
+
+  const handleStudioClearDirFlips = () => {
+    if (!studioFlipTargetKey) return;
+    clearFrameFlips(studioFlipTargetKey, studioAnim, studioDir);
+    showStudioFlipNotice(
+      `Inversões limpas em ${STUDIO_ANIM_LABELS[studioAnim]} · ${studioDir}`,
+    );
   };
 
   const swordsmanMaleKey = getHeroBodySpriteKey('swordsman', 'male');
@@ -642,6 +804,15 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                   dir8={studioDir}
                   animated
                   animSpeed={tabPreviewAnimSpeed}
+                  pinnedFrameIndex={studioPinnedFrame}
+                  pinTarget={activeStudioFlipTarget}
+                  onFrameChange={(idx, count) =>
+                    setStudioLiveFrame((prev) =>
+                      prev.index === idx && prev.count === count
+                        ? prev
+                        : { index: idx, count },
+                    )
+                  }
                   pixelated={spriteSmoothing === 'pixelated'}
                   canvasSize={220}
                   className="relative z-10 w-44 h-44"
@@ -651,6 +822,21 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                 Direção: <strong className="text-[#f4cc6c]">{studioDir}</strong> · Estado:{' '}
                 <strong className="text-sky-300 uppercase">{studioAnim}</strong> · Vel.:{' '}
                 <strong className="text-emerald-300">{spriteAnimSpeed}×</strong>
+                {studioLiveFrame.count > 0 && (
+                  <>
+                    {' '}
+                    · Quadro:{' '}
+                    <strong className="text-[#f4cc6c]">
+                      {(studioPinnedFrame !== null
+                        ? Math.min(studioLiveFrame.count - 1, studioPinnedFrame)
+                        : studioLiveFrame.index) + 1}
+                      /{studioLiveFrame.count}
+                    </strong>
+                    {studioPinnedFrame !== null && (
+                      <span className="text-sky-300"> (fixo)</span>
+                    )}
+                  </>
+                )}
               </div>
             </div>
 
@@ -683,6 +869,9 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                     const savedDirCount = Object.keys(
                       studioHeadAllSavedAnims[st] ?? {},
                     ).length;
+                    const animFlipCount = Object.values(
+                      studioTargetFrameFlips[st] ?? {},
+                    ).reduce((acc, list) => acc + (list?.length ?? 0), 0);
                     return (
                       <button
                         key={st}
@@ -695,6 +884,17 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                         }`}
                       >
                         {label}
+                        {animFlipCount > 0 && (
+                          <span
+                            title={`${animFlipCount} quadro(s) invertido(s) nesta animação`}
+                            className={`flex items-center gap-0.5 font-mono text-[10px] tabular-nums ${
+                              studioAnim === st ? 'text-[#241600]' : 'text-amber-300'
+                            }`}
+                          >
+                            <FlipHorizontal2 className="w-3 h-3" />
+                            {animFlipCount}
+                          </span>
+                        )}
                         {savedDirCount > 0 && (
                           <span
                             title={`${savedDirCount} de 8 direções salvas nesta animação`}
@@ -765,6 +965,7 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                 <div className="flex flex-wrap gap-1.5">
                   {CAMERA_DIR8_ORDER.map((d) => {
                     const hasSavedForDir = Boolean(studioAnimSavedDirs[d]);
+                    const dirFlipCount = studioTargetFrameFlips[studioAnim]?.[d]?.length ?? 0;
                     return (
                       <button
                         key={d}
@@ -780,6 +981,14 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
                         }`}
                       >
                         {d}
+                        {dirFlipCount > 0 && (
+                          <span
+                            title={`${dirFlipCount} quadro(s) invertido(s) em ${STUDIO_ANIM_LABELS[studioAnim]} · ${d}`}
+                            className="inline-flex items-center text-amber-300"
+                          >
+                            <FlipHorizontal2 className="w-3 h-3" />
+                          </span>
+                        )}
                         {hasSavedForDir && (
                           <span
                             title={`Pre-set salvo para ${STUDIO_ANIM_LABELS[studioAnim]} · ${d}`}
@@ -982,6 +1191,34 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
               )}
             </div>
           </div>
+
+          {/* Per-Frame Sequence Strip & Exact-Direction Horizontal Flip Controls */}
+          <StudioFrameSequenceStrip
+            spriteName={studioFlipTargetName}
+            sheet={studioFlipTargetSheet}
+            sourceUrl={studioFlipTargetUrl}
+            animState={studioAnim}
+            animLabel={STUDIO_ANIM_LABELS[studioAnim]}
+            dir8={studioDir}
+            pixelated={spriteSmoothing === 'pixelated'}
+            liveFrameIndex={studioLiveFrame.index}
+            pinnedFrameIndex={studioPinnedFrame}
+            flippedIndices={studioFlippedIndicesCurrentDir}
+            totalSpriteFlippedCount={studioTotalSpriteFlippedCount}
+            noticeText={studioFlipNotice}
+            targetMode={activeStudioFlipTarget}
+            hasEquippedHead={studioHasEquippedHead}
+            equippedHeadName={studioEquippedHeadName}
+            onChangeTargetMode={(mode) => {
+              setStudioFlipTarget(mode);
+              setStudioPinnedFrame(null);
+            }}
+            onPinFrame={handleStudioPinFrame}
+            onTogglePlayPause={handleStudioTogglePlayPause}
+            onStepFrame={handleStudioStepFrame}
+            onToggleFlipFrame={handleStudioToggleFlipFrame}
+            onClearDirFlips={handleStudioClearDirFlips}
+          />
 
           {/* Interactive Monster Sheet Slicer & Row-Mapper */}
           {isStudioMonster && (
@@ -1436,7 +1673,7 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
             <button
               type="button"
               onClick={() => batchInputRef.current?.click()}
-              className="flex items-center gap-1.5 rounded-lg bg-gradient-to-b from-[#3b72c9] to-[#265094] border border-[#6ca0f2]/60 px-3 py-1.5 text-xs font-bold text-white hover:brightness-110 transition cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 rounded-lg bg-gradient-to-b from-[#3b72c9] to-[#265094] border border-[#6ca0f2]/60 px-3 py-1.5 text-xs font-bold text-white hover:brightness-110 transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <Upload className="w-3.5 h-3.5" />
               Enviar em Lote
@@ -1444,9 +1681,27 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
 
             <button
               type="button"
+              onClick={() => setPublishModalOpen(true)}
+              className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                pendingServerCount > 0
+                  ? 'border-emerald-400/70 bg-gradient-to-b from-emerald-600 to-emerald-700 text-white hover:brightness-110'
+                  : 'border-emerald-400/40 bg-emerald-950/35 text-emerald-200 hover:bg-emerald-900/45'
+              }`}
+              title="Publicar todos os sprites, sons e calibrações salvos no navegador diretamente no servidor"
+            >
+              <CloudUpload className="w-3.5 h-3.5" />
+              <span className="font-mono tabular-nums">
+                {pendingServerCount > 0
+                  ? `Publicar no Servidor (${pendingServerCount})`
+                  : 'Publicar no Servidor'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleScanPublic()}
               disabled={isScanningPublic}
-              className="flex items-center gap-1.5 rounded-lg border border-[#3d5f94] bg-[#162744] px-2.5 py-1.5 text-xs font-semibold text-[#d9e7fa] hover:bg-[#1e3459] disabled:opacity-60 transition cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 rounded-lg border border-[#3d5f94] bg-[#162744] px-2.5 py-1.5 text-xs font-semibold text-[#d9e7fa] hover:bg-[#1e3459] disabled:opacity-60 transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 text-sky-300 ${isScanningPublic ? 'animate-spin' : ''}`}
@@ -1914,6 +2169,22 @@ export const MissingSpritesTab: React.FC<MissingSpritesTabProps> = ({
           })}
         </div>
       )}
+
+      <PublishAssetsModal
+        open={publishModalOpen}
+        onClose={() => setPublishModalOpen(false)}
+        onPublished={(summary) => {
+          if (summary.succeededCount > 0) {
+            setFeedbackBanner({
+              kind: summary.failedCount === 0 ? 'success' : 'info',
+              text:
+                summary.failedCount === 0
+                  ? `Publicado no servidor: ${summary.spritesPublished} sprite(s), ${summary.soundsPublished} som(ns)${summary.calibrationsPublished ? ' e calibrações' : ''}. Cópias locais limpas.`
+                  : `Publicação parcial: ${summary.succeededCount} enviado(s) e ${summary.failedCount} mantido(s) localmente.`,
+            });
+          }
+        }}
+      />
     </div>
   );
 };
