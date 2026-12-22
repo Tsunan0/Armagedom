@@ -129,7 +129,7 @@ function rollAttributesForRecruit(
   // Level growth: higher-level recruits arrive with (level - 1) attribute points pre-distributed
   // in allocatedAttributes so Respec refunds them cleanly alongside skill points.
   const allocated: Partial<Record<AttributeKey, number>> = {};
-  const levelBonusPoints = Math.max(0, level - 1);
+  const levelBonusPoints = Math.max(0, (level - 1) *2);
   for (let i = 0; i < levelBonusPoints; i++) {
     const stat: AttributeKey =
       rng() < 0.72
