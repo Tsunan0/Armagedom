@@ -90,7 +90,7 @@ export function addHeroXpToDraft(
       level: newLevel,
       xp: nextXp,
       skillPoints: (draft.skillPoints ?? 1) + levelsGained,
-      attributePoints: (draft.attributePoints ?? 0) + levelsGained,
+      attributePoints: (draft.attributePoints ?? 0) + levelsGained*2,
     },
     prevLevel,
     newLevel,
