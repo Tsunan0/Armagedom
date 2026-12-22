@@ -7867,7 +7867,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         range: 0,
         cooldown: 6,
         summonRandomPool: [['pe_grande'], ['lobo_bestiario', 'lobo_bestiario']],
-        maxActiveSummons: 3,
+        maxActiveSummons: 2,
         description: '1 PA (CD 6 · Máx 3 ativos): Convoca 1 Pé-Grande ou 2 Lobos aliados (50/50) que lutam até serem derrotados.',
         synergyHint: 'Enche a arena com feras aliadas para cercar os aventureiros.',
       },
@@ -7943,7 +7943,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         range: 0,
         cooldown: 6,
         summonSubclasses: ['poring', 'poring', 'poring'],
-        maxActiveSummons: 4,
+        maxActiveSummons: 3,
         description:
           '1 PA (CD 6 · Máx 4 ativos): Invoca até 3 Porings em caselas livres adjacentes ao chefe (permanecem até serem derrotados).',
         synergyHint: 'Mantém a linha de frente cercada de Porings prontos para receber Bênção em área.',
@@ -8025,7 +8025,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         range: 0,
         cooldown: 6,
         summonSubclasses: ['poporing', 'poporing'],
-        maxActiveSummons: 3,
+        maxActiveSummons: 2,
         description:
           '1 PA (CD 6 · Máx 3 ativos): Invoca até 2 Poporings (Veneno, com ataque ácido que reduz RD) em caselas livres adjacentes.',
         synergyHint: 'O ácido corrosivo do Poporing derruba a RD dos tanques para a Investida Maldita.',
@@ -8121,7 +8121,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         cooldown: 6,
         summonSubclasses: ['zangao', 'zangao', 'zangao'],
         summonSoloSubclasses: ['selvagem', 'selvagem'],
-        maxActiveSummons: 4,
+        maxActiveSummons: 3,
         description:
           '1 PA (CD 6 · Máx 4 ativos): Se for o único monstro vivo do time, invoca 2 Javalis (Selvagens); caso contrário, invoca até 3 Zangões em caselas livres adjacentes.',
         synergyHint: 'Ao limpar toda a escolta, prepare-se para a chegada de 2 Javalis de investida.',
@@ -8231,7 +8231,7 @@ const RAW_MONSTER_SUBCLASSES: Record<MonsterSubclassId, MonsterSubclassDefinitio
         range: 0,
         cooldown: 6,
         summonSubclasses: ['besouro_ladrao', 'besouro_ladrao', 'besouro_ladrao_femea'],
-        maxActiveSummons: 4,
+        maxActiveSummons: 3,
         description:
           '1 PA (CD 6 · Máx 4 ativos): Invoca 2 Besouros-Ladrões e 1 Besouro-Ladrão Fêmea em caselas livres ao redor do chefe.',
         synergyHint: 'Elimine a Fêmea e os Besouros-Ladrões rapidamente para não perder o controle da arena.',
